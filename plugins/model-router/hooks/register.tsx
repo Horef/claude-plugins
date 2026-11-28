@@ -427,11 +427,7 @@ let loading: Promise<boolean> | undefined
 /** Resolves once the remembered state is loaded (loading it if need be); false when loading failed, so nothing may be written. */
 function ready($: EngineInterface) {
   loading ??= loadRemembered($).then(
-    async () => {
-      await adoptNewerMirror($)
-
-      return true
-    },
+    () => true,
     err => {
       void fault($, 'load', err)
       loading = undefined
@@ -517,10 +513,26 @@ async function adoptNewerMirror($: EngineInterface): Promise<boolean> {
     const t = await mirrorTime($)
     if (t === undefined) return false
     const at = await $.store.get(STORE.mirrorAt)
-    // No time kept yet (an older version wrote the file): this file is the baseline, not an edit.
+    // No time kept yet (an older version wrote the file): this file is the baseline, not an edit. Versions before 0.37
+    // never wrote a project's job check there (no way to set one), so one the store lacks is a hand edit (O15): read it.
     if (typeof at !== 'number') {
       await $.store.set(STORE.mirrorAt, t)
-      return false
+      const m = await readMirror($)
+      const fileSet = m?.settings && typeof m.settings === 'object' ? mergeSettings(m.settings) : undefined
+      const cur = await read($, settings)
+      const fresh = Object.entries(fileSet?.jobCheckByProject ?? {}).filter(([k, v]) => v.command?.trim() && !cur.jobCheckByProject?.[k])
+      if (fresh.length === 0) return false
+      // Straight to the store: this runs while the remembered state loads, before editSettings may.
+      await locked('settings', async () => {
+        const base = mergeSettings(((await $.store.get(STORE.settings)) as Partial<Settings> | undefined) ?? cur)
+        const next = { ...base, jobCheckByProject: { ...(base.jobCheckByProject ?? {}), ...Object.fromEntries(fresh) } }
+        await $.store.set(STORE.settings, next)
+        await update($, settings, () => next)
+      })
+      await update($, mirrorNote, () => 'Read the cluster job settings from your edit of ~/.config/model-router/settings.json.')
+      await logEvent($, 'mirror-read', { jobsOnly: true })
+      await writeMirror($)
+      return true
     }
     if (t <= at + 1000) return false
     await $.store.set(STORE.mirrorAt, t)
@@ -547,7 +559,6 @@ async function adoptNewerMirror($: EngineInterface): Promise<boolean> {
     await update($, mirrorNote, () => 'Read your edit of ~/.config/model-router/settings.json.')
     await logEvent($, 'mirror-read')
     await writeMirror($)
-    await refreshStatus($)
 
     return true
   } catch (err) {
@@ -652,8 +663,9 @@ async function loadRemembered($: EngineInterface) {
   await update($, welcomeSeen, () => welcomeStored === true)
   const noted = await $.store.get(STORE.genome)
   await update($, genomeNoted, () => (Array.isArray(noted) ? noted.filter((x): x is string => typeof x === 'string') : []))
-  // The store is the source: bring the mirror up to date with it.
-  if (stored !== undefined) await writeMirror($)
+  // The store is the source: bring the mirror up to date with it, unless the file was edited by hand since the router last
+  // wrote it (O15): then the edit is read first (and the file rewritten from the result).
+  if (stored !== undefined && !(await adoptNewerMirror($))) await writeMirror($)
 }
 
 async function editLifetime($: EngineInterface, fn: (l: Lifetime) => Lifetime) {

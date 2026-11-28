@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.42.2 (2026-11-28)
+- settings.json edited while no chat was open is read at chat start (was overwritten); a project job check typed in before 0.37 is read once (O15)
+
 ## 0.42.1 (2026-11-28)
 - pty polish: /router jobs and Set up scroll Cluster jobs into view; squeue reasons not double-bracketed; gate field labelled Check first
 

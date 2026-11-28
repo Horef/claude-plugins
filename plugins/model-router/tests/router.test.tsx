@@ -5813,3 +5813,32 @@ test('links a helper message filled in are marked ← tXX in the details, until 
   expect(await pane.find(text(/^Report: docs\/REPORT\.md$/))).toBeTruthy()
   await pane.unmount()
 })
+
+test('O15 upgrade: a project job check typed into settings.json before 0.37 (no write time kept yet) is read once; nothing else from that file', async ($, on) => {
+  const files = new Map<string, string>()
+  const key = 'simple_complex_v1-01601a2c'
+  files.set(MIRROR, JSON.stringify({ settings: { ...DEFAULT_SETTINGS, log: false, jobCheckByProject: { [key]: { command: 'ssh hpc "squeue -h -j {ids} -o \'%i %T %M %R\'"', intervalSec: 600 } } }, autoApprove: false }))
+  const dir = MIRROR.slice(0, MIRROR.lastIndexOf('/'))
+  const { store } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS }]], [], files, () => {
+    on('fs.list', (_, e) => ((e as { path: string }).path === dir && files.has(MIRROR) ? { value: [{ name: 'settings.json', kind: 'file' as const, size: 1, mtimeMs: 5_000, isLink: false }] } : { value: [] }))
+  })
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  const set = store.get('settings') as { log: boolean; jobCheckByProject: Record<string, { command?: string; intervalSec?: number }> }
+  expect(set.jobCheckByProject[key]).toEqual({ command: 'ssh hpc "squeue -h -j {ids} -o \'%i %T %M %R\'"', intervalSec: 600 })
+  // The rest of the file is the store's old copy: the store wins there.
+  expect(set.log).toBe(true)
+  expect(store.get('autoApprove')).toBe(true)
+  expect(typeof store.get('mirrorAt')).toBe('number')
+})
+
+test('O15 settings.json edited while no chat was open is read when the next chat starts, not overwritten by the store', async ($, on) => {
+  const files = new Map<string, string>()
+  files.set(MIRROR, JSON.stringify({ settings: { ...DEFAULT_SETTINGS, jobCheck: { command: 'sq {ids}', intervalSec: 300, timeoutMs: 15_000 } } }))
+  const dir = MIRROR.slice(0, MIRROR.lastIndexOf('/'))
+  const { store } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS }], ['mirrorAt', 1_000]], [], files, () => {
+    on('fs.list', (_, e) => ((e as { path: string }).path === dir && files.has(MIRROR) ? { value: [{ name: 'settings.json', kind: 'file' as const, size: 1, mtimeMs: files.get(MIRROR)!.startsWith('{\n') ? 9_000 : 5_000, isLink: false }] } : { value: [] }))
+  })
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  expect((store.get('settings') as { jobCheck: { command: string; intervalSec: number } }).jobCheck).toEqual({ command: 'sq {ids}', intervalSec: 300, timeoutMs: 15_000 })
+  expect(files.get(MIRROR)).toContain('"command": "sq {ids}"')
+})
