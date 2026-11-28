@@ -2,6 +2,11 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-11-28 (night): model-router 0.44.0, auto-approve also approves gates the lead set
+Owner: gates could not be auto-allowed; wire them into auto-approve. A uni Sonnet helper built (PR #145): with auto-approve on, a lead-set gate is approved when its step starts (details "approved by auto-approve", one note); gates the person added, edited or un-approved in the pane still wait (Step.gateBy); auto off makes unapproved lead gates wait again; Settings help, README, guide page.
+- Commands: `claude plugin test plugins/model-router` 214 pass, 0 fail (4 of 5 new tests failed first); `loop.py eval model-router` pass; CI green. Two older O13 gate tests got a setup change (boot with auto-approve off), assertions untouched.
+- Not verified: in a real chat; the pane still shows a lead gate as waiting until its step starts.
+
 ## 2026-11-28 (evening): model-router 0.43.0-0.43.1, the plan tool does what the pane does
 Owner: models using the router should be able to do everything themselves (a simple_complex_v1 lead had to ask the owner to paste the job command into Settings). A uni Sonnet helper built (PR #143): 0.43.0 `jobs` on the plan tool (scope, command, interval, timeout, wake, test; pane marks "set by the lead"); parity audit of 0.31-0.42 controls (only Cluster jobs lacked a tool path; gate approval stays approvedBy-only); hand edits of settings.json adopted before the router's own writes; one sentence in the injected rules; sacct output and "VPN down" exit parsed. 0.43.1: the models-report test's fixture date made relative (fixture only, own commit), so the suite is clean.
 - Commands: `claude plugin test plugins/model-router` 209 pass, 0 fail; `loop.py eval model-router` exit 0; CI green.
