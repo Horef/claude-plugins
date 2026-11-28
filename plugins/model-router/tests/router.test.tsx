@@ -4990,7 +4990,9 @@ test('O13 links, dependsOn and update: steps carry artifact links and dependenci
 
 test('O13 gates: unapproved gate hard-denies Agent and start; Approve button unblocks and queues note', async ($, on) => {
   on('tool.call', { tool: 'Agent' }, () => ({ result: { output: 'ran' } }))
-  await boot($, on, [])
+  await boot($, on, [['autoApprove', false]])
+  // Since 0.44 auto-approve approves the gates the lead set, so these gate tests run with it off and answer "Run it".
+  asker = async e => ({ result: { answers: { [e.questions[0]!.question]: 'Run it' } } }) as never
   await $.tool.call({
     tool: PLAN,
     steps: [
@@ -5321,7 +5323,9 @@ test('O13 pane, 48-col glance and Herdr snapshot: renders plan name, Plans drawe
 
 test('O13 gates: tool gateApproved requires approvedBy quote, shows it in details and queues a note', async ($, on) => {
   on('tool.call', { tool: 'Agent' }, () => ({ result: { output: 'ran' } }))
-  await boot($, on, [])
+  await boot($, on, [['autoApprove', false]])
+  // Since 0.44 auto-approve approves the gates the lead set, so these gate tests run with it off and answer "Run it".
+  asker = async e => ({ result: { answers: { [e.questions[0]!.question]: 'Run it' } } }) as never
   await $.tool.call({
     tool: PLAN,
     steps: [{ id: 's1', title: 'Deploy', tier: 'standard', where: 'agent', gate: 'OK to deploy?' }],
@@ -5351,6 +5355,107 @@ test('O13 gates: tool gateApproved requires approvedBy quote, shows it in detail
   const allowed = (await $.tool.call({ tool: 'Agent', description: '[s1] Deploy', prompt: 'go' } as never)) as { deny?: string; result?: unknown }
   expect(allowed.deny).toBeUndefined()
   expect(allowed.result).toBeTruthy()
+})
+
+// --- 0.44: auto-approve also approves the gates the lead set ---
+
+const AUTO_NOTE = 'Gate [s1] auto-approved (auto-approve is on)'
+
+test('0.44 gates: with auto-approve on, a gate the lead set is approved when its step is delegated: no deny, one note, "approved by auto-approve" in details', async ($, on) => {
+  on('tool.call', { tool: 'Agent' }, () => ({ result: { output: 'ran' } }))
+  await boot($, on, [])
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Deploy', tier: 'standard', where: 'agent', gate: 'OK to deploy?' }] } as never)
+  const notesOf = async () => String(((await $.tool.call({ tool: PLAN, update: [] } as never)) as { result: string }).result)
+
+  const ran = (await $.tool.call({ tool: 'Agent', description: '[s1] Deploy', prompt: 'go' } as never)) as { deny?: string; result?: unknown }
+  expect(ran.deny).toBeUndefined()
+  expect(ran.result).toBeTruthy()
+  const first = await notesOf()
+  expect(first).toContain(AUTO_NOTE)
+  expect(first).toContain('approved by auto-approve')
+  // Said once only.
+  expect(await notesOf()).not.toContain(AUTO_NOTE)
+
+  const desk = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await desk.press({ key: 'open:s1' })
+  expect(await desk.find({ type: 'Text', text: /approved by auto-approve/ } as never)).toBeTruthy()
+  await desk.unmount()
+})
+
+test('0.44 gates: with auto-approve on, start approves a lead-set gate (set in the plan or by update) instead of refusing it', async ($, on) => {
+  await boot($, on, [])
+  await $.tool.call({
+    tool: PLAN,
+    steps: [
+      { id: 's1', title: 'Deploy', tier: 'light', where: 'here', gate: true },
+      { id: 's2', title: 'Merge', tier: 'light', where: 'here' },
+    ],
+  } as never)
+  await $.tool.call({ tool: PLAN, update: [{ id: 's2', gate: 'OK to merge?' }] } as never)
+  const call = async (input: Record<string, unknown>) => String(((await $.tool.call({ tool: PLAN, ...input } as never)) as { result: string }).result)
+  const one = await call({ start: ['s1'] })
+  expect(one).not.toMatch(/is gated/)
+  expect(one).toContain(AUTO_NOTE)
+  expect(one).toMatch(/s1[^\n]*running|running[^\n]*s1/)
+  const two = await call({ start: ['s2'] })
+  expect(two).not.toMatch(/is gated/)
+  expect(two).toContain('Gate [s2] auto-approved (auto-approve is on)')
+  expect(two).toContain('approved by auto-approve')
+})
+
+test('0.44 gates: a gate the person put on in the pane still waits with auto-approve on (Agent, start), and the lead cannot make it its own by setting the gate again', async ($, on) => {
+  on('tool.call', { tool: 'Agent' }, () => ({ result: { output: 'ran' } }))
+  await boot($, on, [])
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Write', tier: 'standard', where: 'agent' }] } as never)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'open:s1' })
+  await pane.press({ key: 'gate-toggle:s1' })
+  const denied = async () => ((await $.tool.call({ tool: 'Agent', description: '[s1] Write', prompt: 'go' } as never)) as { deny?: string }).deny
+  expect(await denied()).toMatch(/gated/)
+  const started = String(((await $.tool.call({ tool: PLAN, start: ['s1'] } as never)) as { result: string }).result)
+  expect(started).toMatch(/gated/)
+  expect(started).not.toContain('auto-approved')
+  // The lead sets the same step's gate again: it stays the person's.
+  await $.tool.call({ tool: PLAN, update: [{ id: 's1', gate: 'check the fit' }] } as never)
+  expect(await denied()).toMatch(/gated/)
+  // The person's Approve opens it.
+  await pane.press({ key: 'gate-approve:s1' })
+  expect(await denied()).toBeUndefined()
+  await pane.unmount()
+})
+
+test('0.44 gates: with auto-approve off a gate still denies; turning it on approves a not-yet-approved lead gate at start, turning it off makes the next one wait again', async ($, on) => {
+  on('tool.call', { tool: 'Agent' }, () => ({ result: { output: 'ran' } }))
+  await boot($, on, [])
+  await $.tool.call({
+    tool: PLAN,
+    steps: [
+      { id: 's1', title: 'Deploy', tier: 'standard', where: 'agent', gate: 'OK?' },
+      { id: 's2', title: 'Merge', tier: 'standard', where: 'agent', gate: 'OK?' },
+    ],
+  } as never)
+  const agent = async (id: string) => ((await $.tool.call({ tool: 'Agent', description: `[${id}] Work`, prompt: 'go' } as never)) as { deny?: string }).deny
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' } as never)
+  await openSettings(pane)
+  await pressPick(pane, 'auto') // off
+  expect(await agent('s1')).toMatch(/gated/)
+  expect(String(((await $.tool.call({ tool: PLAN, start: ['s1'] } as never)) as { result: string }).result)).toMatch(/gated/)
+  await pressPick(pane, 'auto') // on
+  expect(await agent('s1')).toBeUndefined()
+  await pressPick(pane, 'auto') // off again: s1 stays approved, s2 waits
+  expect(await agent('s2')).toMatch(/gated/)
+  const list = String(((await $.tool.call({ tool: PLAN, update: [] } as never)) as { result: string }).result)
+  expect(list).toMatch(/s1[^\n]*approved by auto-approve/)
+  expect(list).toMatch(/s2[^\n]*waiting/)
+  await pane.unmount()
+})
+
+test('0.44 gates: the auto-approve switch says it also approves the gates the lead set', async ($, on) => {
+  await boot($, on, [])
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await openSettings(pane)
+  expect(await pane.find({ type: 'Text', text: /gates the lead set/ } as never)).toBeTruthy()
+  await pane.unmount()
 })
 
 // --- O15: cluster job checks set and tested in the pane ---

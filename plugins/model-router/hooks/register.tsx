@@ -143,7 +143,7 @@ import {
 import { CHECK_TIMEOUT_MS, UPDATING_URL, afterCheck, changelogUrl, dueForCheck, guideUrl, isDevInstall, isNewer, manifestUrl, updateRequest, versionOfManifest } from './update'
 import type { UpdateState } from './update'
 import { TAGS, checkNote, findNote, mergeNotes, normId, parseNotesFile } from './notes'
-import { activeJobIds, asDeps, jobConfigText, parseJobsRequest, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, backoffMin, endedSteps, capturedFields, isGated, isRouteError, linkSource, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
+import { activeJobIds, asDeps, jobConfigText, parseJobsRequest, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, gateStateText, isLeadGate, AUTO_APPROVER, isBlocked, backoffMin, endedSteps, capturedFields, isGated, isRouteError, linkSource, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
 import type { JobScope, LinkField } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
@@ -1562,8 +1562,13 @@ async function markStarted($: EngineInterface, all: { id: string; ref: StartRef 
   for (const f of fallbacks) await recordFallback($, f.id, f.reason)
   const named = all.filter(n => !fallbacks.some(f => f.id === n.id))
   if (named.length === 0) return
-  const before = await read($, steps)
+  let before = await read($, steps)
   const targets = expandIds(before, named.map(n => n.id))
+  if (await read($, autoApprove)) {
+    const open = before.filter(s => !s.group && targets.has(s.id) && s.status !== 'done' && isLeadGate(s))
+    for (const s of open) await autoApproveGate($, s.id)
+    if (open.length) before = await read($, steps)
+  }
   const gatedIds = new Set<string>()
   const gateNotes: string[] = []
   const depNotes: string[] = []
@@ -1632,6 +1637,8 @@ async function applyUpdates($: EngineInterface, items: UpdateRef[]) {
       if (u.dependsOn !== undefined) next.dependsOn = asDeps(u.dependsOn)
       if (u.gate !== undefined) {
         next.gate = asGate(u.gate)
+        // A gate the person put on stays theirs when the lead sets it again.
+        next.gateBy = next.gate ? (s.gate && s.gateBy === 'person' ? 'person' : 'lead') : undefined
         if (!next.gate) {
           next.gateApproved = undefined
           next.gateApprovedBy = undefined
@@ -1697,13 +1704,13 @@ async function setGateByPerson($: EngineInterface, id: string, gate: boolean | s
   await editStepByPerson(
     $,
     id,
-    s => ({ ...s, gate: next || undefined, gateApproved: next ? s.gateApproved : undefined, gateApprovedBy: next ? s.gateApprovedBy : undefined }),
+    s => ({ ...s, gate: next || undefined, gateBy: next ? 'person' : undefined, gateApproved: next ? s.gateApproved : undefined, gateApprovedBy: next ? s.gateApprovedBy : undefined }),
     next ? `The person put a gate on step [${id}] (${gatePrompt(next)}): do not start or delegate it until they approve it.` : `The person removed the gate on step [${id}].`,
   )
 }
 
 async function undoApproval($: EngineInterface, id: string) {
-  await editStepByPerson($, id, s => ({ ...s, gateApproved: undefined, gateApprovedBy: undefined }), `The person took back the approval of step [${id}]: it is gated again; do not start or delegate it until they approve it.`)
+  await editStepByPerson($, id, s => ({ ...s, gateBy: 'person', gateApproved: undefined, gateApprovedBy: undefined }), `The person took back the approval of step [${id}]: it is gated again; do not start or delegate it until they approve it.`)
   await logEvent($, 'gate-unapproved', { id, via: 'pane' })
 }
 
@@ -1724,6 +1731,14 @@ async function approveGate($: EngineInterface, id: string) {
   await saveActivePlan($)
   await update($, notes, n => [...n, `Gate approved for step [${id}] ("${step.title}"): you may proceed.`])
   await logEvent($, 'gate-approved', { id, via: 'pane' })
+}
+
+/** Approves a gate the lead set when its step is about to start with auto-approve on, and queues one note. */
+async function autoApproveGate($: EngineInterface, id: string) {
+  await editStep($, id, s => ({ ...s, gateApproved: true, gateApprovedBy: AUTO_APPROVER }))
+  await saveActivePlan($)
+  await update($, notes, n => [...n, `Gate [${id}] auto-approved (auto-approve is on)`])
+  await logEvent($, 'gate-approved', { id, via: 'auto' })
 }
 
 /** The pane's "cut short?": marks a finished delegated run cut short (it then says nothing about the model), or puts back the verdict it had. */
@@ -2515,7 +2530,7 @@ function stepSchema(wheres: string[], levels: number): Record<string, unknown> {
       kind: { type: 'string', description: 'Short label for the kind of work (e.g. code-review, summarize, search, write-code, figure); reuse a kind the rules list' },
       count: { type: 'integer', minimum: 2, description: 'N identical agents with this id, run in parallel (a step without parts)' },
       dependsOn: { type: 'array', items: { type: 'string' }, description: 'Step or group ids this step waits on' },
-      gate: { anyOf: [{ type: 'boolean' }, { type: 'string' }], description: 'Human approval gate (true or short prompt); blocks start/delegation until approved' },
+      gate: { anyOf: [{ type: 'boolean' }, { type: 'string' }], description: 'Human approval gate (true or short prompt); blocks start/delegation until approved (with auto-approve on, a gate you set is approved when the step starts)' },
       links: {
         type: 'object',
         description: 'Artifact links: branch, worktree, helper terminal, cluster jobs, report path, RESULTS/D/PR refs',
@@ -3537,7 +3552,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
       live || s.gate ? (
         <Box key={`gate-row:${s.id}`} flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
           <Text color={s.gate && !s.gateApproved ? 'warning' : undefined} dimColor={!s.gate || !!s.gateApproved} size="footnote" wrap="wrap">
-            {s.gate ? `Gate: ${gatePrompt(s.gate)} (${s.gateApproved ? (s.gateApprovedBy ? `approved from chat: "${s.gateApprovedBy}"` : 'approved') : 'waiting'})` : 'No gate'}
+            {s.gate ? `Gate: ${gatePrompt(s.gate)} (${gateStateText(s)})` : 'No gate'}
           </Text>
           {live ? (
             <Button key={`gate-toggle:${s.id}`} plain onPress={() => setGateByPerson($, s.id, s.gate ? undefined : true)}>
@@ -4628,7 +4643,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
         </Text>
       ) : null}
 
-      {switchRow('auto', 'Ask me before a plan runs', 'Off: plans run at once, without the "Run it?" question.', !auto, () => void setAuto($, !auto), differs.auto)}
+      {switchRow('auto', 'Ask me before a plan runs', 'Off: plans run at once, without the "Run it?" question, and gates the lead set are approved when their step starts. Gates you add in the pane still wait for you.', !auto, () => void setAuto($, !auto), differs.auto)}
       {switchRow('always', 'Plan every message', 'Plan before any message that needs tools, not only multi-step tasks.', always, () => void setAlways($, !always), differs.always)}
       {settingRow(
         'helpers',
@@ -5604,6 +5619,8 @@ export const register: Register = on => {
           gate: s.gate,
           gateApproved: s.gate && was?.gate === s.gate ? was.gateApproved : undefined,
           gateApprovedBy: s.gate && was?.gate === s.gate ? was.gateApprovedBy : undefined,
+          // A gate the person put on stays theirs when the lead posts the plan again.
+          gateBy: s.gate ? (was?.gate && was.gateBy === 'person' ? ('person' as const) : ('lead' as const)) : undefined,
           links: s.links ?? was?.links,
         }
 
@@ -5722,6 +5739,10 @@ export const register: Register = on => {
       if (step.group) {
         const parts = allSteps.filter(s => s.parent === step!.id).map(s => `[${s.id}]`)
         return { deny: `model-router: step [${step.id}] has parts. Delegate each part under its own id (${parts.join(', ')}), not the group.` }
+      }
+      if (isLeadGate(step) && (await read($, autoApprove))) {
+        await autoApproveGate($, step.id)
+        step = { ...step, gateApproved: true, gateApprovedBy: AUTO_APPROVER }
       }
       if (step.gate && !step.gateApproved) {
         return { deny: `model-router: step [${step.id}] is gated (${gatePrompt(step.gate)}). Ask the person or have them click Approve in the pane before delegating.` }

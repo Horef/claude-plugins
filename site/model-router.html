@@ -59,7 +59,7 @@
 <p>Claude lists the steps and asks you to approve them. The question has three answers:</p>
 <ul>
   <li><strong>Run it</strong>: go ahead with the plan as it is now. Any edits you made in the pane are kept.</li>
-  <li><strong>Run it, and auto-approve future plans</strong>: the same, and from now on plans run without asking. You can switch the asking back on in Settings.</li>
+  <li><strong>Run it, and auto-approve future plans</strong>: the same, and from now on plans run without asking. Gates Claude sets on steps are then approved when the step starts; a gate you add yourself in the pane still waits for you. You can switch the asking back on in Settings.</li>
   <li><strong>Change the steps</strong>: the steps themselves need work (add, drop, split or reword). Nothing runs. Claude asks what to change, or, if you typed it under <em>Other</em>, revises right away.</li>
 </ul>
 <p><strong>While it runs.</strong> The status line shows progress dots and the running step with its model. In the pane, each step turns from ○ (planned) to ◐ (running) to ● (done). When a step finishes, Claude checks the result and gives it a <em>verdict</em> (ok, weak, overkill or cut short). That is how the router learns, see <a href="#verdicts">Verdicts and advice</a>. The cost line fills in as the answers arrive.</p>
@@ -114,7 +114,7 @@
 <h2 id="settings">5. The settings most people touch</h2>
 <p>Press <em>Settings ▸</em> in the pane. The top five rows (the <em>Basics</em>) are the ones most people ever change. A small • marks any value that differs from the default.</p>
 <ul class="list">
-  <li><b>Ask me before a plan runs</b><span>On by default: you see the three-answer question. Turn it off if you trust the plans and want them to run at once.</span></li>
+  <li><b>Ask me before a plan runs</b><span>On by default: you see the three-answer question. Turn it off if you trust the plans and want them to run at once; gates Claude sets are then approved when their step starts (gates you add in the pane still wait).</span></li>
   <li><b>Plan every message</b><span>Off by default. When on, every message you type carries a reminder to plan before using tools, even for one-step tasks. Turn it on if you want the router in every request.</span></li>
   <li><b>Spend</b><span>The models and thinking the three levels run on. <em>Thrifty</em>: haiku low, sonnet low, opus medium (light, standard, deep). <em>Balanced</em> (default): haiku low, sonnet medium, opus high. <em>Best quality</em>: haiku high, sonnet high, opus high. <em>Custom</em> appears when you set the levels by hand under <em>Models per level</em>.</span></li>
   <li><b>Open the pane in new chats</b><span>Saves typing <code>/router</code> every time.</span></li>
@@ -337,7 +337,7 @@
 <summary><span class="t">Multi-day plans, links, gates and cluster jobs</span><span class="d">Persistent plans per project, artifact links, human gates and Slurm checks</span></summary>
 <div class="card-body">
 <h4>What it is</h4>
-<p>A named plan (<code>name: "v1-sweep"</code>) persists per project across sessions and git worktrees under <code>~/.config/model-router/plans/</code>, with a <strong>Plans ▾</strong> switcher in the pane and <code>/router plans</code>. Each step can carry artifact links (branch, worktree, helper terminal, cluster job ids, report path, <code>R</code>/<code>D</code>/<code>PR</code> refs), wait on other steps (<code>dependsOn</code>), or pause at a human approval gate (<code>gate</code>) that blocks delegation until you click <strong>Approve</strong>. The lead can do all of this through the plan tool too, cluster job checks included (<code>jobs</code>; Settings says when it did). Helper messages (<code>&lt;hc from="tXX"&gt;</code>) passively fill missing links, and an optional per-project <code>jobCheck</code> command batches active job ids to show live Slurm badges (<code>R</code>, <code>PD</code>, <code>OOM</code>, <code>FAIL</code>).</p>
+<p>A named plan (<code>name: "v1-sweep"</code>) persists per project across sessions and git worktrees under <code>~/.config/model-router/plans/</code>, with a <strong>Plans ▾</strong> switcher in the pane and <code>/router plans</code>. Each step can carry artifact links (branch, worktree, helper terminal, cluster job ids, report path, <code>R</code>/<code>D</code>/<code>PR</code> refs), wait on other steps (<code>dependsOn</code>), or pause at a human approval gate (<code>gate</code>) that blocks delegation until you click <strong>Approve</strong>. With auto-approve on, a gate Claude set is approved for you when its step starts (the step says <em>approved by auto-approve</em>); a gate you add in the pane always waits for you. The lead can do all of this through the plan tool too, cluster job checks included (<code>jobs</code>; Settings says when it did). Helper messages (<code>&lt;hc from="tXX"&gt;</code>) passively fill missing links, and an optional per-project <code>jobCheck</code> command batches active job ids to show live Slurm badges (<code>R</code>, <code>PD</code>, <code>OOM</code>, <code>FAIL</code>).</p>
 <h4>Do you need it?</h4>
 <p>Useful for multi-day workstreams with several branches, helpers and cluster jobs. Unnamed plans stay single-session and ephemeral as before.</p>
 <h4>Turn it on</h4>

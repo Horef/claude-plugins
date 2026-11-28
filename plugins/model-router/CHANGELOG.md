@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.44.0 (2026-11-28)
+- auto-approve also approves gates the lead set (owner's request 2026-11-28): approved when the step starts, by auto-approve; gates the person adds in the pane still wait
+
 ## 0.43.1 (2026-11-28)
 - test fixture: the models-report case no longer depends on today's date
 
