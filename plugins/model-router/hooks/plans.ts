@@ -1,5 +1,5 @@
 // Pure logic for O13: step artifact links, dependencies, approval gates, persistence, <hc> capture, and job health.
-import type { JobCheckConfig, JobHealthState, JobStatus, PersistedPlan, PlanSummary, Settings, Step, StepLinks } from '../types'
+import type { JobCheckConfig, JobHealthState, JobStatus, LinkFromMap, PersistedPlan, PlanSummary, Settings, Step, StepLinks } from '../types'
 
 const trimStr = (v: unknown, max = 240): string | undefined => {
   if (typeof v !== 'string') return undefined
@@ -458,4 +458,192 @@ export const formatJobSummary = (health: JobHealthState, ids: readonly string[])
   const err = health.error ? ` · error: ${health.error}` : ''
 
   return `${head}: ${items.join(', ')}${err}`
+}
+
+/** The shell command for a batch of job ids: `{ids}` becomes them, comma-separated; without it they go at the end. */
+export const jobCommandFor = (cmd: string, ids: readonly string[]): string => {
+  const joined = ids.join(',')
+
+  return cmd.includes('{ids}') ? cmd.replace(/\{ids\}/g, joined) : `${cmd} ${joined}`
+}
+
+/** Job ids typed by hand (commas or spaces between them), valid ones only, each once. */
+export const parseJobIds = (raw: string): string[] => {
+  const out: string[] = []
+  for (const id of raw.split(/[\s,]+/)) if (id && validJobId(id) && !out.includes(id)) out.push(id)
+
+  return out
+}
+
+export type JobScope = 'project' | 'all'
+
+/**
+ * Settings with one scope's job check changed (O15): 'all' edits the default for every project, 'project' this project's
+ * override, where a field set to undefined goes back to the default (an override left empty is removed).
+ */
+export const withJobCheck = (set: Settings, scope: JobScope, key: string, patch: Partial<Record<keyof JobCheckConfig, string | number | undefined>>): Settings => {
+  if (scope === 'all' || !key) {
+    const base: JobCheckConfig = set.jobCheck ?? { command: '', intervalSec: 0, timeoutMs: 15_000 }
+    const next = { ...base }
+    if (typeof patch.command === 'string') next.command = patch.command.trim()
+    if (typeof patch.intervalSec === 'number') next.intervalSec = patch.intervalSec
+    if (typeof patch.timeoutMs === 'number') next.timeoutMs = patch.timeoutMs
+
+    return { ...set, jobCheck: next }
+  }
+  const own: Partial<JobCheckConfig> = { ...(set.jobCheckByProject?.[key] ?? {}) }
+  for (const k of ['command', 'intervalSec', 'timeoutMs'] as const) {
+    if (!(k in patch)) continue
+    const v = patch[k]
+    if (v === undefined || (k === 'command' && typeof v === 'string' && !v.trim())) delete own[k]
+    else if (k === 'command') own.command = String(v).trim()
+    else own[k] = Number(v)
+  }
+  const all = { ...(set.jobCheckByProject ?? {}) }
+  if (Object.keys(own).length) all[key] = own
+  else delete all[key]
+
+  return { ...set, jobCheckByProject: all }
+}
+
+/** Where the job check in force comes from: this project's override, the default for all projects, or nowhere (off). */
+export const jobCheckSource = (set: Settings, key: string): 'project' | 'all' | 'off' => {
+  const own = key ? set.jobCheckByProject?.[key] : undefined
+  if (own?.command !== undefined) return own.command.trim() ? 'project' : 'off'
+
+  return set.jobCheck?.command?.trim() ? 'all' : 'off'
+}
+
+/** How long ago, in a few words: "just now", "4 min ago", "2 h ago", "3 d ago". */
+export const agoText = (iso: string | undefined, now: number): string => {
+  const t = iso ? Date.parse(iso) : NaN
+  if (!Number.isFinite(t)) return ''
+  const min = Math.max(0, Math.round((now - t) / 60_000))
+  if (min < 1) return 'just now'
+  if (min < 60) return `${min} min ago`
+  const h = Math.round(min / 60)
+
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} d ago`
+}
+
+/**
+ * A step's jobs in one short badge: `job 482910 R` for one; `jobs 2R 1PD` for several, unchecked ones as `?`; `3 jobs`
+ * before any check. `bad` when one failed (FAIL, OOM, TO, CA…), `running` when one runs and none failed.
+ */
+export const jobsBadge = (ids: readonly string[], health: JobHealthState): { text: string; bad: boolean; running: boolean } => {
+  const states = ids.map(id => health.jobs[id])
+  const bad = states.some(s => s?.bad)
+  const running = !bad && states.some(s => s?.badge === 'R')
+  if (ids.length === 1) return { text: `job ${ids[0]}${states[0] ? ` ${states[0].badge}` : ''}`, bad, running }
+  if (states.every(s => !s)) return { text: `${ids.length} jobs`, bad, running }
+  const counts = new Map<string, number>()
+  for (const s of states) counts.set(s?.badge ?? '?', (counts.get(s?.badge ?? '?') ?? 0) + 1)
+
+  return { text: `jobs ${[...counts].map(([b, n]) => `${n}${b}`).join(' ')}`, bad, running }
+}
+
+/** When the jobs were last checked, and whether that check failed: "checked 4 min ago", "not checked yet", "check failed 2 min ago: …". */
+export const jobsCheckedText = (health: JobHealthState, now: number): string => {
+  if (!health.checkedAt) return 'not checked yet'
+  const ago = agoText(health.checkedAt, now)
+  if (health.routeDown) return `${routeDownText(health, now)} (failed ${ago}: ${health.error ?? 'no connection'})`
+
+  return health.stale ? `check failed ${ago}: ${health.error ?? 'unknown error'}; states are from before` : `checked ${ago}`
+}
+
+/** Badges of a job that has ended: completed, failed in some way, or gone from the queue. */
+export const ENDED_BADGES = new Set(['CD', 'FAIL', 'OOM', 'TO', 'CA', 'NF', 'PR', 'gone'])
+export const jobEnded = (st: JobStatus | undefined): boolean => !!st && ENDED_BADGES.has(st.badge)
+
+/** The job ids a periodic check still asks about: those of unfinished steps whose last known state has not ended. */
+export const jobsToWatch = (list: readonly Step[], health: JobHealthState): string[] => activeJobIds(list).filter(id => !jobEnded(health.jobs[id]))
+
+const ROUTE_RE = /could not resolve|name or service not known|nodename nor servname|timed out|timeout|no route to host|network is unreachable|connection refused|connection closed|connection reset|host is down|kex_exchange_identification|broken pipe|port 22/i
+
+/** A failed check that says the way to the cluster is down (VPN off, no network): ssh exits 255, or a connection error. */
+export const isRouteError = (error: string | undefined, exitCode?: number): boolean => exitCode === 255 || ROUTE_RE.test(error ?? '')
+
+/** Minutes to wait after the n-th route failure in a row: 5, 10, 20, 40, 80, then 120 at most. */
+export const backoffMin = (fails: number): number => Math.min(120, 5 * 2 ** Math.max(0, fails - 1))
+
+/**
+ * Unfinished steps whose jobs have all ended, not yet told (O14): its key (step and job set, so a new job set is told
+ * again) and the line for the chat, "All jobs of [s2] ended: 2 CD, 1 FAIL."
+ */
+export const endedSteps = (list: readonly Step[], health: JobHealthState, told: readonly string[]): { id: string; key: string; text: string }[] =>
+  list.flatMap(s => {
+    if (s.group || s.status === 'done') return []
+    const ids = (s.links?.jobs ?? []).filter(validJobId)
+    if (ids.length === 0 || !ids.every(id => jobEnded(health.jobs[id]))) return []
+    const key = `${s.id}:${[...ids].sort().join(',')}`
+    if (told.includes(key)) return []
+    const counts = new Map<string, number>()
+    for (const id of ids) counts.set(health.jobs[id]!.badge, (counts.get(health.jobs[id]!.badge) ?? 0) + 1)
+
+    return [{ id: s.id, key, text: `All jobs of [${s.id}] ended: ${[...counts].map(([b, n]) => `${n} ${b}`).join(', ')}.` }]
+  })
+
+/** The route-down line: "route down, next try in 8 min" (or "next try now" once due). */
+export const routeDownText = (health: JobHealthState, now: number): string => {
+  if (!health.routeDown) return ''
+  const left = Math.ceil((Date.parse(health.routeDown.nextAt) - now) / 60_000)
+
+  return left > 0 ? `route down, next try in ${left} min` : 'route down, next try now'
+}
+
+export type LinkField = keyof StepLinks
+
+/** A step's links with one field set from what the person typed: lists split at commas or spaces (job ids must be valid), empty clears it. */
+export const withLinkField = (links: StepLinks | undefined, field: LinkField, raw: string): { links: StepLinks | undefined; dropped: string[] } => {
+  const next: Record<string, unknown> = { ...(links ?? {}) }
+  const dropped: string[] = []
+  if (field === 'jobs' || field === 'refs') {
+    const items = raw.split(/[\s,]+/).filter(Boolean)
+    const kept = field === 'jobs' ? items.filter(id => validJobId(id) || (dropped.push(id), false)) : items
+    next[field] = kept.length ? kept : undefined
+  } else {
+    next[field] = raw.trim() || undefined
+  }
+
+  return { links: cleanLinks(next), dropped }
+}
+
+/** The person ticks or unticks one step a step waits on: the new list, or why not (itself, its own parts, or a loop). */
+export const toggleDep = (list: readonly Step[], id: string, dep: string): { deps?: string[]; error?: string } => {
+  const s = list.find(x => x.id === id)
+  if (!s || dep === id || !list.some(x => x.id === dep)) return { error: `${dep} is not another step of this plan.` }
+  if (dep.startsWith(`${id}.`) || id.startsWith(`${dep}.`)) return { error: `${id} cannot wait on its own group or parts.` }
+  const had = s.dependsOn ?? []
+  const deps = had.includes(dep) ? had.filter(d => d !== dep) : [...had, dep]
+  const trial = list.map(x => (x.id === id ? { ...x, dependsOn: deps.length ? deps : undefined } : x))
+  if (!had.includes(dep) && validateDeps(trial).warnings.some(w => w.includes('cycle'))) return { error: `${id} cannot wait on ${dep}: ${dep} already waits on ${id}, directly or through other steps.` }
+
+  return { deps: deps.length ? deps : undefined }
+}
+
+export type LinkFrom = LinkFromMap
+
+/** What a helper message added to a step's links, by field and sender (O13 capture; shown as "← t21" in the pane). */
+export const capturedFields = (prev: StepLinks | undefined, next: StepLinks | undefined, from: string, had: LinkFrom | undefined): LinkFrom | undefined => {
+  const out: LinkFrom = { ...(had ?? {}) }
+  for (const f of ['branch', 'worktree', 'helper', 'report'] as const) {
+    if (next?.[f] && next[f] !== prev?.[f]) out[f] = { from, value: next[f]! }
+  }
+  for (const f of ['jobs', 'refs'] as const) {
+    const added = (next?.[f] ?? []).filter(x => !(prev?.[f] ?? []).includes(x))
+    if (added.length === 0) continue
+    const kept = had?.[f]?.from === from && Array.isArray(had[f]!.value) ? (had[f]!.value as string[]) : []
+    out[f] = { from, value: [...kept, ...added.filter(x => !kept.includes(x))] }
+  }
+
+  return Object.keys(out).length ? out : undefined
+}
+
+/** The helper a link (or one item of a list link) came from, while it still holds what the helper sent. */
+export const linkSource = (s: Step, field: LinkField, item?: string): string | undefined => {
+  const got = s.linkFrom?.[field]
+  if (!got) return undefined
+  if (Array.isArray(got.value)) return item !== undefined && got.value.includes(item) && s.links?.[field]?.includes(item as never) ? got.from : undefined
+
+  return s.links?.[field] === got.value ? got.from : undefined
 }

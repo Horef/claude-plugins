@@ -2,6 +2,33 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.42.2 (2026-11-28)
+- settings.json edited while no chat was open is read at chat start (was overwritten); a project job check typed in before 0.37 is read once (O15)
+
+## 0.42.1 (2026-11-28)
+- pty polish: /router jobs and Set up scroll Cluster jobs into view; squeue reasons not double-bracketed; gate field labelled Check first
+
+## 0.42.0 (2026-11-28)
+- links a helper's <hc> message filled in are marked ← tXX in step details until changed
+
+## 0.41.0 (2026-11-28)
+- step details change waits (loops refused), gates (add, prompt, undo approval, remove) and links field by field, with Copy; each change told to the lead
+
+## 0.40.0 (2026-11-28)
+- Plans ▾: Save this plan as, closed plans with Reopen, Close; /router plans open|close|save; person's plan actions told to the lead
+
+## 0.39.0 (2026-11-28)
+- jobs watched on a timer while idle; all jobs of a step ended wakes an idle chat once (switch in Cluster jobs) or queues a note; back-off 5-120 min while the route is down (O14)
+
+## 0.38.0 (2026-11-28)
+- jobs on screen: state counts on the row, each job and the last check in details with Check now or Set up, job states in the Herdr view
+
+## 0.37.0 (2026-11-28)
+- settings.json edited by hand is read when newer than the router's own write (O15)
+
+## 0.36.0 (2026-11-28)
+- Settings → Cluster jobs: per-project or global job check command, interval, timeout and Test; /router jobs (O15)
+
 ## 0.35.1 (2026-11-28)
 - require approvedBy quote for chat gate approval; pty separator and status dot polish
 

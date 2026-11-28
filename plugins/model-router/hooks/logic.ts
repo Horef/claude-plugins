@@ -446,6 +446,7 @@ export const mergeSettings = (stored: (Partial<Settings> & { compact?: boolean }
     intervalSec: wholeIn(stored?.jobCheck?.intervalSec, 0, 86_400) ?? DEFAULT_SETTINGS.jobCheck!.intervalSec,
     timeoutMs: wholeIn(stored?.jobCheck?.timeoutMs, 1000, 120_000) ?? DEFAULT_SETTINGS.jobCheck!.timeoutMs,
   },
+  jobWake: stored?.jobWake !== false,
   jobCheckByProject:
     stored?.jobCheckByProject && typeof stored.jobCheckByProject === 'object'
       ? Object.fromEntries(

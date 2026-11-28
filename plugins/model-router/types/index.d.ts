@@ -213,6 +213,8 @@ export type Settings = {
   jobCheck?: JobCheckConfig
   /** Per-project overrides for cluster job health checks, keyed by projectKey (O13). */
   jobCheckByProject?: Record<string, Partial<JobCheckConfig>>
+  /** When every job of a step has ended, start a turn telling the chat (a note at its next turn while it is busy) (O14). */
+  jobWake?: boolean
 }
 
 export type JobCheckConfig = {
@@ -238,6 +240,10 @@ export type JobHealthState = {
   stale?: boolean
   error?: string
   jobs: Record<string, JobStatus>
+  /** The way to the cluster failed (O14): failures in a row, and when the next periodic try is allowed. */
+  routeDown?: { fails: number; nextAt: string }
+  /** Steps whose ended jobs were told to the chat, as `<step>:<sorted ids>` (O14). */
+  told?: string[]
 }
 
 export type HereEffortSettings = {
@@ -290,6 +296,8 @@ export type Step = {
   group?: boolean
   /** N identical agents with this id run at once (a leaf only). */
   count?: number
+  /** Which links came from a helper's <hc> message (0.42). */
+  linkFrom?: LinkFromMap
   /** Runs of a counted step that have finished; the step is done at `count`. */
   runs?: number
   /** Helper step: the template the main agent launched, and the model the helper reported on screen. */
@@ -331,6 +339,9 @@ export type Step = {
 }
 
 /** Artifact links attached to a plan step (O13). */
+/** Links a helper message filled in (O13 capture), by field: who sent it and what it said (0.42). */
+export type LinkFromMap = Partial<Record<keyof StepLinks, { from: string; value: string | string[] }>>
+
 export type StepLinks = {
   branch?: string
   worktree?: string

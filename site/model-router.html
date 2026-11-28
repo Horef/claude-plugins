@@ -342,11 +342,11 @@
 <p>Useful for multi-day workstreams with several branches, helpers and cluster jobs. Unnamed plans stay single-session and ephemeral as before.</p>
 <h4>Turn it on</h4>
 <ol class="steps">
-  <li>Ask Claude to create a named plan (e.g. <code>name: "v1-sweep"</code>) or save an existing one with <code>plan: {action: "save", name: "…"}</code>.</li>
-  <li>For cluster job checks, set <code>jobCheck.command</code> (or per-project <code>jobCheckByProject</code>) in <code>~/.config/model-router/settings.json</code>; leave it empty to keep job checks off.</li>
+  <li>Save the plan in force from <strong>Plans ▾ → Save this plan as…</strong> in the pane (or <code>/router plans save v1-sweep</code>, or ask Claude for a named plan). The same drawer opens, closes and reopens saved plans (<em>Closed (n) ▸</em>); <code>/router plans open|close &lt;name&gt;</code> does it from the prompt.</li>
+  <li>For cluster job checks, run <code>/router jobs</code> (or open <strong>Settings → Cluster jobs</strong>, shown once a plan has job ids): pick <em>This project</em> or <em>All projects</em>, type the command (<code>{ids}</code> becomes the job ids, e.g. <code>ssh cluster "squeue -h -j {ids} -o '%i %T %M %R'"</code>), choose how often, and press <strong>Test</strong> to see what comes back. Empty turns checks off.</li>
 </ol>
 <h4>Check it works</h4>
-<p>The pane header reads <code>Plan: v1-sweep · 2 of 5 done</code> with <strong>Plans ▾</strong> (and <strong>↻ Jobs</strong> when jobs and a check command are set). A new session in the same repo auto-loads a single open plan with a one-line note.</p>
+<p>The pane header reads <code>Plan: v1-sweep · 2 of 5 done</code> with <strong>Plans ▾</strong> (and <strong>↻ Jobs</strong> when jobs and a check command are set). A step with jobs shows them in one badge (<code>jobs 2R 1PD</code>); its ▸ details list each job, when they were last checked, and <strong>↻ Check now</strong> (or <strong>Set up ▸</strong> while checks are off). With <em>Check every</em> set, jobs are checked while the chat is idle too; when every job of a step has ended, the chat is told once (<code>All jobs of [s2] ended: 2 CD, 1 FAIL.</code>), as a turn of its own if it is idle (<em>Wake the chat when jobs end</em>, on by default), else as a note. When the cluster cannot be reached (VPN off), checks back off (5, 10, 20… up to 120 min, one try per window) and the pane says <code>route down, next try in N min</code>. A new session in the same repo auto-loads a single open plan with a one-line note. Open a step (▸) to change what it waits on (<em>Change ▾</em>), add, approve, undo or remove its gate, edit its links (<em>Edit links ▸</em>) or copy a branch, worktree or report path; Claude is told of each change at its next turn.</p>
 </div>
 </details>
 

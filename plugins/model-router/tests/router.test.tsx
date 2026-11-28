@@ -5352,3 +5352,493 @@ test('O13 gates: tool gateApproved requires approvedBy quote, shows it in detail
   expect(allowed.deny).toBeUndefined()
   expect(allowed.result).toBeTruthy()
 })
+
+// --- O15: cluster job checks set and tested in the pane ---
+
+/** Picks a value on a desktop picker (a Select there). */
+const pickOption = (pane: Mounted, key: string, value: string) => (pane as unknown as { select: (q: never) => Promise<unknown> }).select({ key, value } as never)
+
+test('O15 Settings → Cluster jobs: shown with job ids, sets this project or all projects, interval and timeout, and Test runs it', async ($, on) => {
+  const ran: string[] = []
+  const projKey = projectKeyOf('default')
+  const { store } = await boot($, on, [], [], new Map(), () => {
+    on('process.run', (_, e) => {
+      const argv = (e as { argv: string[] }).argv
+      ran.push(argv.join(' '))
+      if (argv.join(' ').includes('broken')) return { value: { exitCode: 255, stdout: '', stderr: 'ssh: connect to host cluster port 22: Operation timed out' } }
+      return { value: { exitCode: 0, stdout: '482910 RUNNING 12:34 node01\n', stderr: '' } }
+    })
+  })
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  // No jobs and nothing set: the group is not there (fresh Settings stay at 12 controls).
+  let pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  expect(await pane.find({ type: 'Button', key: 'group:jobs' } as never)).toBeFalsy()
+  await pane.unmount()
+
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910', '482911'] } }] } as never)
+  pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  if (!(await pane.find({ type: 'Button', key: 'settings-done' } as never))) await pressPick(pane, 'settings')
+  expect((await pane.find({ type: 'Button', key: 'group:jobs' } as never)) as unknown).toBeTruthy()
+  expect(await pane.find(text(/^checks off$/))).toBeTruthy()
+  await pane.press({ key: 'group:jobs' })
+  // This project by default: the command goes to jobCheckByProject[projectKey], not the global default.
+  await pane.input({ key: 'jobs-command', text: `ssh cluster "squeue -h -j {ids} -o '%i %T %M %R'"` })
+  let set = store.get('settings') as { jobCheck: { command: string }; jobCheckByProject: Record<string, { command?: string; intervalSec?: number; timeoutMs?: number }> }
+  expect(set.jobCheckByProject[projKey]?.command).toBe(`ssh cluster "squeue -h -j {ids} -o '%i %T %M %R'"`)
+  expect(set.jobCheck.command).toBe('')
+  expect(await pane.find(text(/^Now: ssh cluster .*\(this project\)$/))).toBeTruthy()
+  await pickOption(pane, 'jobs-every', '600')
+  await pickOption(pane, 'jobs-timeout', '30000')
+  set = store.get('settings') as typeof set
+  expect(set.jobCheckByProject[projKey]).toEqual({ command: `ssh cluster "squeue -h -j {ids} -o '%i %T %M %R'"`, intervalSec: 600, timeoutMs: 30_000 })
+  // Test on the plan's jobs: one command with both ids, the states beside the button.
+  await pane.press({ key: 'jobs-test' })
+  expect(ran.filter(r => r.includes('squeue')).length).toBe(1)
+  expect(ran.at(-1)).toContain('482910,482911')
+  expect(await pane.find(text(/^✓ 482910 RUNNING 12:34 · 482911 GONE$/))).toBeTruthy()
+  // Ids typed by hand; a bad id is dropped.
+  await pane.input({ key: 'jobs-test-ids', text: '482999, bad;id' })
+  expect(ran.at(-1)).toContain('482999')
+  expect(ran.at(-1)).not.toContain('bad;id')
+  // All projects: the default, kept apart from this project's override.
+  await pickOption(pane, 'jobs-scope', 'all')
+  await pane.input({ key: 'jobs-command', text: 'broken {ids}' })
+  set = store.get('settings') as typeof set
+  expect(set.jobCheck.command).toBe('broken {ids}')
+  expect(set.jobCheckByProject[projKey]?.command).toContain('squeue')
+  // Emptying this project's command falls back to the default for all projects; Test shows the error.
+  await pickOption(pane, 'jobs-scope', 'project')
+  await pane.input({ key: 'jobs-command', text: '' })
+  set = store.get('settings') as typeof set
+  expect(set.jobCheckByProject[projKey]?.command).toBeUndefined()
+  expect(await pane.find(text(/^Now: broken \{ids\} \(all projects\)$/))).toBeTruthy()
+  await pane.press({ key: 'jobs-test' })
+  expect(await pane.find(text(/^✗ ssh: connect to host cluster port 22: Operation timed out$/))).toBeTruthy()
+  await pane.unmount()
+  // The plan tool's check uses what the pane set.
+  const res = (await $.tool.call({ tool: PLAN, checkJobs: true } as never)) as { result: string }
+  expect(res.result).toContain('stale')
+})
+
+test('O15 /router jobs says what is set and opens Settings → Cluster jobs, even with no jobs in the plan', async ($, on) => {
+  await boot($, on, [])
+  const said = String(((await $.command.run({ command: 'router', args: 'jobs' } as never)) as { text: string }).text)
+  expect(said).toContain('off for this project')
+  expect(said).toContain('Settings → Cluster jobs')
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' } as never)
+  expect(await pane.find({ key: 'group-body:jobs' } as never)).toBeTruthy()
+  expect(await pane.find({ key: 'jobs-command' } as never)).toBeTruthy()
+  await pane.unmount()
+})
+
+test('O15 settings.json edited by hand is read when newer than the router\'s own write; an older file or bad JSON is not', async ($, on) => {
+  const files = new Map<string, string>()
+  // The first file (an older version wrote it, no time kept) says autoApprove false and a job command: the store wins.
+  files.set(MIRROR, JSON.stringify({ settings: { ...DEFAULT_SETTINGS, jobCheck: { command: 'old {ids}', intervalSec: 0, timeoutMs: 15_000 } }, autoApprove: false }))
+  // A file's time moves on whenever its text changes, as a disk's does.
+  const seen = new Map<string, { text?: string; t: number }>()
+  let clock = 1_000_000
+  const dir = MIRROR.slice(0, MIRROR.lastIndexOf('/'))
+  const { store } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS }]], [], files, () => {
+    on('fs.list', (_, e) => {
+      if ((e as { path: string }).path !== dir || !files.has(MIRROR)) return { value: [] }
+      const was = seen.get(MIRROR)
+      if (!was || was.text !== files.get(MIRROR)) seen.set(MIRROR, { text: files.get(MIRROR), t: (clock += 10_000) })
+      return { value: [{ name: 'settings.json', kind: 'file' as const, size: 1, mtimeMs: seen.get(MIRROR)!.t, isLink: false }] }
+    })
+  })
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  expect((store.get('settings') as { jobCheck: { command: string } }).jobCheck.command).toBe('')
+  expect(store.get('autoApprove')).toBe(true)
+
+  // A change in the pane writes the file; the router's own write is not an edit.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  await pane.press({ key: 'open-pane' })
+  await $.turn.start({ text: 'second', turnId: 't1' })
+  const mine = JSON.parse(files.get(MIRROR)!) as { settings: { jobCheck: { command: string }; openPane: boolean } }
+  expect(mine.settings.jobCheck.command).toBe('')
+
+  // Edited by hand: read at the next turn, into the store, and said once in Settings.
+  mine.settings.jobCheck = { command: 'ssh c "squeue -h -j {ids}"', intervalSec: 600, timeoutMs: 15_000 } as never
+  files.set(MIRROR, JSON.stringify({ ...mine, alwaysPlan: true }))
+  await $.turn.start({ text: 'third', turnId: 't2' })
+  expect((store.get('settings') as { jobCheck: { command: string; intervalSec: number } }).jobCheck).toEqual({ command: 'ssh c "squeue -h -j {ids}"', intervalSec: 600, timeoutMs: 15_000 })
+  expect(store.get('alwaysPlan')).toBe(true)
+  expect(await pane.find({ type: 'Text', text: /^Read your edit of ~\/\.config\/model-router\/settings\.json\.$/ } as never)).toBeTruthy()
+  // Rewritten in the router's form; that write is not read again as an edit.
+  expect(files.get(MIRROR)).toContain('"intervalSec": 600')
+  await $.turn.start({ text: 'fourth', turnId: 't3' })
+  expect((store.get('settings') as { jobCheck: { command: string } }).jobCheck.command).toBe('ssh c "squeue -h -j {ids}"')
+
+  // Not valid JSON: left alone, the store kept, and Settings say why.
+  files.set(MIRROR, '{ "settings": { oops')
+  await $.turn.start({ text: 'fifth', turnId: 't4' })
+  expect((store.get('settings') as { jobCheck: { command: string } }).jobCheck.command).toBe('ssh c "squeue -h -j {ids}"')
+  expect(await pane.find({ type: 'Text', text: /not valid JSON/ } as never)).toBeTruthy()
+  await pane.unmount()
+})
+
+// --- Job states on screen (0.38) ---
+
+test('jobs on screen: the row counts states, details list each job with the last check and ↻ Check now; checks off offer Set up ▸', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const ran: string[] = []
+  await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}' } } }]], [], new Map(), () => {
+    on('process.run', (_, e) => {
+      ran.push((e as { argv: string[] }).argv.join(' '))
+      return { value: { exitCode: 0, stdout: '482910 RUNNING 12:34 node01\n482911 OUT_OF_MEMORY 05:00\n', stderr: '' } }
+    })
+  })
+  await $.tool.call({
+    tool: PLAN,
+    steps: [
+      { id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910', '482911'] } },
+      { id: 's2', title: 'Fit', tier: 'light', where: 'here', links: { jobs: ['482912'] } },
+    ],
+  } as never)
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  expect(await pane.find(text(/^· 2 jobs$/))).toBeTruthy()
+  expect(await pane.find(text(/^· job 482912$/))).toBeTruthy()
+  await pane.press({ key: 'open:s1' })
+  expect(await pane.find(text(/^Job 482910: not checked$/))).toBeTruthy()
+  expect(await pane.find(text(/^not checked yet$/))).toBeTruthy()
+  await pane.press({ key: 'jobs-check:s1' })
+  expect(ran.filter(r => r.startsWith('sh -c sq')).length).toBe(1)
+  expect(await pane.find(text(/^· jobs 1R 1OOM$/))).toBeTruthy()
+  expect(await pane.find(text(/^· job 482912 gone$/))).toBeTruthy()
+  expect(await pane.find(text(/^Job 482910: RUNNING 12:34 \(node01\)$/))).toBeTruthy()
+  expect(await pane.find(text(/^Job 482911: OUT_OF_MEMORY 05:00$/))).toBeTruthy()
+  expect(await pane.find(text(/^checked just now$/))).toBeTruthy()
+  await pane.unmount()
+
+  // The Herdr view gets the same states and the time of the check.
+  const snap = buildSnapshot({
+    router: VERSION,
+    chat: 'c1',
+    at: new Date('2026-11-28T10:05:00Z'),
+    status: 'approved',
+    health: { ok: true, text: 'Router on' },
+    list: [{ ...newStep('s1', 'Sweep', 'light', 'here'), links: { jobs: ['482910', '482911'] } }],
+    set: DEFAULT_SETTINGS,
+    main: { cost: 0 },
+    planBaseCost: 0,
+    totals: { mainCost: 0, agentCost: 0, mainEquivalent: 0, steps: 0, helper: EMPTY_HELPER },
+    jobs: { checkedAt: '2026-11-28T10:01:00Z', jobs: { '482910': { id: '482910', state: 'RUNNING', badge: 'R' }, '482911': { id: '482911', state: 'PENDING', badge: 'PD' } } },
+  })
+  expect(snap.steps[0]!.notes.join(' ')).toContain('jobs 1R 1PD (482910,482911) · checked 4 min ago')
+})
+
+test('jobs on screen: with checks off the details say so and Set up ▸ opens Settings → Cluster jobs', async ($, on) => {
+  await boot($, on, [])
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' } as never)
+  await pane.press({ key: 'open:s1' })
+  expect(await pane.find({ type: 'Text', text: /^Job checks are off\.$/ } as never)).toBeTruthy()
+  await pane.press({ key: 'jobs-setup:s1' })
+  expect(await pane.find({ key: 'group-body:jobs' } as never)).toBeTruthy()
+  await pane.unmount()
+})
+
+// --- O14: jobs watched while idle, a wake when all jobs of a step end, back-off while the route is down ---
+
+test('O14 jobs are checked on a timer; all jobs of a step ended wakes an idle chat once; a down route backs off 5, 10 min with one try a window', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const ran: string[] = []
+  const prompts: string[] = []
+  let out: { exitCode: number; stdout: string; stderr: string } = { exitCode: 0, stdout: '482910 RUNNING 1:00\n482911 PENDING\n482912 RUNNING 1:00\n', stderr: '' }
+  let clock!: ReturnType<typeof mock.clock>
+  const { rows } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}', intervalSec: 600 } } }]], [], new Map(), () => {
+    clock = mock.clock(on, { now: Date.parse('2026-11-28T10:00:00Z') })
+    on('process.run', (_, e) => {
+      const cmd = (e as { argv: string[] }).argv.join(' ')
+      if (!cmd.startsWith('sh -c sq')) return { value: { exitCode: 1, stdout: '', stderr: '' } }
+      ran.push(cmd)
+      return { value: out }
+    })
+    on('prompt.submit', (_, e) => {
+      prompts.push((e as { text: string }).text)
+      return { text: (e as { text: string }).text }
+    })
+  })
+  const end = (turnId: string) => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' } as never)
+  await $.tool.call({
+    tool: PLAN,
+    steps: [
+      { id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910', '482911'] } },
+      { id: 's2', title: 'Fit', tier: 'light', where: 'here', links: { jobs: ['482912'] } },
+    ],
+  } as never)
+  await $.turn.start({ text: 'go', turnId: 't0' })
+  await clock.settle()
+  expect(ran.length).toBe(1)
+  await end('t0')
+  // The timer looks each minute; the interval (10 min) decides.
+  await clock.advance(60_000)
+  expect(ran.length).toBe(1)
+  out = { exitCode: 0, stdout: '482910 COMPLETED 2:00\n482911 FAILED 0:10\n482912 RUNNING 3:00\n', stderr: '' }
+  await clock.advance(540_000)
+  expect(ran.length).toBe(2)
+  // Every job of s1 has ended: the idle chat gets one turn saying so.
+  expect(prompts).toEqual(['[model-router] All jobs of [s1] ended: 1 CD, 1 FAIL.'])
+  // Ended jobs are not asked about again, and s1 is not told twice.
+  out = { exitCode: 255, stdout: '', stderr: 'ssh: connect to host cluster port 22: Network is unreachable' }
+  await clock.advance(600_000)
+  expect(ran.length).toBe(3)
+  expect(ran.at(-1)).toContain('sq 482912')
+  expect(ran.at(-1)).not.toContain('482910')
+  // Route down: no try for 5 min, then one; then 10 min.
+  for (let i = 0; i < 4; i++) await clock.advance(60_000)
+  expect(ran.length).toBe(3)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'open:s2' })
+  expect(await pane.find({ type: 'Text', text: /^route down, next try in 1 min \(failed 4 min ago: ssh: connect to host cluster port 22: Network is unreachable\)$/ } as never)).toBeTruthy()
+  await clock.advance(60_000)
+  expect(ran.length).toBe(4)
+  for (let i = 0; i < 9; i++) await clock.advance(60_000)
+  expect(ran.length).toBe(4)
+  // ↻ (checkJobs) still forces one try inside the window.
+  const forced = (await $.tool.call({ tool: PLAN, checkJobs: true } as never)) as { result: string }
+  expect(ran.length).toBe(5)
+  expect(forced.result).toContain('route down, next try in 20 min')
+  // The chat is busy when s2's jobs end: a router note at its next turn, no wake.
+  await $.turn.start({ text: 'busy', turnId: 't1' })
+  out = { exitCode: 0, stdout: '482912 COMPLETED 9:00\n', stderr: '' }
+  await clock.advance(20 * 60_000)
+  expect(ran.length).toBe(6)
+  expect(prompts.length).toBe(1)
+  await end('t1')
+  await $.turn.start({ text: 'next', turnId: 't2' })
+  expect(JSON.stringify(rows.appended())).toContain('All jobs of [s2] ended: 1 CD.')
+  await pane.unmount()
+})
+
+test('O14 Wake the chat when jobs end: on by default in Cluster jobs; off, an ended step is a router note instead', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const prompts: string[] = []
+  const { store, rows } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}' } } }]], [], new Map(), () => {
+    on('process.run', () => ({ value: { exitCode: 0, stdout: '482910 COMPLETED 2:00\n', stderr: '' } }))
+    on('prompt.submit', (_, e) => {
+      prompts.push((e as { text: string }).text)
+      return { text: (e as { text: string }).text }
+    })
+  })
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  if (!(await pane.find({ key: 'group-body:jobs' } as never))) await pane.press({ key: 'group:jobs' })
+  expect((await pane.find({ type: 'Button', key: 'jobs-wake' } as never) as { text?: string })?.text).toBe('On')
+  await pane.press({ key: 'jobs-wake' })
+  expect((store.get('settings') as { jobWake: boolean }).jobWake).toBe(false)
+  await pane.unmount()
+  // Asked by the chat itself (checkJobs): the note comes back in that call's result.
+  const res = (await $.tool.call({ tool: PLAN, checkJobs: true } as never)) as { result: string }
+  expect(prompts).toEqual([])
+  expect(res.result).toContain('All jobs of [s1] ended: 1 CD.')
+  void rows
+})
+
+// --- Plans ▾: save, reopen and close from the pane and /router plans (0.40) ---
+
+test('Plans ▾: Save as names a plan, Closed lists closed plans to Reopen, Close; /router plans open|close|save; the lead is told', async ($, on) => {
+  const files = new Map<string, string>()
+  const dir = `${HOME}/.config/model-router/plans/${projectKeyOf('default')}`
+  const listDir = (d: string) => {
+    const prefix = d.endsWith('/') ? d : `${d}/`
+    return [...files.keys()].filter(k => k.startsWith(prefix) && !k.slice(prefix.length).includes('/')).map(k => ({ name: k.slice(prefix.length), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }))
+  }
+  const now = new Date().toISOString()
+  files.set(`${dir}/calib.json`, JSON.stringify({ version: 1, name: 'calib', project: '/', status: 'closed', createdAt: now, updatedAt: '2026-11-20T10:00:00Z', revision: 2, planStatus: 'approved', steps: [{ ...newStep('c1', 'Calibrate', 'light', 'here'), status: 'done' }] }))
+  await boot($, on, [], [], files, () => {
+    on('fs.list', (_, e) => ({ value: listDir((e as { path: string }).path) }))
+  })
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  const notesOf = async () => String(((await $.tool.call({ tool: PLAN, plan: { action: 'list' } } as never)) as { result: string }).result)
+
+  // With a closed saved plan in the project the handle is there even before naming this plan.
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here' }, { id: 's2', title: 'Fit', tier: 'light', where: 'here', dependsOn: ['s1'] }] } as never)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'plans-toggle' })
+  await pane.input({ key: 'plan-save-name', text: 'V1 Sweep' })
+  expect(files.has(`${dir}/v1-sweep.json`)).toBe(true)
+  expect(await pane.find(text(/^Plan: v1-sweep · 0 of 2 done/))).toBeTruthy()
+  expect(await notesOf()).toContain('The person saved this plan as "v1-sweep"')
+  // A name another saved plan has is refused, beside the field.
+  const refused = String(((await $.command.run({ command: 'router', args: 'plans save calib' } as never)) as { text: string }).text)
+  expect(refused).toContain('already called "calib"')
+  // Closed plans behind one handle; Reopen makes it the plan in force and tells the lead its steps.
+  if (!(await pane.find({ key: 'plans-drawer' } as never))) await pane.press({ key: 'plans-toggle' })
+  await pane.press({ key: 'plans-closed' })
+  await pane.press({ key: 'plan-reopen:calib' })
+  expect(await pane.find(text(/^Plan: calib · 1 of 1 done/))).toBeTruthy()
+  const told = await notesOf()
+  expect(told).toContain('The person opened the saved plan "calib"')
+  expect(told).toContain('[c1] Calibrate')
+  expect(JSON.parse(files.get(`${dir}/calib.json`)!).status).toBe('open')
+  // Close another open plan from the drawer.
+  if (!(await pane.find({ key: 'plans-drawer' } as never))) await pane.press({ key: 'plans-toggle' })
+  await pane.press({ key: 'plan-close:v1-sweep' })
+  expect(JSON.parse(files.get(`${dir}/v1-sweep.json`)!).status).toBe('closed')
+  // /router plans close closes the plan in force; the empty pane still offers the saved plans.
+  const closed = String(((await $.command.run({ command: 'router', args: 'plans close' } as never)) as { text: string }).text)
+  expect(closed).toBe('Closed plan "calib".')
+  expect(await pane.find(text(/^No plan yet/))).toBeTruthy()
+  expect((await pane.find({ type: 'Button', key: 'plans-toggle' } as never) as { text?: string })?.text).toMatch(/^Saved plans \(2\)/)
+  const opened = String(((await $.command.run({ command: 'router', args: 'plans open v1-sweep' } as never)) as { text: string }).text)
+  expect(opened).toContain('Opened plan "v1-sweep"')
+  await pane.unmount()
+})
+
+test('Plans ▾ stays away from a plain new plan (the control budget), and comes with links, waits or gates', async ($, on) => {
+  await boot($, on, [])
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Read', tier: 'light', where: 'here' }] } as never)
+  let pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  expect(await pane.find({ type: 'Button', key: 'plans-toggle' } as never)).toBeFalsy()
+  await pane.unmount()
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Read', tier: 'light', where: 'here', gate: true }] } as never)
+  pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  expect(await pane.find({ type: 'Button', key: 'plans-toggle' } as never)).toBeTruthy()
+  await pane.unmount()
+})
+
+// --- Changing waits, gates and links in a step's details (0.41) ---
+
+test('details: waits ticked and unticked (a loop refused), gate added with a prompt, approved, undone and removed; each told to the lead', async ($, on) => {
+  on('tool.call', { tool: 'Agent' }, () => ({ result: { output: 'ran' } }))
+  await boot($, on, [])
+  await $.tool.call({
+    tool: PLAN,
+    steps: [
+      { id: 's1', title: 'Sweep', tier: 'light', where: 'here' },
+      { id: 's2', title: 'Fit', tier: 'standard', where: 'agent', dependsOn: ['s1'] },
+      { id: 's3', title: 'Write', tier: 'standard', where: 'agent' },
+    ],
+  } as never)
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  const notesOf = async () => String(((await $.tool.call({ tool: PLAN, update: [] } as never)) as { result: string }).result)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'open:s3' })
+  expect(await pane.find(text(/^Waits on nothing$/))).toBeTruthy()
+  await pane.press({ key: 'deps-edit:s3' })
+  await pane.press({ key: 'dep:s3:s2' })
+  expect(await pane.find(text(/^Waits on: s2 \(○\)$/))).toBeTruthy()
+  expect(await pane.find(text(/· waits: s2/))).toBeTruthy()
+  expect(await notesOf()).toContain('The person changed what step [s3] waits on: s2.')
+  // s1 → s3 would close a loop (s3 waits on s2, which waits on s1).
+  await pane.press({ key: 'open:s1' })
+  await pane.press({ key: 'deps-edit:s1' })
+  await pane.press({ key: 'dep:s1:s3' })
+  expect(await pane.find(text(/^s1 cannot wait on s3: s3 already waits on s1/))).toBeTruthy()
+  expect(await pane.find(text(/^Waits on nothing$/))).toBeTruthy()
+  await pane.press({ key: 'deps-edit:s1' })
+  // Untick (one step's list is open at a time).
+  await pane.press({ key: 'deps-edit:s3' })
+  await pane.press({ key: 'dep:s3:s2' })
+  expect(await pane.find(text(/· waits: s2/))).toBeFalsy()
+
+  // A gate from the pane blocks delegation; its prompt is typed; Approve, Undo approval, Remove.
+  await pane.press({ key: 'gate-toggle:s3' })
+  expect(await pane.find(text(/^Gate: approval needed \(waiting\)$/))).toBeTruthy()
+  await pane.input({ key: 'gate-prompt:s3', text: 'owner reads the fit first' })
+  expect(await pane.find(text(/^· gate: owner reads the fit first$/))).toBeTruthy()
+  expect(await notesOf()).toContain('The person put a gate on step [s3] (owner reads the fit first)')
+  expect(((await $.tool.call({ tool: 'Agent', description: '[s3] Write', prompt: 'go' } as never)) as { deny?: string }).deny).toMatch(/gated/)
+  await pane.press({ key: 'gate-approve:s3' })
+  expect(await pane.find(text(/^Gate: owner reads the fit first \(approved\)$/))).toBeTruthy()
+  await pane.press({ key: 'gate-undo:s3' })
+  expect(await pane.find(text(/^Gate: owner reads the fit first \(waiting\)$/))).toBeTruthy()
+  expect(await notesOf()).toContain('The person took back the approval of step [s3]')
+  expect(((await $.tool.call({ tool: 'Agent', description: '[s3] Write', prompt: 'go' } as never)) as { deny?: string }).deny).toMatch(/gated/)
+  await pane.press({ key: 'gate-toggle:s3' })
+  expect(await pane.find(text(/^No gate$/))).toBeTruthy()
+  expect(await notesOf()).toContain('The person removed the gate on step [s3].')
+  expect(((await $.tool.call({ tool: 'Agent', description: '[s3] Write', prompt: 'go' } as never)) as { deny?: string }).deny).toBeUndefined()
+  await pane.unmount()
+})
+
+test('details: links added, changed and removed field by field (bad job ids left out, said why), and copied', async ($, on) => {
+  const copied: string[] = []
+  await boot($, on, [], [], new Map(), () => {
+    on('ui.copy', (_, e) => {
+      copied.push((e as { text: string }).text)
+      return { value: { isCopied: true } }
+    })
+    helperWorld(on, new Map()).setup()
+  })
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here' }] } as never)
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  const notesOf = async () => String(((await $.tool.call({ tool: PLAN, update: [] } as never)) as { result: string }).result)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'open:s1' })
+  await pane.press({ key: 'links-edit:s1' })
+  await pane.input({ key: 'link:s1:branch', text: 'feat/v2' })
+  await pane.input({ key: 'link:s1:worktree', text: '../repo-v2' })
+  await pane.input({ key: 'link:s1:jobs', text: '482910, 482911 rm;-rf' })
+  expect(await pane.find(text(/^Branch: feat\/v2$/))).toBeTruthy()
+  expect(await pane.find(text(/^Not a job id, left out: rm;-rf$/))).toBeTruthy()
+  expect(await pane.find(text(/^· 2 jobs$/))).toBeTruthy()
+  const told = await notesOf()
+  expect(told).toContain("The person set step [s1]'s branch link to feat/v2.")
+  expect(told).toContain("The person set step [s1]'s jobs link to 482910, 482911.")
+  // An empty field removes that link only.
+  await pane.input({ key: 'link:s1:branch', text: '' })
+  expect(await pane.find(text(/^Branch: /))).toBeFalsy()
+  expect(await pane.find(text(/^Worktree: \.\.\/repo-v2$/))).toBeTruthy()
+  // Copy puts the value on the clipboard and says so.
+  await pane.press({ key: 'copy:s1:worktree' })
+  expect(copied).toEqual(['../repo-v2'])
+  expect(await pane.find(text(/^Worktree copied\.$/))).toBeTruthy()
+  await pane.unmount()
+})
+
+// --- Links taken from helper messages are marked (0.42) ---
+
+test('links a helper message filled in are marked ← tXX in the details, until someone changes them; lead-set links are not', async ($, on) => {
+  await boot($, on, [])
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'standard', where: 'helper', links: { helper: 't21', branch: 'lead-branch', refs: ['D9'] } }] } as never)
+  await $.turn.start({ text: '<hc from="t21">Submitted batch job 482910. report: .scratch/REPORT.md. Added R14.</hc>', turnId: 't-hc1' })
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'open:s1' })
+  expect(await pane.find(text(/^Report: \.scratch\/REPORT\.md ← t21$/))).toBeTruthy()
+  expect(await pane.find(text(/^Branch: lead-branch$/))).toBeTruthy()
+  expect(await pane.find(text(/^Refs: D9, R14 ← t21$/))).toBeTruthy()
+  expect(await pane.find(text(/^Job 482910: not checked ← t21$/))).toBeTruthy()
+  expect(await pane.find(text(/^← marks a link taken from a helper's message\.$/))).toBeTruthy()
+  // The person changes the report: it is theirs now, no mark.
+  await pane.press({ key: 'links-edit:s1' })
+  await pane.input({ key: 'link:s1:report', text: 'docs/REPORT.md' })
+  expect(await pane.find(text(/^Report: docs\/REPORT\.md$/))).toBeTruthy()
+  await pane.unmount()
+})
+
+test('O15 upgrade: a project job check typed into settings.json before 0.37 (no write time kept yet) is read once; nothing else from that file', async ($, on) => {
+  const files = new Map<string, string>()
+  const key = 'simple_complex_v1-01601a2c'
+  files.set(MIRROR, JSON.stringify({ settings: { ...DEFAULT_SETTINGS, log: false, jobCheckByProject: { [key]: { command: 'ssh hpc "squeue -h -j {ids} -o \'%i %T %M %R\'"', intervalSec: 600 } } }, autoApprove: false }))
+  const dir = MIRROR.slice(0, MIRROR.lastIndexOf('/'))
+  const { store } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS }]], [], files, () => {
+    on('fs.list', (_, e) => ((e as { path: string }).path === dir && files.has(MIRROR) ? { value: [{ name: 'settings.json', kind: 'file' as const, size: 1, mtimeMs: 5_000, isLink: false }] } : { value: [] }))
+  })
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  const set = store.get('settings') as { log: boolean; jobCheckByProject: Record<string, { command?: string; intervalSec?: number }> }
+  expect(set.jobCheckByProject[key]).toEqual({ command: 'ssh hpc "squeue -h -j {ids} -o \'%i %T %M %R\'"', intervalSec: 600 })
+  // The rest of the file is the store's old copy: the store wins there.
+  expect(set.log).toBe(true)
+  expect(store.get('autoApprove')).toBe(true)
+  expect(typeof store.get('mirrorAt')).toBe('number')
+})
+
+test('O15 settings.json edited while no chat was open is read when the next chat starts, not overwritten by the store', async ($, on) => {
+  const files = new Map<string, string>()
+  files.set(MIRROR, JSON.stringify({ settings: { ...DEFAULT_SETTINGS, jobCheck: { command: 'sq {ids}', intervalSec: 300, timeoutMs: 15_000 } } }))
+  const dir = MIRROR.slice(0, MIRROR.lastIndexOf('/'))
+  const { store } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS }], ['mirrorAt', 1_000]], [], files, () => {
+    on('fs.list', (_, e) => ((e as { path: string }).path === dir && files.has(MIRROR) ? { value: [{ name: 'settings.json', kind: 'file' as const, size: 1, mtimeMs: files.get(MIRROR)!.startsWith('{\n') ? 9_000 : 5_000, isLink: false }] } : { value: [] }))
+  })
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  expect((store.get('settings') as { jobCheck: { command: string; intervalSec: number } }).jobCheck).toEqual({ command: 'sq {ids}', intervalSec: 300, timeoutMs: 15_000 })
+  expect(files.get(MIRROR)).toContain('"command": "sq {ids}"')
+})

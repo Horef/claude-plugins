@@ -2,7 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Hook, ModelUsage, Register } from 'claude-code'
 
-import type { CostView, Effort, EffortSwitch, HelperChoice, HelperPick, HelperState, HelperTotals, HelperUsage, HistoryEntry, Lifetime, ModelNews, ModelNote, ModelsReport, PersistedPlan, PlanNode, PlanSummary, Proposal, Rung, Settings, Step, StepDraft, StepKnown, Tier, Totals, Usage, Verdict, Where } from '../types'
+import type { CostView, Effort, EffortSwitch, HelperChoice, HelperPick, HelperState, HelperTotals, HelperUsage, HistoryEntry, JobStatus, Lifetime, ModelNews, ModelNote, ModelsReport, PersistedPlan, PlanNode, PlanSummary, Proposal, Rung, Settings, Step, StepDraft, StepKnown, Tier, Totals, Usage, Verdict, Where } from '../types'
 import {
   EMPTY_HELPER,
   EMPTY_USAGE,
@@ -143,7 +143,8 @@ import {
 import { CHECK_TIMEOUT_MS, UPDATING_URL, afterCheck, changelogUrl, dueForCheck, guideUrl, isDevInstall, isNewer, manifestUrl, updateRequest, versionOfManifest } from './update'
 import type { UpdateState } from './update'
 import { TAGS, checkNote, findNote, mergeNotes, normId, parseNotesFile } from './notes'
-import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, isGated, mergeLinks, mergePersistedSteps, normPlanName, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps } from './plans'
+import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, backoffMin, endedSteps, capturedFields, isGated, isRouteError, linkSource, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
+import type { JobScope, LinkField } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
 import type { Check, HelperAdvice, HelperMode, Learned, Suggestion } from './logic'
@@ -213,11 +214,30 @@ const planName = atom({ plugin: 'model-router', key: 'planName' } as const, '')
 const planRevision = atom({ plugin: 'model-router', key: 'planRevision' } as const, 0)
 const openPlans = atom({ plugin: 'model-router', key: 'openPlans' } as const, [])
 const showPlans = atom({ plugin: 'model-router', key: 'showPlans' } as const, false)
+// Closed saved plans of this project (the drawer's Closed list), whether it is open, and why a pane action was refused.
+const closedPlans = atom({ plugin: 'model-router', key: 'closedPlans' } as const, [])
+const showClosed = atom({ plugin: 'model-router', key: 'showClosed' } as const, false)
+const plansNote = atom({ plugin: 'model-router', key: 'plansNote' } as const, '')
+// Editing a step's waits or links in its details (one step at a time), and the one-line answer under it (a refusal, "copied").
+const editingDeps = atom({ plugin: 'model-router', key: 'editingDeps' } as const, '')
+const editingLinks = atom({ plugin: 'model-router', key: 'editingLinks' } as const, '')
+const stepNote = atom({ plugin: 'model-router', key: 'stepNote' } as const, { id: '', text: '', bad: false })
 const jobHealth = atom({ plugin: 'model-router', key: 'jobHealth' } as const, { jobs: {} })
+// Settings → Cluster jobs (O15): the scope being edited ('' = the one in force), the Test button's result, and whether
+// /router jobs asked for the group (it is shown then even with no jobs and nothing set).
+const jobScope = atom({ plugin: 'model-router', key: 'jobScope' } as const, '')
+const jobTest = atom({ plugin: 'model-router', key: 'jobTest' } as const, { running: false, ok: false, text: '', ran: '' })
+const jobsAsked = atom({ plugin: 'model-router', key: 'jobsAsked' } as const, false)
+// What happened to a hand edit of settings.json (O15), said once in Settings.
+const mirrorNote = atom({ plugin: 'model-router', key: 'mirrorNote' } as const, '')
 const projectInfo = { key: '', root: '' }
 let jobCheckBusy = false
+// The periodic job check's timer (O14), and whether the main chat is in a turn (a wake then waits as a note).
+let jobTimer: { cancel: () => void } | undefined
+const JOB_TICK_MS = 60_000
+let leadBusy = false
 
-const STORE = { auto: 'autoApprove', always: 'alwaysPlan', settings: 'settings', history: 'history', lifetime: 'lifetime', effortLog: 'effortLog', genome: 'genomeNoted', modelNews: 'modelNews', welcome: 'welcomeSeen', update: 'update' }
+const STORE = { mirrorAt: 'mirrorAt', auto: 'autoApprove', always: 'alwaysPlan', settings: 'settings', history: 'history', lifetime: 'lifetime', effortLog: 'effortLog', genome: 'genomeNoted', modelNews: 'modelNews', welcome: 'welcomeSeen', update: 'update' }
 const EFFORT_LOG_CAP = 200
 const HISTORY_CAP = 500
 
@@ -365,6 +385,7 @@ async function publishState($: EngineInterface) {
       main: await read($, main),
       planBaseCost: (await read($, planBase)).mainCost,
       totals: await read($, chatTotals),
+      jobs: await read($, jobHealth),
       news: newsLines(newModelsCard({ news: await read($, modelNews), notes: await read($, modelNotes), report: hs.report, cache: hs.models, cfg: hs.status === 'ready' ? hs.config : undefined, set, today: dayOf(new Date()) })),
     })
     const same = snapshotKey(snap)
@@ -460,9 +481,89 @@ async function writeMirror($: EngineInterface) {
       await syncShared($)
       const body = { settings: await read($, settings), autoApprove: await read($, autoApprove), alwaysPlan: await read($, alwaysPlan) }
       await $.fs.write(path, `${JSON.stringify(body, null, 2)}\n`)
+      // The file's time after the router's own write: a later time means it was edited by hand (O15).
+      await $.store.set(STORE.mirrorAt, (await mirrorTime($)) ?? Date.now())
     })
   } catch (err) {
     await fault($, 'mirror', err)
+  }
+}
+
+/** The mirror file's modification time in ms, or undefined (no home, no file, or no listing). */
+async function mirrorTime($: EngineInterface): Promise<number | undefined> {
+  try {
+    const path = await mirrorPath($)
+    if (!path) return undefined
+    const cut = path.lastIndexOf('/')
+    const hit = (await $.fs.list(path.slice(0, cut))).find(x => x.name === path.slice(cut + 1))
+
+    return typeof hit?.mtimeMs === 'number' ? hit.mtimeMs : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * O15: settings.json edited by hand, that is newer than the router's own last write of it, is read into the store (the
+ * whole file, as a settings change) and then written back in the router's form. Checked when a chat starts, at each turn
+ * and when Settings open. A file that is not valid JSON is left alone and said so in Settings. Never throws.
+ */
+async function adoptNewerMirror($: EngineInterface): Promise<boolean> {
+  try {
+    const t = await mirrorTime($)
+    if (t === undefined) return false
+    const at = await $.store.get(STORE.mirrorAt)
+    // No time kept yet (an older version wrote the file): this file is the baseline, not an edit. Versions before 0.37
+    // never wrote a project's job check there (no way to set one), so one the store lacks is a hand edit (O15): read it.
+    if (typeof at !== 'number') {
+      await $.store.set(STORE.mirrorAt, t)
+      const m = await readMirror($)
+      const fileSet = m?.settings && typeof m.settings === 'object' ? mergeSettings(m.settings) : undefined
+      const cur = await read($, settings)
+      const fresh = Object.entries(fileSet?.jobCheckByProject ?? {}).filter(([k, v]) => v.command?.trim() && !cur.jobCheckByProject?.[k])
+      if (fresh.length === 0) return false
+      // Straight to the store: this runs while the remembered state loads, before editSettings may.
+      await locked('settings', async () => {
+        const base = mergeSettings(((await $.store.get(STORE.settings)) as Partial<Settings> | undefined) ?? cur)
+        const next = { ...base, jobCheckByProject: { ...(base.jobCheckByProject ?? {}), ...Object.fromEntries(fresh) } }
+        await $.store.set(STORE.settings, next)
+        await update($, settings, () => next)
+      })
+      await update($, mirrorNote, () => 'Read the cluster job settings from your edit of ~/.config/model-router/settings.json.')
+      await logEvent($, 'mirror-read', { jobsOnly: true })
+      await writeMirror($)
+      return true
+    }
+    if (t <= at + 1000) return false
+    await $.store.set(STORE.mirrorAt, t)
+    const m = await readMirror($)
+    if (!m) {
+      await update($, mirrorNote, () => 'settings.json was edited but is not valid JSON, so it was not read; Settings here are unchanged.')
+      await logEvent($, 'mirror-unreadable')
+      return false
+    }
+    await locked('settings', async () => {
+      if (!m.settings || typeof m.settings !== 'object') return
+      const next = mergeSettings(m.settings)
+      await $.store.set(STORE.settings, next)
+      await update($, settings, () => next)
+    })
+    if (typeof m.autoApprove === 'boolean') {
+      await $.store.set(STORE.auto, m.autoApprove)
+      await update($, autoApprove, () => m.autoApprove === true)
+    }
+    if (typeof m.alwaysPlan === 'boolean') {
+      await $.store.set(STORE.always, m.alwaysPlan)
+      await update($, alwaysPlan, () => m.alwaysPlan === true)
+    }
+    await update($, mirrorNote, () => 'Read your edit of ~/.config/model-router/settings.json.')
+    await logEvent($, 'mirror-read')
+    await writeMirror($)
+
+    return true
+  } catch (err) {
+    await fault($, 'mirror', err)
+    return false
   }
 }
 
@@ -517,6 +618,7 @@ async function syncShared($: EngineInterface) {
 async function refreshShared($: EngineInterface) {
   if (!(await ready($))) return
   try {
+    await adoptNewerMirror($)
     await syncShared($)
   } catch (err) {
     await fault($, 'refresh', err)
@@ -561,8 +663,9 @@ async function loadRemembered($: EngineInterface) {
   await update($, welcomeSeen, () => welcomeStored === true)
   const noted = await $.store.get(STORE.genome)
   await update($, genomeNoted, () => (Array.isArray(noted) ? noted.filter((x): x is string => typeof x === 'string') : []))
-  // The store is the source: bring the mirror up to date with it.
-  if (stored !== undefined) await writeMirror($)
+  // The store is the source: bring the mirror up to date with it, unless the file was edited by hand since the router last
+  // wrote it (O15): then the edit is read first (and the file rewritten from the result).
+  if (stored !== undefined && !(await adoptNewerMirror($))) await writeMirror($)
 }
 
 async function editLifetime($: EngineInterface, fn: (l: Lifetime) => Lifetime) {
@@ -873,6 +976,7 @@ async function refreshOpenPlans($: EngineInterface) {
   const all = await listProjectPlans($)
   const open = all.filter(p => p.status === 'open').map(planSummaryOf)
   await update($, openPlans, () => open)
+  await update($, closedPlans, () => all.filter(p => p.status === 'closed').map(planSummaryOf))
 
   return all
 }
@@ -949,6 +1053,45 @@ async function openNamedPlan($: EngineInterface, rawName: string): Promise<{ ok:
   return { ok: true, text: `Opened plan "${disk.name}" (${s.done}/${s.total} done).` }
 }
 
+/**
+ * Saves the plan in force under a name (the plan tool's save, the pane's Save as, /router plans save). From the pane and
+ * the slash command (`fresh`), a name another saved plan already has is refused rather than merged into it.
+ */
+async function saveNamedPlan($: EngineInterface, rawName: unknown, fresh = false): Promise<{ ok: boolean; text: string }> {
+  const slug = normPlanName(rawName)
+  if (!slug) return { ok: false, text: fresh ? 'Use lowercase letters, digits, dots, underscores or hyphens (e.g. v1-sweep).' : 'Invalid plan name for save.' }
+  if ((await read($, steps)).length === 0) return { ok: false, text: 'No active plan steps to save.' }
+  if (fresh && slug !== (await read($, planName))) {
+    const dir = await plansDir($)
+    if (dir && (await readText($, `${dir}/${slug}.json`))) return { ok: false, text: `A saved plan is already called "${slug}": open it from Plans, or pick another name.` }
+  }
+  await update($, planName, () => slug)
+  await update($, planRevision, () => 0)
+  await saveActivePlan($, 'open')
+  await refreshStatus($)
+
+  return { ok: true, text: `Saved plan as "${slug}".` }
+}
+
+/** The pane's or /router's plan actions: done, and the lead told, since the plan it works from may have changed. */
+async function planActionFromPerson($: EngineInterface, act: 'save' | 'open' | 'close', name: string): Promise<{ ok: boolean; text: string }> {
+  const res = act === 'save' ? await saveNamedPlan($, name, true) : act === 'open' ? await openNamedPlan($, name) : await closeNamedPlan($, name)
+  if (res.ok) {
+    const after = await read($, steps)
+    const note =
+      act === 'save'
+        ? `The person saved this plan as "${normPlanName(name)}"; it persists across sessions.`
+        : act === 'open'
+          ? `The person opened the saved plan "${normPlanName(name)}"; follow its steps now:\n${planText(after, await read($, settings), (await read($, main)).model, await learnedOf($))}`
+          : `The person closed the saved plan "${normPlanName(name)}".${after.length === 0 ? ' There is no plan in force now.' : ''}`
+    await update($, notes, n => [...n, note])
+    await logEvent($, 'plan-action', { act, via: 'person' })
+  }
+  await update($, plansNote, () => (res.ok ? '' : res.text))
+
+  return res
+}
+
 async function closeNamedPlan($: EngineInterface, rawName?: string): Promise<{ ok: boolean; text: string }> {
   const active = await read($, planName)
   const target = rawName ? normPlanName(rawName) : active
@@ -996,48 +1139,147 @@ async function discoverProjectPlans($: EngineInterface) {
   }
 }
 
-/** Runs the configured cluster job health check (batched across active job ids). */
+/** The time in ms from the engine's clock, or the system's where nothing answers it. */
+async function nowMs($: EngineInterface): Promise<number> {
+  try {
+    const t = await $.clock.now()
+    return typeof t === 'number' && Number.isFinite(t) ? t : Date.now()
+  } catch {
+    return Date.now()
+  }
+}
+
+/** Runs a job check command on a batch of ids: the parsed states, or the first line of what went wrong. Never throws. */
+async function execJobCommand($: EngineInterface, command: string, ids: readonly string[], timeoutMs: number): Promise<{ ok: boolean; jobs?: Record<string, JobStatus>; error?: string; exitCode?: number; cmd: string }> {
+  const cmd = jobCommandFor(command, ids)
+  try {
+    const r = await $.process.run(['sh', '-c', cmd], { timeoutMs })
+    if (r.exitCode !== 0) return { ok: false, error: firstLine(r.stderr || r.stdout || `exit ${r.exitCode}`), exitCode: r.exitCode ?? undefined, cmd }
+
+    return { ok: true, jobs: parseJobOutput(r.stdout, ids), cmd }
+  } catch (err) {
+    return { ok: false, error: firstLine(String(err)), cmd }
+  }
+}
+
+/**
+ * Runs the configured cluster job health check, batched across job ids. A periodic check (not forced) asks only about jobs
+ * that have not ended, at the set interval, and while the route is down only once its back-off window has passed (O14):
+ * never more than one try per window. A forced check (↻, Test, checkJobs) asks about every job of unfinished steps.
+ */
 async function runJobCheck($: EngineInterface, force = false): Promise<{ ran: boolean; text: string }> {
   const set = await read($, settings)
   const cfg = effectiveJobCheck(set, projectInfo.key)
   if (!cfg.command.trim()) return { ran: false, text: 'Job health check is not configured.' }
-  const ids = activeJobIds(await read($, steps))
-  if (ids.length === 0) return { ran: false, text: 'No active cluster jobs in the plan.' }
+  const list = await read($, steps)
   const prev = await read($, jobHealth)
+  const ids = force ? activeJobIds(list) : jobsToWatch(list, prev)
+  if (ids.length === 0) return { ran: false, text: force ? 'No active cluster jobs in the plan.' : '' }
+  const now = await nowMs($)
   if (!force) {
     if (cfg.intervalSec <= 0) return { ran: false, text: '' }
-    const last = prev.checkedAt ? Date.parse(prev.checkedAt) : 0
-    if (last && Date.now() - last < cfg.intervalSec * 1000) return { ran: false, text: '' }
+    if (prev.routeDown) {
+      if (now < Date.parse(prev.routeDown.nextAt)) return { ran: false, text: '' }
+    } else {
+      const last = prev.checkedAt ? Date.parse(prev.checkedAt) : 0
+      if (last && now - last < cfg.intervalSec * 1000) return { ran: false, text: '' }
+    }
   }
   if (jobCheckBusy) return { ran: false, text: 'Job health check already running.' }
   jobCheckBusy = true
   try {
-    const joined = ids.join(',')
-    const cmd = cfg.command.includes('{ids}') ? cfg.command.replace(/\{ids\}/g, joined) : `${cfg.command} ${joined}`
-    const r = await $.process.run(['sh', '-c', cmd], { timeoutMs: cfg.timeoutMs })
-    const checkedAt = new Date().toISOString()
-    if (r.exitCode !== 0) {
-      const err = firstLine(r.stderr || r.stdout || `exit ${r.exitCode}`)
-      const next = { ...prev, checkedAt, stale: true, error: err }
+    const r = await execJobCommand($, cfg.command, ids, cfg.timeoutMs)
+    const checkedAt = new Date(now).toISOString()
+    if (!r.ok) {
+      const route = isRouteError(r.error, r.exitCode)
+      const fails = route ? (prev.routeDown?.fails ?? 0) + 1 : 0
+      const next = { ...prev, checkedAt, stale: true, error: r.error, routeDown: route ? { fails, nextAt: new Date(now + backoffMin(fails) * 60_000).toISOString() } : undefined }
       await update($, jobHealth, () => next)
-      await logEvent($, 'job-check-error', { ids: ids.length, error: err })
-      return { ran: true, text: formatJobSummary(next, ids) }
+      await logEvent($, 'job-check-error', { ids: ids.length, error: r.error, ...(route ? { routeDown: fails } : {}) })
+      const down = route ? ` · ${routeDownText(next, now)}` : ''
+      return { ran: true, text: `${formatJobSummary(next, ids)}${down}` }
     }
-    const parsed = parseJobOutput(r.stdout, ids)
-    const next = { checkedAt, stale: false, error: undefined, jobs: { ...prev.jobs, ...parsed } }
+    const next = { ...prev, checkedAt, stale: false, error: undefined, routeDown: undefined, jobs: { ...prev.jobs, ...r.jobs } }
     await update($, jobHealth, () => next)
     await logEvent($, 'job-check', { ids: ids.length })
-    return { ran: true, text: formatJobSummary(next, ids) }
-  } catch (err) {
-    const checkedAt = new Date().toISOString()
-    const msg = firstLine(String(err))
-    const next = { ...prev, checkedAt, stale: true, error: msg }
-    await update($, jobHealth, () => next)
-    await logEvent($, 'job-check-error', { ids: ids.length, error: msg })
+    await tellEndedJobs($)
     return { ran: true, text: formatJobSummary(next, ids) }
   } finally {
     jobCheckBusy = false
+    await watchJobs($)
   }
+}
+
+/**
+ * O14: steps whose jobs have all ended are told to the chat once per step and job set. An idle chat gets a turn of its own
+ * (one prompt for what ended in this check), unless "Wake the chat when jobs end" is off; a busy chat, or one with waking
+ * off, gets a router note at its next turn.
+ */
+async function tellEndedJobs($: EngineInterface) {
+  const health = await read($, jobHealth)
+  const ended = endedSteps(await read($, steps), health, health.told ?? [])
+  if (ended.length === 0) return
+  await update($, jobHealth, h => ({ ...h, told: [...(h.told ?? []), ...ended.map(e => e.key)].slice(-200) }))
+  const wake = (await read($, settings)).jobWake !== false && !leadBusy
+  await logEvent($, 'jobs-ended', { steps: ended.map(e => e.id), wake })
+  if (wake) {
+    try {
+      await $.prompt.submit({ text: `[model-router] ${ended.map(e => e.text).join(' ')}` })
+      return
+    } catch {
+      // The chat took no prompt: the note below reaches it at its next turn.
+    }
+  }
+  await update($, notes, n => [...n, ...ended.map(e => e.text)])
+}
+
+/**
+ * Keeps one timer while periodic checks can matter (a command, an interval, and jobs that have not ended), so jobs are
+ * checked while the chat is idle too, not only when a turn starts; runJobCheck decides each minute whether one is due.
+ */
+async function watchJobs($: EngineInterface) {
+  const cfg = effectiveJobCheck(await read($, settings), projectInfo.key)
+  const wanted = !!cfg.command.trim() && cfg.intervalSec > 0 && jobsToWatch(await read($, steps), await read($, jobHealth)).length > 0
+  if (wanted && !jobTimer) {
+    try {
+      jobTimer = $.clock.every(JOB_TICK_MS, () => void runJobCheck($, false).catch(() => undefined))
+    } catch {
+      // No timer here: checks then run when a turn starts, as before 0.39.
+    }
+  } else if (!wanted && jobTimer) {
+    jobTimer.cancel()
+    jobTimer = undefined
+  }
+}
+
+/** Opens Settings at Cluster jobs (the pane's "Set up ▸" and /router jobs). */
+async function openJobSettings($: EngineInterface) {
+  await update($, jobsAsked, () => true)
+  await update($, showSettings, () => true)
+  await editSettings($, s => (s.openGroups.includes('jobs') ? s : { ...s, openGroups: [...s.openGroups, 'jobs'] }))
+  // The group sits below the others: bring it to the top of the pane.
+  void (async () => {
+    for (const wait of [100, 400]) {
+      await $.clock.sleep(wait).catch(() => undefined)
+      const r = (await $.ui.scroll({ to: { key: 'group:jobs' }, in: PANE, block: 'start' } as never).catch(err => ({ deny: String(err) }))) as { deny?: string } | undefined
+      if (!r?.deny) return
+    }
+  })()
+}
+
+/** Settings → Cluster jobs → Test (O15): runs the command in force on the plan's job ids or ids typed, and shows what came back. */
+async function testJobCheck($: EngineInterface, typed?: string) {
+  const cfg = effectiveJobCheck(await read($, settings), projectInfo.key)
+  const ids = typed !== undefined ? parseJobIds(typed) : activeJobIds(await read($, steps))
+  if (!cfg.command.trim()) return void (await update($, jobTest, () => ({ running: false, ok: false, text: 'No command set yet: type one above and Save.', ran: '' })))
+  if (ids.length === 0) return void (await update($, jobTest, () => ({ running: false, ok: false, text: 'No job ids to test: type one or more (e.g. 482910).', ran: '' })))
+  await update($, jobTest, () => ({ running: true, ok: false, text: `Testing ${ids.length} job${ids.length === 1 ? '' : 's'}…`, ran: '' }))
+  const r = await execJobCommand($, cfg.command, ids, cfg.timeoutMs)
+  const text = r.ok
+    ? `✓ ${ids.map(id => { const j = r.jobs![id]!; return `${id} ${j.state}${j.elapsed ? ` ${j.elapsed}` : ''}` }).join(' · ')}`
+    : `✗ ${r.error}`
+  await update($, jobTest, () => ({ running: false, ok: r.ok, text, ran: r.cmd }))
+  await logEvent($, 'job-check-test', { ids: ids.length, ok: r.ok })
 }
 
 /**
@@ -1370,6 +1612,57 @@ async function applyUpdates($: EngineInterface, items: UpdateRef[]) {
   })
   if (warnings.length || extraNotes.length) await update($, notes, n => [...n, ...warnings, ...extraNotes])
   for (const id of approvedLog) await logEvent($, 'gate-approved', { id, via: 'chat' })
+}
+
+/** Copies one link to the clipboard of the surface the press came from, and says so under the step. */
+async function copyText($: EngineInterface, id: string, label: string, text: string, surface: unknown) {
+  let ok = false
+  try {
+    ok = !!(await $.ui.copy({ text, surface } as never)).isCopied
+  } catch {
+    ok = false
+  }
+  await update($, stepNote, () => ({ id, text: ok ? `${label} copied.` : `${label} could not be copied here: select the text instead.`, bad: !ok }))
+}
+
+/** A change the person made to a step in the pane (waits, gate, links): applied, saved with a named plan, and told to the lead. */
+async function editStepByPerson($: EngineInterface, id: string, fn: (s: Step) => Step, note: string) {
+  await editStep($, id, fn)
+  await saveActivePlan($)
+  await update($, notes, n => [...n, note])
+  await logEvent($, 'step-edit', { id, via: 'pane' })
+}
+
+async function toggleDepByPerson($: EngineInterface, id: string, dep: string) {
+  const r = toggleDep(await read($, steps), id, dep)
+  if (r.error) return void (await update($, stepNote, () => ({ id, text: r.error!, bad: true })))
+  await update($, stepNote, () => ({ id: '', text: '', bad: false }))
+  await editStepByPerson($, id, s => ({ ...s, dependsOn: r.deps }), `The person changed what step [${id}] waits on: ${r.deps?.join(', ') ?? 'nothing'}.`)
+}
+
+async function setGateByPerson($: EngineInterface, id: string, gate: boolean | string | undefined) {
+  const prompt = typeof gate === 'string' ? gate.trim() : gate
+  const next = prompt === '' ? true : prompt
+  await editStepByPerson(
+    $,
+    id,
+    s => ({ ...s, gate: next || undefined, gateApproved: next ? s.gateApproved : undefined, gateApprovedBy: next ? s.gateApprovedBy : undefined }),
+    next ? `The person put a gate on step [${id}] (${gatePrompt(next)}): do not start or delegate it until they approve it.` : `The person removed the gate on step [${id}].`,
+  )
+}
+
+async function undoApproval($: EngineInterface, id: string) {
+  await editStepByPerson($, id, s => ({ ...s, gateApproved: undefined, gateApprovedBy: undefined }), `The person took back the approval of step [${id}]: it is gated again; do not start or delegate it until they approve it.`)
+  await logEvent($, 'gate-unapproved', { id, via: 'pane' })
+}
+
+async function setLinkByPerson($: EngineInterface, id: string, field: LinkField, raw: string) {
+  const step = (await read($, steps)).find(s => s.id === id)
+  if (!step) return
+  const r = withLinkField(step.links, field, raw)
+  await update($, stepNote, () => (r.dropped.length ? { id, text: `Not a job id, left out: ${r.dropped.join(', ')}`, bad: true } : { id: '', text: '', bad: false }))
+  const shown = r.links?.[field]
+  await editStepByPerson($, id, s => ({ ...s, links: r.links }), `The person set step [${id}]'s ${field} link to ${Array.isArray(shown) ? shown.join(', ') : shown ?? 'nothing (removed)'}.`)
 }
 
 /** Approves a gated step from the pane and queues a note so the lead knows it may proceed. */
@@ -2556,10 +2849,29 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const welcomed = await read($, welcomeSeen)
   const activePlanName = await read($, planName)
   const savedPlans = await read($, openPlans)
+  const closedSaved = await read($, closedPlans)
+  const closedOpen = await read($, showClosed)
+  const plansSaid = await read($, plansNote)
   const plansOpen = await read($, showPlans)
+  // Plans ▾ once there is something to switch to or keep: saved plans, a named plan, or a plan of several days (links,
+  // waits, gates). A plain new plan keeps its controls few; /router plans save names it too.
+  const multiDay = list.some(s => s.links || s.dependsOn?.length || s.gate)
+  const plansHandle = savedPlans.length > 0 || closedSaved.length > 0 || !!activePlanName || multiDay
   const jobsState = await read($, jobHealth)
   const jobIds = activeJobIds(list)
   const jobCheckCfg = effectiveJobCheck(set, projectInfo.key)
+  const jobSource = jobCheckSource(set, projectInfo.key)
+  const jobTestState = await read($, jobTest)
+  const mirrorSaid = await read($, mirrorNote)
+  const nowT = await nowMs($)
+  const depsEdit = await read($, editingDeps)
+  const linksEdit = await read($, editingLinks)
+  const stepSaid = await read($, stepNote)
+  const pickedScope = await read($, jobScope)
+  const scope: JobScope = pickedScope === 'all' || pickedScope === 'project' ? pickedScope : jobSource === 'all' ? 'all' : 'project'
+  // Cluster jobs shows in Settings once it can matter: a plan with job ids, something set, or /router jobs asked for it.
+  const jobsGroupShown =
+    jobIds.length > 0 || jobSource !== 'off' || !!set.jobCheck?.command?.trim() || Object.keys(set.jobCheckByProject ?? {}).length > 0 || (await read($, jobsAsked))
 
   // Groups are the sum of their parts: counted once, through the parts.
   const work = leavesOf(list)
@@ -2660,6 +2972,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     prices: set.models.length > 0 || models.some(priceDiffers),
     skills: Object.keys(set.skills).length > 0,
     diagnostics: differs.log || differs.herdrView || differs.updateCheck,
+    jobs: !!set.jobCheck?.command?.trim() || Object.keys(set.jobCheckByProject ?? {}).length > 0 || set.jobWake === false,
     advanced: differs.hereEffort || (set.hereEffort.enabled && differs.hereLimit) || TIER_ORDER.some(t => tierDiffers(t).scope),
   }
   const preset = presetOf(set)
@@ -3105,6 +3418,113 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   }
 
   const isOpen = (s: Step) => stepOpen(pv, set, s.id)
+  // Layer 2 of a step (its details): what it waits on, its gate and its links, each changeable here; the person owns gates.
+  const LINK_FIELDS: [LinkField, string, string][] = [
+    ['branch', 'Branch', 'feat/v1'],
+    ['worktree', 'Worktree', '../repo-v1'],
+    ['helper', 'Helper terminal', 't21'],
+    ['report', 'Report', '.scratch/REPORT.md'],
+    ['jobs', 'Job ids', '482910, 482911'],
+    ['refs', 'Refs', 'R14, D22, PR#112'],
+  ]
+  const planEdits = (s: Step) => {
+    const live = s.status !== 'done'
+    const others = list.filter(x => x.id !== s.id && !x.id.startsWith(`${s.id}.`) && !s.id.startsWith(`${x.id}.`))
+    const depsOpen = depsEdit === s.id
+    const L = s.links ?? {}
+    const mark = (field: LinkField, item?: string) => {
+      const from = linkSource(s, field, item)
+      return from ? ` ← ${from}` : ''
+    }
+    const copyRow = (field: string, label: string, value: string) => (
+      <Box key={`lk:${s.id}:${field}`} flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+        <Text dimColor size="footnote" wrap="wrap">{`${label}: ${value}${mark(field as LinkField)}`}</Text>
+        <Button key={`copy:${s.id}:${field}`} plain dimColor onPress={press => copyText($, s.id, label, value, press.surface)}>
+          Copy
+        </Button>
+      </Box>
+    )
+
+    return [
+      <Box key={`deps-row:${s.id}`} flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+        <Text dimColor size="footnote" wrap="wrap">
+          {s.dependsOn?.length ? `Waits on: ${s.dependsOn.map(id => `${id} (${STATUS_GLYPH[list.find(x => x.id === id)?.status ?? 'planned']})`).join(', ')}` : 'Waits on nothing'}
+        </Text>
+        {live && others.length > 0 ? (
+          <Button key={`deps-edit:${s.id}`} plain onPress={() => void update($, editingDeps, v => (v === s.id ? '' : s.id))}>
+            {depsOpen ? 'Done' : 'Change ▾'}
+          </Button>
+        ) : null}
+      </Box>,
+      depsOpen ? (
+        <Box key={`deps-list:${s.id}`} flexDirection="column" paddingLeft={2}>
+          {others.map(x => {
+            const on = !!s.dependsOn?.includes(x.id)
+            return (
+              <Button key={`dep:${s.id}:${x.id}`} plain dimColor={!on} onPress={() => toggleDepByPerson($, s.id, x.id)}>
+                {`${on ? '●' : '○'} ${x.id} ${x.title}`}
+              </Button>
+            )
+          })}
+        </Box>
+      ) : null,
+      live || s.gate ? (
+        <Box key={`gate-row:${s.id}`} flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+          <Text color={s.gate && !s.gateApproved ? 'warning' : undefined} dimColor={!s.gate || !!s.gateApproved} size="footnote" wrap="wrap">
+            {s.gate ? `Gate: ${gatePrompt(s.gate)} (${s.gateApproved ? (s.gateApprovedBy ? `approved from chat: "${s.gateApprovedBy}"` : 'approved') : 'waiting'})` : 'No gate'}
+          </Text>
+          {live ? (
+            <Button key={`gate-toggle:${s.id}`} plain onPress={() => setGateByPerson($, s.id, s.gate ? undefined : true)}>
+              {s.gate ? 'Remove gate' : 'Add gate'}
+            </Button>
+          ) : null}
+          {live && s.gate && s.gateApproved ? (
+            <Button key={`gate-undo:${s.id}`} plain onPress={() => undoApproval($, s.id)}>
+              Undo approval
+            </Button>
+          ) : null}
+        </Box>
+      ) : null,
+      live && s.gate && !s.gateApproved && Input ? (
+        <Input key={`gate-prompt:${s.id}`} label="Check first" value={typeof s.gate === 'string' ? s.gate : ''} placeholder="what to check before it starts (optional)" submitLabel="Save" onSubmit={v => setGateByPerson($, s.id, v)} />
+      ) : null,
+      L.branch ? copyRow('branch', 'Branch', L.branch) : null,
+      L.worktree ? copyRow('worktree', 'Worktree', L.worktree) : null,
+      L.helper ? <Text key={`lhdet:${s.id}`} dimColor size="footnote" wrap="wrap">{`Helper: ${L.helper}`}</Text> : null,
+      L.report ? copyRow('report', 'Report', L.report) : null,
+      L.refs?.length ? <Text key={`lrefs:${s.id}`} dimColor size="footnote" wrap="wrap">{`Refs: ${L.refs.map(r => `${r}${mark('refs', r)}`).join(', ')}`}</Text> : null,
+      (['branch', 'worktree', 'report'] as const).some(f => linkSource(s, f)) || (['jobs', 'refs'] as const).some(f => (L[f] ?? []).some(x => linkSource(s, f, x))) ? (
+        <Text key={`lfrom:${s.id}`} dimColor size="footnote" wrap="wrap">← marks a link taken from a helper's message.</Text>
+      ) : null,
+    ]
+  }
+  // After the jobs: the links editor behind one handle, and the step's one-line answer (a refusal, "copied").
+  const linkEditor = (s: Step) => {
+    const open = linksEdit === s.id
+    const L = (s.links ?? {}) as Record<string, string | string[] | undefined>
+
+    return [
+      Input ? (
+        <Button key={`links-edit:${s.id}`} plain onPress={() => void update($, editingLinks, v => (v === s.id ? '' : s.id))}>
+          {open ? 'Links ▴' : s.links ? 'Edit links ▸' : 'Add links ▸'}
+        </Button>
+      ) : null,
+      open && Input ? (
+        <Box key={`links-form:${s.id}`} flexDirection="column" rowGap="xs" paddingLeft={2}>
+          {LINK_FIELDS.map(([f, label, ph]) => {
+            const v = L[f]
+            return <Input key={`link:${s.id}:${f}`} label={label} value={Array.isArray(v) ? v.join(', ') : (v ?? '')} placeholder={ph} submitLabel="Save" onSubmit={t => setLinkByPerson($, s.id, f, t)} />
+          })}
+          <Text dimColor size="footnote" wrap="wrap">Enter saves a field; an empty field removes that link.</Text>
+        </Box>
+      ) : null,
+      stepSaid.id === s.id && stepSaid.text ? (
+        <Text key={`step-note:${s.id}`} color={stepSaid.bad ? 'warning' : 'success'} size="footnote" wrap="wrap">
+          {stepSaid.text}
+        </Text>
+      ) : null,
+    ]
+  }
   const opener = (s: Step) => (
     <Button key={`open:${s.id}`} plain onPress={() => void update($, paneView, v => ({ ...v, toggled: { ...v.toggled, [s.id]: !stepOpen(v, set, s.id) } }))}>
       {isOpen(s) ? '▾' : '▸'}
@@ -3205,16 +3625,14 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
             </Button>
           )}
           {s.links?.helper && <Text key={`lhelp:${s.id}`} dimColor size="footnote">{`· ${s.links.helper}`}</Text>}
-          {s.links?.jobs?.[0] && (() => {
-            const jid = s.links!.jobs![0]!
-            const jst = jobsState.jobs[jid]
-            const extra = s.links!.jobs!.length > 1 ? ` +${s.links!.jobs!.length - 1}` : ''
+          {s.links?.jobs?.length ? (() => {
+            const b = jobsBadge(s.links!.jobs!, jobsState)
             return (
-              <Text key={`ljob:${s.id}`} color={jst?.bad ? 'error' : jst?.badge === 'R' ? 'success' : undefined} dimColor={!jst || (!jst.bad && jst.badge !== 'R')} size="footnote">
-                {`· job ${jid}${jst ? ` ${jst.badge}` : ''}${extra}`}
+              <Text key={`ljob:${s.id}`} color={b.bad ? 'error' : b.running ? 'success' : undefined} dimColor={!b.bad && !b.running} size="footnote">
+                {`· ${b.text}`}
               </Text>
             )
-          })()}
+          })() : null}
           {s.links?.refs?.[0] && <Text key={`lref:${s.id}`} dimColor size="footnote">{`· ${s.links.refs[0]}`}</Text>}
           {up && (
             <Button key={`rerun:${s.id}`} plain onPress={() => void rerun($, s.id)}>
@@ -3262,34 +3680,34 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
             {verdictText(s)}
             {s.fallback ? <Text key={`fallback:${s.id}`} dimColor size="footnote" wrap="wrap">{`ran as a Claude agent: ${s.fallback}`}</Text> : null}
             {s.setupHeavy && <Text color="warning" size="footnote" wrap="wrap">Mostly start-up cost: a step this small is cheaper done here.</Text>}
-            {s.dependsOn?.length ? (
-              <Text key={`deps-detail:${s.id}`} dimColor size="footnote" wrap="wrap">
-                {`Depends on: ${s.dependsOn.map(id => `${id} (${STATUS_GLYPH[list.find(x => x.id === id)?.status ?? 'planned']})`).join(', ')}`}
-              </Text>
-            ) : null}
-            {s.gate ? (
-              <Text key={`gate-detail:${s.id}`} color={s.gateApproved ? undefined : 'warning'} dimColor={!!s.gateApproved} size="footnote" wrap="wrap">
-                {`Gate: ${gatePrompt(s.gate)} (${s.gateApproved ? (s.gateApprovedBy ? `approved from chat: "${s.gateApprovedBy}"` : 'approved') : 'waiting'})`}
-              </Text>
-            ) : null}
-            {(s.links?.branch || s.links?.worktree) && (
-              <Text key={`lbr:${s.id}`} dimColor size="footnote" wrap="wrap">
-                {[s.links.branch ? `Branch: ${s.links.branch}` : '', s.links.worktree ? `Worktree: ${s.links.worktree}` : ''].filter(Boolean).join(' · ')}
-              </Text>
-            )}
-            {s.links?.helper && <Text key={`lhdet:${s.id}`} dimColor size="footnote" wrap="wrap">{`Helper: ${s.links.helper}`}</Text>}
+            {planEdits(s)}
             {s.links?.jobs?.length ? (
-              <Text key={`ljdet:${s.id}`} dimColor size="footnote" wrap="wrap">
-                {`Jobs: ${s.links.jobs
-                  .map(id => {
-                    const st = jobsState.jobs[id]
-                    return st ? `${id} ${st.state}${st.elapsed ? ` ${st.elapsed}` : ''}${st.reason ? ` (${st.reason})` : ''}` : id
-                  })
-                  .join(' · ')}${jobsState.stale ? ' (stale)' : ''}`}
-              </Text>
+              <Box key={`ljdet:${s.id}`} flexDirection="column">
+                {s.links.jobs.map(id => {
+                  const st = jobsState.jobs[id]
+                  return (
+                    <Text key={`ljob1:${s.id}:${id}`} color={st?.bad ? 'error' : undefined} dimColor={!st?.bad} size="footnote" wrap="wrap">
+                      {`Job ${id}: ${st ? `${st.state}${st.elapsed ? ` ${st.elapsed}` : ''}${st.reason ? (st.reason.startsWith('(') ? ` ${st.reason}` : ` (${st.reason})`) : ''}` : 'not checked'}${linkSource(s, 'jobs', id) ? ` ← ${linkSource(s, 'jobs', id)}` : ''}`}
+                    </Text>
+                  )
+                })}
+                <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+                  <Text key={`ljchk:${s.id}`} color={jobsState.stale ? 'warning' : undefined} dimColor={!jobsState.stale} size="footnote" wrap="wrap">
+                    {jobCheckCfg.command.trim() ? jobsCheckedText(jobsState, nowT) : 'Job checks are off.'}
+                  </Text>
+                  {jobCheckCfg.command.trim() ? (
+                    <Button key={`jobs-check:${s.id}`} plain onPress={() => runJobCheck($, true)}>
+                      ↻ Check now
+                    </Button>
+                  ) : (
+                    <Button key={`jobs-setup:${s.id}`} plain onPress={() => openJobSettings($)}>
+                      Set up ▸
+                    </Button>
+                  )}
+                </Box>
+              </Box>
             ) : null}
-            {s.links?.report && <Text key={`lrep:${s.id}`} dimColor size="footnote" wrap="wrap">{`Report: ${s.links.report}`}</Text>}
-            {s.links?.refs?.length ? <Text key={`lrefs:${s.id}`} dimColor size="footnote" wrap="wrap">{`Refs: ${s.links.refs.join(', ')}`}</Text> : null}
+            {linkEditor(s)}
           </Box>
         )}
       </Box>
@@ -3356,6 +3774,11 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
         <Box flexDirection="column">
           <Text key="plan-empty" size="footnote" wrap="wrap">No plan yet. Multi-step tasks show their steps here.</Text>
           {!always && <Text dimColor size="footnote" wrap="wrap">Turn on "Plan every message" in Settings to plan single-step tasks too.</Text>}
+          {plansHandle ? (
+            <Button key="plans-toggle" plain onPress={() => void update($, showPlans, v => !v)}>
+              {`Saved plans (${savedPlans.length + closedSaved.length}) ${plansOpen ? '▴' : '▾'}`}
+            </Button>
+          ) : null}
         </Box>
       ) : (
         <Box flexDirection="column" rowGap="xs">
@@ -3367,10 +3790,10 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
             <Box flexDirection="row" columnGap="sm">
               {jobIds.length > 0 && jobCheckCfg.command.trim() ? (
                 <Button key="check-jobs" plain onPress={() => void runJobCheck($, true)}>
-                  ↻ Jobs
+                  {jobsState.routeDown ? `↻ Jobs (${routeDownText(jobsState, nowT)})` : '↻ Jobs'}
                 </Button>
               ) : null}
-              {savedPlans.length > 0 ? (
+              {plansHandle ? (
                 <Button key="plans-toggle" plain onPress={() => void update($, showPlans, v => !v)}>
                   {plansOpen ? 'Plans ▴' : 'Plans ▾'}
                 </Button>
@@ -3400,23 +3823,51 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
           )}
         </Box>
       )}
-      {planHeadShown && plansOpen && savedPlans.length > 0 && (
-        <Box key="plans-drawer" flexDirection="column" paddingLeft={2}>
+      {planHeadShown && plansOpen && plansHandle && (
+        <Box key="plans-drawer" flexDirection="column" paddingLeft={2} rowGap="xs">
+          {!activePlanName && list.length > 0 && Input ? (
+            <Input key="plan-save-name" placeholder="Save this plan as… (e.g. v1-sweep)" submitLabel="Save" onSubmit={v => planActionFromPerson($, 'save', v)} />
+          ) : null}
+          {!activePlanName && list.length > 0 ? (
+            <Text key="plans-save-why" dimColor size="footnote" wrap="wrap">
+              A saved plan stays across sessions and worktrees of this repo.
+            </Text>
+          ) : null}
           {savedPlans.map(p => (
             <Box key={`plan-item:${p.name}`} flexDirection="row" columnGap="sm" alignItems="center">
               <Text weight={p.name === activePlanName ? 'semibold' : undefined} size="footnote">
-                {`${p.name} · ${p.done}/${p.total}`}
+                {`${p.name === activePlanName ? '● ' : ''}${p.name} · ${p.done}/${p.total}`}
               </Text>
               {p.name !== activePlanName && (
-                <Button key={`plan-open:${p.name}`} plain onPress={() => void openNamedPlan($, p.name)}>
+                <Button key={`plan-open:${p.name}`} plain onPress={() => planActionFromPerson($, 'open', p.name)}>
                   Open
                 </Button>
               )}
-              <Button key={`plan-close:${p.name}`} plain dimColor onPress={() => void closeNamedPlan($, p.name)}>
+              <Button key={`plan-close:${p.name}`} plain dimColor onPress={() => planActionFromPerson($, 'close', p.name)}>
                 Close
               </Button>
             </Box>
           ))}
+          {closedSaved.length > 0 ? (
+            <Button key="plans-closed" plain dimColor onPress={() => void update($, showClosed, v => !v)}>
+              {`Closed (${closedSaved.length}) ${closedOpen ? '▾' : '▸'}`}
+            </Button>
+          ) : null}
+          {closedOpen
+            ? closedSaved.map(p => (
+                <Box key={`plan-closed:${p.name}`} flexDirection="row" columnGap="sm" alignItems="center" paddingLeft={2}>
+                  <Text dimColor size="footnote">{`${p.name} · ${p.done}/${p.total} · ${p.updatedAt.slice(0, 10)}`}</Text>
+                  <Button key={`plan-reopen:${p.name}`} plain onPress={() => planActionFromPerson($, 'open', p.name)}>
+                    Reopen
+                  </Button>
+                </Box>
+              ))
+            : null}
+          {plansSaid ? (
+            <Text key="plans-note" color="warning" size="footnote" wrap="wrap">
+              {plansSaid}
+            </Text>
+          ) : null}
         </Box>
       )}
       {planHeadShown && jobsState.error && (
@@ -4096,7 +4547,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     <Box key="section:settings" flexDirection="column" rowGap="sm">
       <Box flexDirection="row" justifyContent="space-between" alignItems="center">
         <Text size="heading" weight="semibold">Settings</Text>
-        <Button key="settings-done" variant="primary" onPress={() => void (async () => { await update($, picking, () => ''); await update($, showSettings, () => false) })()}>
+        <Button key="settings-done" variant="primary" onPress={() => void (async () => { await update($, picking, () => ''); await update($, mirrorNote, () => ''); await update($, showSettings, () => false) })()}>
           Done
         </Button>
       </Box>
@@ -4105,6 +4556,11 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
           • differs from the default
         </Text>
       )}
+      {mirrorSaid ? (
+        <Text key="mirror-note" color={mirrorSaid.startsWith('Read') ? 'success' : 'warning'} size="footnote" wrap="wrap">
+          {mirrorSaid}
+        </Text>
+      ) : null}
 
       {switchRow('auto', 'Ask me before a plan runs', 'Off: plans run at once, without the "Run it?" question.', !auto, () => void setAuto($, !auto), differs.auto)}
       {switchRow('always', 'Plan every message', 'Plan before any message that needs tools, not only multi-step tasks.', always, () => void setAlways($, !always), differs.always)}
@@ -4431,6 +4887,110 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
           ) : null,
         ])}
 
+        {jobsGroupShown &&
+          settingsGroup(
+            'jobs',
+            'Cluster jobs',
+            jobSource === 'off' ? 'checks off' : `${jobSource === 'project' ? 'this project' : 'all projects'} · ${jobCheckCfg.intervalSec > 0 ? `every ${Math.round(jobCheckCfg.intervalSec / 60)} min` : 'on demand'}`,
+            { custom: groupDiffers.jobs },
+            () => {
+              const own = scope === 'project' ? set.jobCheckByProject?.[projectInfo.key] : set.jobCheck
+              const shownCmd = own?.command ?? ''
+              const every = own?.intervalSec ?? jobCheckCfg.intervalSec
+              const timeout = own?.timeoutMs ?? jobCheckCfg.timeoutMs
+              const everyOpts = [0, 300, 600, 1800, 3600]
+              const timeoutOpts = [5000, 15_000, 30_000, 60_000]
+              const edit = (patch: Parameters<typeof withJobCheck>[3]) =>
+                void (async () => {
+                  await editSettings($, x => withJobCheck(x, scope, projectInfo.key, patch))
+                  await watchJobs($)
+                })()
+              const projectName = projectInfo.key.replace(/-[0-9a-f]{8}$/, '') || 'this project'
+
+              return [
+                <Text key="jobs-help" dimColor size="footnote" wrap="wrap">
+                  Checks the jobs named in plan steps' links with one command for all of them: on demand (↻ Jobs), or every few minutes while jobs run.
+                </Text>,
+                settingRow(
+                  'jobs-scope',
+                  'Applies to',
+                  scope === 'project' ? `Only ${projectName} (all its worktrees); empty fields use the default for all projects.` : 'Every project without its own setting.',
+                  pick('jobs-scope', scope, [
+                    { value: 'project', label: `This project (${projectName})` },
+                    { value: 'all', label: 'All projects' },
+                  ], v => void update($, jobScope, () => v)),
+                ),
+                settingRow(
+                  'jobs-command',
+                  'Command',
+                  '{ids} becomes the job ids, comma-separated (at the end without it). Empty turns checks off.',
+                  null,
+                  !!shownCmd,
+                  Input ? (
+                    <Input
+                      key="jobs-command"
+                      value={shownCmd}
+                      placeholder={`ssh cluster "squeue -h -j {ids} -o '%i %T %M %R'"`}
+                      submitLabel="Save"
+                      onSubmit={v => edit({ command: v })}
+                    />
+                  ) : (
+                    <Text key="jobs-command-text" mono size="footnote" wrap="wrap">{shownCmd || 'none'}</Text>
+                  ),
+                ),
+                <Text key="jobs-now" dimColor size="footnote" wrap="wrap">
+                  {jobSource === 'off'
+                    ? 'Now: off for this project.'
+                    : `Now: ${jobCheckCfg.command} (${jobSource === 'project' ? 'this project' : 'all projects'})`}
+                </Text>,
+                settingRow(
+                  'jobs-every',
+                  'Check every',
+                  'Only while the plan has jobs that have not ended; off means only ↻ Jobs.',
+                  pick(
+                    'jobs-every',
+                    String(every),
+                    [...new Set([...everyOpts, every])].sort((a, b) => a - b).map(n => ({ value: String(n), label: n === 0 ? 'off' : n % 60 ? `${n} s` : `${n / 60} min` })),
+                    v => edit({ intervalSec: Number(v) }),
+                  ),
+                ),
+                settingRow(
+                  'jobs-timeout',
+                  'Give up after',
+                  'A check that takes longer counts as failed.',
+                  pick(
+                    'jobs-timeout',
+                    String(timeout),
+                    [...new Set([...timeoutOpts, timeout])].sort((a, b) => a - b).map(n => ({ value: String(n), label: `${Math.round(n / 1000)} s` })),
+                    v => edit({ timeoutMs: Number(v) }),
+                  ),
+                ),
+                switchRow(
+                  'jobs-wake',
+                  'Wake the chat when jobs end',
+                  'When every job of a step has ended, a turn starts that tells the chat (as a note at its next turn while it is busy).',
+                  set.jobWake !== false,
+                  () => void editSettings($, x => ({ ...x, jobWake: x.jobWake === false })),
+                  set.jobWake === false,
+                ),
+                <Box key="jobs-test-row" flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+                  {jobIds.length > 0 ? (
+                    <Button key="jobs-test" onPress={() => (jobTestState.running ? undefined : testJobCheck($))}>
+                      {`Test on the plan's ${jobIds.length} job${jobIds.length === 1 ? '' : 's'}`}
+                    </Button>
+                  ) : null}
+                  {Input ? <Input key="jobs-test-ids" placeholder="Job ids to test, e.g. 482910 482911" submitLabel="Test" onSubmit={v => testJobCheck($, v)} /> : null}
+                </Box>,
+                jobTestState.text ? (
+                  <Text key="jobs-test-result" color={jobTestState.running ? undefined : jobTestState.ok ? 'success' : 'error'} size="footnote" wrap="wrap">
+                    {jobTestState.text}
+                  </Text>
+                ) : null,
+                jobTestState.ran ? <Text key="jobs-test-ran" dimColor size="footnote" wrap="wrap">{`Ran: ${jobTestState.ran}`}</Text> : null,
+              ]
+            },
+          )}
+
         {settingsGroup('diagnostics', 'Diagnostics', `log ${set.log ? 'on' : 'off'} · Herdr view ${set.herdrView ? 'on' : 'off'}`, { custom: groupDiffers.diagnostics }, () => [
           switchRow('log', 'Keep a log', 'One file a day in ~/.config/model-router/log/, kept 14 days; no prompts or contents.', set.log, () => void editSettings($, s => ({ ...s, log: !s.log })), differs.log),
           reportRow('settings-report'),
@@ -4533,7 +5093,8 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     const atWork = work.filter(s => s.status === 'running')
     const gatedStep = work.find(isGated)
     const badJob = Object.values(jobsState.jobs).find(j => j.bad)
-    const alert = gatedStep ? `◇ ${gatedStep.id} gate: ${gatePrompt(gatedStep.gate)}` : badJob ? `✗ job ${badJob.id} ${badJob.badge}` : ''
+    const routeDown = jobIds.length > 0 && jobsState.routeDown ? `✗ jobs: ${routeDownText(jobsState, nowT)}` : ''
+    const alert = gatedStep ? `◇ ${gatedStep.id} gate: ${gatePrompt(gatedStep.gate)}` : badJob ? `✗ job ${badJob.id} ${badJob.badge}` : routeDown
     const shown = (atWork.length > 0 ? atWork : work.filter(s => s.status === 'planned').slice(0, 1)).slice(0, alert ? 1 : 2)
     const head =
       list.length === 0
@@ -4748,6 +5309,9 @@ async function updateCommand($: EngineInterface, sub: string): Promise<string> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    jobTimer?.cancel()
+    jobTimer = undefined
+    leadBusy = false
     loading = undefined
     loggedHealth = ''
     surfaceNow = e.surface ?? undefined
@@ -4778,7 +5342,7 @@ export const register: Register = on => {
     if (chat.helper.steps === 0 && chat.helper.usage.length === 0 && (moved.steps > 0 || moved.usage.length > 0)) {
       await update($, chatTotals, t => ({ ...t, helper: moved }))
     }
-    await $.command.register({ name: 'router', description: 'Show the model-router pane; help: first steps; report: write a diagnostics report; update [dismiss]: check for a newer version' })
+    await $.command.register({ name: 'router', description: 'Show the model-router pane; help: first steps; report: write a diagnostics report; update [dismiss]: check for a newer version; jobs: cluster job checks; plans: saved plans' })
     setHelperConfig(undefined)
     planToolHelpers = undefined
     modelsBackground = false
@@ -4804,6 +5368,28 @@ export const register: Register = on => {
 
       return { text: path ? `Model router report written: ${path}. Send this file.` : `Model router report not written: ${await read($, reportNote)}` }
     }
+    if (arg === 'jobs') {
+      await $.ui.open({ id: PANE, title: 'Model router' })
+      await openJobSettings($)
+      const set = await read($, settings)
+      const cfg = effectiveJobCheck(set, projectInfo.key)
+      const src = jobCheckSource(set, projectInfo.key)
+      const now =
+        src === 'off'
+          ? 'Cluster job checks are off for this project.'
+          : `Cluster job checks (${src === 'project' ? 'this project' : 'all projects'}): ${cfg.command} · ${cfg.intervalSec > 0 ? `every ${Math.round(cfg.intervalSec / 60)} min` : 'on demand only'}.`
+
+      return { text: `${now}\nChange and test it in the pane: Settings → Cluster jobs (opened).` }
+    }
+    const plansCmd = /^plans\s+(open|close|save)(?:\s+(\S+))?$/.exec(arg)
+    if (plansCmd) {
+      const [, act, name] = plansCmd as unknown as [string, 'open' | 'close' | 'save', string | undefined]
+      if (!name && act !== 'close') return { text: `Usage: /router plans ${act} <name>` }
+      const res = await planActionFromPerson($, act, name ?? (await read($, planName)))
+      await refreshOpenPlans($)
+
+      return { text: res.text }
+    }
     if (arg === 'plans') {
       const all = await listProjectPlans($)
       if (all.length === 0) return { text: 'No saved plans in this project.' }
@@ -4811,7 +5397,7 @@ export const register: Register = on => {
         const s = planSummaryOf(p)
         return `- ${s.name} [${s.status}] ${s.done}/${s.total} done (updated ${s.updatedAt.slice(0, 10)})`
       })
-      return { text: `Saved plans in this project:\n${lines.join('\n')}` }
+      return { text: `Saved plans in this project:\n${lines.join('\n')}\n/router plans open|close|save <name>, or Plans ▾ in the pane.` }
     }
     await $.ui.open({ id: PANE, title: 'Model router' })
 
@@ -4825,6 +5411,7 @@ export const register: Register = on => {
     let modelsText: string | undefined
     // What the agent is handed here is the plan as it stands, so it knows every step now.
     const withNotes = async (body: string) => {
+      await watchJobs($)
       const text = [body, ask, modelsText].filter(Boolean).join('\n\n')
       const helperChange = await helperNote($)
       const pending = [...(await read($, notes)), ...(helperChange ? [helperChange] : [])]
@@ -4891,13 +5478,8 @@ export const register: Register = on => {
         return withNotes(res.text)
       }
       if (act === 'save') {
-        const slug = normPlanName(input.plan.name)
-        if (!slug) return withNotes('Invalid plan name for save.')
-        if ((await read($, steps)).length === 0) return withNotes('No active plan steps to save.')
-        await update($, planName, () => slug)
-        await update($, planRevision, () => 0)
-        await saveActivePlan($, 'open')
-        return withNotes(`Saved plan as "${slug}".\n${await shown()}`)
+        const res = await saveNamedPlan($, input.plan.name)
+        return withNotes(res.ok ? `${res.text}\n${await shown()}` : res.text)
       }
     }
     const updates = Array.isArray(input.update) ? input.update : []
@@ -5189,6 +5771,7 @@ export const register: Register = on => {
   // A counted step (N identical agents) is done when its Nth run ends.
   on('turn.complete', async ($, e, next) => {
     const ran = await next(e)
+    if (!e.agentId) leadBusy = false
     if (!e.agentId) return ran
     const step = await stepOfAgent($, e.agentId)
     if (!step) return ran
@@ -5261,6 +5844,7 @@ export const register: Register = on => {
   // does not depend on how the prompt arrived.
   on('turn.start', async ($, e, next) => {
     if (e.agentId) return next(e)
+    leadBusy = true
     diag.turns += 1
     // Settings another session changed since this one last looked.
     await refreshShared($)
@@ -5270,7 +5854,7 @@ export const register: Register = on => {
     if (typeof turnText === 'string' && turnText.includes('<hc ')) {
       const hit = extractHcLinks(turnText, await read($, steps))
       if (hit?.changed) {
-        await editStep($, hit.stepId, s => ({ ...s, links: hit.links }))
+        await editStep($, hit.stepId, s => ({ ...s, links: hit.links, linkFrom: capturedFields(s.links, hit.links, hit.from, s.linkFrom) }))
         await saveActivePlan($)
         await logEvent($, 'link-from-hc', { id: hit.stepId, from: hit.from })
       }
