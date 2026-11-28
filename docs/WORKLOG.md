@@ -2,6 +2,12 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-11-28 (later): model-router 0.36-0.42.2, plan features seen and changed in the pane (O14, O15)
+Owner, after using 0.35 in simple_complex_v1: most plan features could not be seen or changed in the pane; O15 job checks could not be configured at all; O14 jobs-ended event and back-off. A uni Opus helper audited the pane in a pty (only Approve was changeable), then built (PR #141): 0.36 Settings → Cluster jobs with Test and `/router jobs`; 0.37 settings.json read when newer than the router's write; 0.38 job states and last check in the pane and Herdr; 0.39 idle job watching, an idle chat woken via prompt.submit when every job of a step ends (owner's choice; switch, on), note when busy, back-off 5-120 min on a down route; 0.40 Plans ▾ Save as / Reopen / Close and slash twins; 0.41 waits, gates and links editable in step details; 0.42 ← tXX marks; 0.42.1 pty polish; 0.42.2 hand edits read at chat start.
+- Commands: `claude plugin test plugins/model-router` 198 pass, 1 known date-fixture fail (also on main); 16 new tests failed first; pty 150x60 and 48x32 screenshots looked at by the lead; CI green.
+- Lost: the simple_complex_v1 job command once written into ~/.config/model-router/settings.json (chat starts rewrite the mirror); the owner re-enters it in Settings → Cluster jobs.
+- Not verified: real ssh/Slurm, a real wake turn, a VPN outage (judged case added).
+
 ## 2026-11-28: project-foundations 5.18-5.23 and model-router 0.31-0.35.1, lessons from simple_complex_v1
 Owner asked to implement the relevant open lessons of both units (from the simple_complex_v1 workstream with many worktree helpers), orchestrated on agy helpers to spare Claude usage. Skipped: project-foundations O38 (Node ports), model-router O11 (host limit, already noted).
 - project-foundations (PR #137, #138): 5.18.0 duplicate numeric prefixes warned by `check`, `docmap.py next DIR` (O42); 5.19.0 `merge-fix`, optional `merge-driver --install`, AGENTS template rule that helpers on branches never edit STATUS/WORKLOG (O41); 5.20.0 `map_depth` (O39); 5.21.0 RESULTS provenance block and check, one summary warning until `results_provenance_since` is set (O25); 5.22.0 `id_resolve` typed ids and result Run: references (O26); 5.23.0 workflow cards and START_HERE templates, `check` verifies card paths, ranges and churn (O40).
