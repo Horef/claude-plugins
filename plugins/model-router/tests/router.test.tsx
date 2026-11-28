@@ -7,7 +7,7 @@ import { helperList, helperOrder, helpersAvailable, helpersOff, noHelperCli, set
 import { asVerdict, healthChecks, healthLine, helperModeOf, historyLine, learnedRungs as learned2, logFileName, oldLogFiles, reportFileName, reportMarkdown, verdictLine } from '../hooks/logic'
 import { asModelNews, cardModelLine, checkProposals, dayOf, hasModelsJson, modelsAskNote, newModelsCard, notedNew, parseModelsReport, staleProviders, toAsk } from '../hooks/logic'
 import { SEED_NOTES, checkNote, findNote, mergeNotes, parseNotesFile } from '../hooks/notes'
-import { projectKeyOf } from '../hooks/plans'
+import { isRouteError, parseJobOutput, projectKeyOf } from '../hooks/plans'
 import { buildSnapshot, chatKeyOf, newsLines, oldStateFiles, snapshotKey } from '../hooks/snapshot'
 import { DEFAULT_SETTINGS, KIND_TAGS, LADDER } from '../hooks/tiers'
 import { EXPLORE, VERSION, exploreRungs } from '../hooks/logic'
@@ -3314,7 +3314,7 @@ test('notes: the seed has the facts, a note is found by id, alias or normalised 
 })
 
 test('the models report: parsed, older helpers.py recognised, stale providers found, news and asks worked out', () => {
-  const report = parseModelsReport(JSON.stringify({ providers: { agy: { date: '2026-11-19', checked: '2026-11-19', count: 3 } }, not_offered: [{ template: 'kiro-light', model: 'claude-haiku-5.5' }], newer: [], new: [{ provider: 'agy', model: 'gemini-5-xenon', first_seen: ago(1) }, { provider: 'bad' }], gone: [{ provider: 'kiro', model: 'glm-4', since: ago(2) }] }))!
+  const report = parseModelsReport(JSON.stringify({ providers: { agy: { date: ago(1), checked: ago(1), count: 3 } }, not_offered: [{ template: 'kiro-light', model: 'claude-haiku-5.5' }], newer: [], new: [{ provider: 'agy', model: 'gemini-5-xenon', first_seen: ago(1) }, { provider: 'bad' }], gone: [{ provider: 'kiro', model: 'glm-4', since: ago(2) }] }))!
   expect(report.new).toHaveLength(1)
   expect(parseModelsReport('kiro     5 models (2026-11-08)\nNEWER ...')).toBeUndefined()
   expect(hasModelsJson('/h/.claude/plugins/cache/mk/herdr-delegate/0.6.0/skills/herdr-delegate/scripts/helpers.py')).toBe(false)
@@ -5841,4 +5841,268 @@ test('O15 settings.json edited while no chat was open is read when the next chat
   await $.turn.start({ text: 'first', turnId: 't0' })
   expect((store.get('settings') as { jobCheck: { command: string; intervalSec: number } }).jobCheck).toEqual({ command: 'sq {ids}', intervalSec: 300, timeoutMs: 15_000 })
   expect(files.get(MIRROR)).toContain('"command": "sq {ids}"')
+})
+
+// --- The plan tool does what the pane does (0.43) ---
+
+// The owner's sacct format: jobid%20,state%20,elapsed,reason%30 (right-aligned, "CANCELLED by N" has spaces in its state).
+const SACCT = [
+  '              482910            RUNNING   00:12:34                           None',
+  '              482911      OUT_OF_MEMORY   00:05:00                           None',
+  '              482912  CANCELLED by 1234   00:00:10                           None',
+  '              482913            PENDING   00:00:00                       Priority',
+  '            482914_3          COMPLETED 1-02:03:04                           None',
+  '              482915             FAILED   00:00:02                           None',
+  '              482916            TIMEOUT   04:00:00                           None',
+].join('\n')
+
+test('0.43 sacct output parses: states with spaces, day-long elapsed, array ids, a pending reason; "None" is no reason', () => {
+  const ids = ['482910', '482911', '482912', '482913', '482914_3', '482915', '482916', '482917']
+  const j = parseJobOutput(SACCT, ids)
+  expect(j['482910']).toMatchObject({ state: 'RUNNING', badge: 'R', elapsed: '00:12:34' })
+  expect(j['482910']!.reason).toBeUndefined()
+  expect(j['482911']).toMatchObject({ state: 'OUT_OF_MEMORY', badge: 'OOM', bad: true, elapsed: '00:05:00' })
+  expect(j['482912']).toMatchObject({ state: 'CANCELLED', badge: 'CA', bad: true, elapsed: '00:00:10', reason: 'by 1234' })
+  expect(j['482913']).toMatchObject({ state: 'PENDING', badge: 'PD', elapsed: '00:00:00', reason: 'Priority' })
+  expect(j['482914_3']).toMatchObject({ state: 'COMPLETED', badge: 'CD', elapsed: '1-02:03:04' })
+  expect(j['482915']).toMatchObject({ state: 'FAILED', badge: 'FAIL', bad: true })
+  expect(j['482916']).toMatchObject({ state: 'TIMEOUT', badge: 'TO', bad: true })
+  expect(j['482917']).toMatchObject({ state: 'GONE', badge: 'gone' })
+  // A truncated state (sacct's default width) still maps; squeue lines keep parsing as before.
+  expect(parseJobOutput('1 CANCELLED+ 00:00:01 None', ['1'])['1']).toMatchObject({ badge: 'CA', bad: true })
+  expect(parseJobOutput('2 PENDING 0:00 (Priority)', ['2'])['2']).toMatchObject({ badge: 'PD', elapsed: '0:00', reason: '(Priority)' })
+})
+
+test('0.43 a check that says the VPN is down (exit 3) counts as the route being down, not as a failed job', () => {
+  expect(isRouteError('VPN down: no cluster check', 3)).toBe(true)
+  expect(isRouteError('ssh: connect to host x port 22: Operation timed out', 255)).toBe(true)
+  expect(isRouteError('sacct: error: slurmdbd down', 1)).toBe(false)
+})
+
+const OWNER_CMD = `route -n get loginserver.elsc.huji.ac.il 2>/dev/null | grep -q utun || { echo 'VPN down: no cluster check' >&2; exit 3; }; ssh -o BatchMode=yes -o ConnectTimeout=10 elsc-cluster "sacct -X -n -j {ids} -o jobid%20,state%20,elapsed,reason%30" 2>/dev/null`
+
+test('0.43 the plan tool sets job checks as the Settings group does: this project or all, off, effective config back, said in the pane', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const { store } = await boot($, on, [])
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  type Sx = { jobCheck: { command: string; intervalSec: number; timeoutMs: number }; jobCheckByProject: Record<string, { command?: string; intervalSec?: number; timeoutMs?: number }>; jobWake?: boolean }
+  const call = async (jobs: unknown) => String(((await $.tool.call({ tool: PLAN, jobs } as never)) as { result: string }).result)
+
+  // Reading: nothing set.
+  expect(await call({})).toContain('Job checks are off for this project')
+
+  // Setting this project's check with the owner's command; the answer is the effective config.
+  const said = await call({ command: OWNER_CMD, intervalSec: 900, timeoutMs: 30_000, wake: false })
+  let set = store.get('settings') as Sx
+  expect(set.jobCheckByProject[projKey]).toEqual({ command: OWNER_CMD, intervalSec: 900, timeoutMs: 30_000 })
+  expect(set.jobCheck.command).toBe('')
+  expect(set.jobWake).toBe(false)
+  expect(said).toContain('this project')
+  expect(said).toContain(OWNER_CMD)
+  expect(said).toContain('every 15 min')
+  expect(said).toContain('30 s')
+  expect(said).toContain('wake off')
+
+  // The pane says the lead did it, with the group closed and open, and what the person can do about it.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  expect(await pane.find({ type: 'Text', text: /set by the lead/ } as never)).toBeTruthy()
+  await pane.press({ key: 'group:jobs' })
+  expect(await pane.find({ type: 'Text', text: /^The lead set job checks for this project/ } as never)).toBeTruthy()
+
+  // One field at a time; the others stay.
+  expect(await call({ intervalSec: 0 })).toContain('on demand')
+  set = store.get('settings') as Sx
+  expect(set.jobCheckByProject[projKey]).toEqual({ command: OWNER_CMD, intervalSec: 0, timeoutMs: 30_000 })
+
+  // All projects: the default, apart from this project's override.
+  await call({ scope: 'all', command: 'sq {ids}', intervalSec: 300 })
+  set = store.get('settings') as Sx
+  expect(set.jobCheck).toEqual({ command: 'sq {ids}', intervalSec: 300, timeoutMs: 15_000 })
+  expect(set.jobCheckByProject[projKey]!.command).toBe(OWNER_CMD)
+
+  // Clearing: an empty command; for this project the default for all projects shows through, as in the pane.
+  const cleared = await call({ command: '' })
+  set = store.get('settings') as Sx
+  expect(set.jobCheckByProject[projKey]?.command).toBeUndefined()
+  expect(cleared).toContain('sq {ids}')
+  expect(cleared).toContain('all projects')
+  const off = await call({ scope: 'all', command: '' })
+  expect((store.get('settings') as Sx).jobCheck.command).toBe('')
+  expect(off).toContain('Job checks are off')
+
+  // Values out of range are refused, with the range, and nothing changes.
+  const before = JSON.stringify(store.get('settings'))
+  const bad = await call({ intervalSec: -5, timeoutMs: 10 })
+  expect(bad).toMatch(/intervalSec.*0.*86400/s)
+  expect(bad).toMatch(/timeoutMs.*1000.*120000/s)
+  expect(JSON.stringify(store.get('settings'))).toBe(before)
+  await pane.unmount()
+})
+
+test('0.43 jobs.test runs the check in force on the plan\'s jobs or on ids given, and answers as the pane\'s Test button does', async ($, on) => {
+  const ran: string[] = []
+  const { store } = await boot($, on, [], [], new Map(), () => {
+    on('process.run', (_, e) => {
+      const cmd = (e as { argv: string[] }).argv.join(' ')
+      ran.push(cmd)
+      if (cmd.includes('broken')) return { value: { exitCode: 3, stdout: '', stderr: 'VPN down: no cluster check\nmore' } }
+      return { value: { exitCode: 0, stdout: SACCT, stderr: '' } }
+    })
+  })
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910', '482912'] } }] } as never)
+  const call = async (jobs: unknown) => String(((await $.tool.call({ tool: PLAN, jobs } as never)) as { result: string }).result)
+
+  // No command yet: told so, nothing run.
+  expect(await call({ test: true })).toContain('No command set')
+  expect(ran.length).toBe(0)
+
+  // Set and test in one call: the plan's ids, the states, what ran and the first raw line.
+  const r = await call({ command: OWNER_CMD, test: true })
+  expect(ran.length).toBe(1)
+  expect(ran[0]).toContain('482910,482912')
+  expect(r).toContain('✓ 482910 RUNNING 00:12:34 · 482912 CANCELLED 00:00:10')
+  expect(r).toContain('Ran: ')
+  expect(r).toContain('First line: 482910 RUNNING 00:12:34')
+  // The pane shows the same result in Settings.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  await pane.press({ key: 'group:jobs' })
+  expect(await pane.find({ type: 'Text', text: /^✓ 482910 RUNNING 00:12:34 · 482912 CANCELLED 00:00:10$/ } as never)).toBeTruthy()
+
+  // Ids given: valid ones only.
+  await call({ test: ['482999', 'bad;id'] })
+  expect(ran.at(-1)).toContain('482999')
+  expect(ran.at(-1)).not.toContain('bad;id')
+  expect(await call({ test: ['bad;id'] })).toContain('No job ids to test')
+
+  // A failing command: the error as the pane shows it, and the route is said to be down.
+  const f = await call({ command: 'broken {ids}', test: true })
+  expect(f).toContain('✗ VPN down: no cluster check')
+  expect((store.get('settings') as { jobCheckByProject: Record<string, { command: string }> }).jobCheckByProject[projectKeyOf('default')]!.command).toBe('broken {ids}')
+  await pane.unmount()
+})
+
+test('0.43 a failing sacct check with the VPN down backs off like a dropped connection (exit 3, "VPN down")', async ($, on) => {
+  const ran: string[] = []
+  const projKey = projectKeyOf('default')
+  await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: OWNER_CMD, intervalSec: 900, timeoutMs: 30_000 } } }]], [], new Map(), () => {
+    on('process.run', (_, e) => {
+      ran.push((e as { argv: string[] }).argv.join(' '))
+      return { value: { exitCode: 3, stdout: '', stderr: 'VPN down: no cluster check' } }
+    })
+  })
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  const r = String(((await $.tool.call({ tool: PLAN, checkJobs: true } as never)) as { result: string }).result)
+  expect(r).toMatch(/route down/)
+})
+
+test('0.43 a jobs change comes with steps in one call and does not wait for the plan\'s approval', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const { store } = await boot($, on, [])
+  const res = String(((await $.tool.call({ tool: PLAN, jobs: { command: 'sq {ids}', intervalSec: 600 }, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)) as { result: string }).result)
+  expect((store.get('settings') as { jobCheckByProject: Record<string, { command?: string }> }).jobCheckByProject[projKey]!.command).toBe('sq {ids}')
+  expect(res).toContain('sq {ids}')
+  expect(res).toContain('s1')
+})
+
+test('0.43 a hand edit of settings.json made during a chat is read before the router\'s own next write can overwrite it, and by the plan tool', async ($, on) => {
+  const files = new Map<string, string>()
+  const seen = new Map<string, { text?: string; t: number }>()
+  let clock = 1_000_000
+  const dir = MIRROR.slice(0, MIRROR.lastIndexOf('/'))
+  const { store } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS }]], [], files, () => {
+    on('fs.list', (_, e) => {
+      if ((e as { path: string }).path !== dir || !files.has(MIRROR)) return { value: [] }
+      const was = seen.get(MIRROR)
+      if (!was || was.text !== files.get(MIRROR)) seen.set(MIRROR, { text: files.get(MIRROR), t: (clock += 10_000) })
+      return { value: [{ name: 'settings.json', kind: 'file' as const, size: 1, mtimeMs: seen.get(MIRROR)!.t, isLink: false }] }
+    })
+  })
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  type Sx = { jobCheck: { command: string; intervalSec: number }; openPane: boolean; jobCheckByProject: Record<string, { command?: string }> }
+  const hand = (patch: (s: Record<string, unknown>) => void) => {
+    const m = JSON.parse(files.get(MIRROR)!) as { settings: Record<string, unknown> }
+    patch(m.settings)
+    files.set(MIRROR, JSON.stringify(m))
+  }
+
+  // Edited during the chat; the next write the router makes for another reason (a switch in the pane) must keep it.
+  hand(s => void (s.jobCheck = { command: 'hand {ids}', intervalSec: 600, timeoutMs: 15_000 }))
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  await pane.press({ key: 'open-pane' })
+  let set = store.get('settings') as Sx
+  expect(set.jobCheck.command).toBe('hand {ids}')
+  expect(set.openPane).toBe(true)
+  expect(files.get(MIRROR)).toContain('"command": "hand {ids}"')
+
+  // Edited during the chat; the plan tool's next call takes it at once, before any next turn.
+  hand(s => void (s.jobCheck = { command: 'hand2 {ids}', intervalSec: 300, timeoutMs: 15_000 }))
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['1'] } }] } as never)
+  set = store.get('settings') as Sx
+  expect(set.jobCheck.command).toBe('hand2 {ids}')
+
+  // And a jobs change through the tool is applied on top of a hand edit made just before it.
+  hand(s => void (s.jobCheck = { command: 'hand3 {ids}', intervalSec: 300, timeoutMs: 15_000 }))
+  await $.tool.call({ tool: PLAN, jobs: { scope: 'all', intervalSec: 120 } } as never)
+  set = store.get('settings') as Sx
+  expect(set.jobCheck).toMatchObject({ command: 'hand3 {ids}', intervalSec: 120 })
+  await pane.unmount()
+})
+
+test('0.43 the rules say in one short sentence that the plan tool also sets job checks, links, gates and waits', async ($, on) => {
+  const { rows } = await boot($, on, [])
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  const rules = lastRow(rows)
+  expect(rules).toMatch(/also sets job checks \(jobs\)/)
+  expect(rules).toMatch(/links, gates and waits \(update\)/)
+  // Terse: it costs tokens in every chat.
+  const sentence = rules.match(/[^.]*also sets job checks[^.]*\./)![0]
+  expect(sentence.length).toBeLessThan(140)
+})
+
+test('0.43 the plan tool schema offers jobs with the one-field shape, and the tool description stays short', async ($, on) => {
+  const { registered } = await boot($, on, [])
+  const schema = (registered.at(-1) as unknown as { inputSchema: { properties: Record<string, { properties?: Record<string, unknown> }> } }).inputSchema
+  expect(Object.keys(schema.properties.jobs!.properties!).sort()).toEqual(['command', 'intervalSec', 'scope', 'test', 'timeoutMs', 'wake'])
+  expect(((schema.properties.jobs as unknown) as { description: string }).description.length).toBeLessThan(450)
+})
+
+test('0.43 parity: every pane control of 0.31-0.42 has a plan tool path (gates add, prompt, remove, undo; waits and loops; links set and clear; plans save, close, reopen)', async ($, on) => {
+  const files = new Map<string, string>()
+  await boot($, on, [], [], files, () => {
+    on('fs.list', (_, e) => {
+      const dir = (e as { path: string }).path
+      const prefix = dir.endsWith('/') ? dir : `${dir}/`
+      return { value: [...files.keys()].filter(k => k.startsWith(prefix) && !k.slice(prefix.length).includes('/')).map(k => ({ name: k.slice(prefix.length), kind: 'file' as const })) }
+    })
+  })
+  const call = async (input: Record<string, unknown>) => String(((await $.tool.call({ tool: PLAN, ...input } as never)) as { result: string }).result)
+  await call({ steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here' }, { id: 's2', title: 'Fit', tier: 'light', where: 'here' }, { id: 's3', title: 'Merge', tier: 'light', where: 'here' }] })
+
+  // Gates: add (no prompt, then a prompt), approve with a quote, undo the approval, remove.
+  expect(await call({ update: [{ id: 's3', gate: true }] })).toContain('approval needed')
+  expect(await call({ update: [{ id: 's3', gate: 'OK to merge?' }] })).toContain('OK to merge?')
+  expect(await call({ update: [{ id: 's3', gateApproved: true, approvedBy: 'yes, merge it' }] })).toContain('yes, merge it')
+  expect(await call({ update: [{ id: 's3', gateApproved: false }] })).not.toContain('yes, merge it')
+  expect(await call({ update: [{ id: 's3', gate: false }] })).not.toContain('OK to merge?')
+
+  // Waits: set, a loop refused, cleared.
+  expect(await call({ update: [{ id: 's2', dependsOn: ['s1'] }] })).toMatch(/waits on s1|waits: s1|s1/)
+  const loop = await call({ update: [{ id: 's1', dependsOn: ['s2'] }] })
+  expect(loop).toMatch(/cycle|loop/i)
+  expect(await call({ update: [{ id: 's2', dependsOn: [] }] })).not.toMatch(/\[s2\][^\n]*waits/)
+
+  // Links: set several, clear a scalar and a list.
+  expect(await call({ update: [{ id: 's1', links: { branch: 'feat/x', jobs: ['1', '2'], refs: ['D1'] } }] })).toContain('feat/x')
+  const cleared = await call({ update: [{ id: 's1', links: { branch: '', jobs: null } }] })
+  expect(cleared).not.toContain('feat/x')
+  expect(cleared).toContain('D1')
+
+  // Plans: save under a name, close, list (closed ones shown), reopen.
+  expect(await call({ plan: { action: 'save', name: 'v2-sweep' } })).toContain('v2-sweep')
+  expect(await call({ plan: { action: 'close' } })).toMatch(/closed/i)
+  expect(await call({ plan: { action: 'list' } })).toMatch(/v2-sweep \(closed\)/)
+  expect(await call({ plan: { action: 'open', name: 'v2-sweep' } })).toContain('Sweep')
 })

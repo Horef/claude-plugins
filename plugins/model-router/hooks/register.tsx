@@ -143,7 +143,7 @@ import {
 import { CHECK_TIMEOUT_MS, UPDATING_URL, afterCheck, changelogUrl, dueForCheck, guideUrl, isDevInstall, isNewer, manifestUrl, updateRequest, versionOfManifest } from './update'
 import type { UpdateState } from './update'
 import { TAGS, checkNote, findNote, mergeNotes, normId, parseNotesFile } from './notes'
-import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, backoffMin, endedSteps, capturedFields, isGated, isRouteError, linkSource, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
+import { activeJobIds, asDeps, jobConfigText, parseJobsRequest, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, backoffMin, endedSteps, capturedFields, isGated, isRouteError, linkSource, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
 import type { JobScope, LinkField } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
@@ -226,7 +226,9 @@ const jobHealth = atom({ plugin: 'model-router', key: 'jobHealth' } as const, { 
 // Settings → Cluster jobs (O15): the scope being edited ('' = the one in force), the Test button's result, and whether
 // /router jobs asked for the group (it is shown then even with no jobs and nothing set).
 const jobScope = atom({ plugin: 'model-router', key: 'jobScope' } as const, '')
-const jobTest = atom({ plugin: 'model-router', key: 'jobTest' } as const, { running: false, ok: false, text: '', ran: '' })
+const jobTest = atom({ plugin: 'model-router', key: 'jobTest' } as const, { running: false, ok: false, text: '', ran: '', raw: '' })
+// What the lead changed in Cluster jobs through the plan tool (0.43), said in Settings until the person changes something there.
+const jobsLead = atom({ plugin: 'model-router', key: 'jobsLead' } as const, '')
 const jobsAsked = atom({ plugin: 'model-router', key: 'jobsAsked' } as const, false)
 // What happened to a hand edit of settings.json (O15), said once in Settings.
 const mirrorNote = atom({ plugin: 'model-router', key: 'mirrorNote' } as const, '')
@@ -681,6 +683,7 @@ async function editLifetime($: EngineInterface, fn: (l: Lifetime) => Lifetime) {
 
 async function setAuto($: EngineInterface, on: boolean) {
   const ok = await ready($)
+  if (ok) await adoptNewerMirror($)
   await update($, autoApprove, () => on)
   if (!ok) return
   await $.store.set(STORE.auto, on)
@@ -689,6 +692,7 @@ async function setAuto($: EngineInterface, on: boolean) {
 
 async function setAlways($: EngineInterface, on: boolean) {
   const ok = await ready($)
+  if (ok) await adoptNewerMirror($)
   await update($, alwaysPlan, () => on)
   if (!ok) return
   await $.store.set(STORE.always, on)
@@ -697,6 +701,9 @@ async function setAlways($: EngineInterface, on: boolean) {
 
 async function editSettings($: EngineInterface, fn: (s: Settings) => Settings) {
   const ok = await ready($)
+  // A hand edit of settings.json made since the router last wrote it is read first, so this change lands on top of it
+  // and the file's rewrite below does not overwrite it (0.43).
+  if (ok) await adoptNewerMirror($)
   await locked('settings', async () => {
     // Applied to what the store holds, so a session that loaded earlier never writes its older copy over newer settings.
     const stored = ok ? await $.store.get(STORE.settings) : undefined
@@ -1150,13 +1157,14 @@ async function nowMs($: EngineInterface): Promise<number> {
 }
 
 /** Runs a job check command on a batch of ids: the parsed states, or the first line of what went wrong. Never throws. */
-async function execJobCommand($: EngineInterface, command: string, ids: readonly string[], timeoutMs: number): Promise<{ ok: boolean; jobs?: Record<string, JobStatus>; error?: string; exitCode?: number; cmd: string }> {
+async function execJobCommand($: EngineInterface, command: string, ids: readonly string[], timeoutMs: number): Promise<{ ok: boolean; jobs?: Record<string, JobStatus>; error?: string; exitCode?: number; cmd: string; raw?: string }> {
   const cmd = jobCommandFor(command, ids)
   try {
     const r = await $.process.run(['sh', '-c', cmd], { timeoutMs })
-    if (r.exitCode !== 0) return { ok: false, error: firstLine(r.stderr || r.stdout || `exit ${r.exitCode}`), exitCode: r.exitCode ?? undefined, cmd }
+    const raw = firstLine(r.stdout).replace(/\s+/g, ' ')
+    if (r.exitCode !== 0) return { ok: false, error: firstLine(r.stderr || r.stdout || `exit ${r.exitCode}`), exitCode: r.exitCode ?? undefined, cmd, raw }
 
-    return { ok: true, jobs: parseJobOutput(r.stdout, ids), cmd }
+    return { ok: true, jobs: parseJobOutput(r.stdout, ids), cmd, raw }
   } catch (err) {
     return { ok: false, error: firstLine(String(err)), cmd }
   }
@@ -1268,18 +1276,61 @@ async function openJobSettings($: EngineInterface) {
 }
 
 /** Settings → Cluster jobs → Test (O15): runs the command in force on the plan's job ids or ids typed, and shows what came back. */
-async function testJobCheck($: EngineInterface, typed?: string) {
+async function testJobCheck($: EngineInterface, typed?: string, via?: string): Promise<{ route: boolean } | undefined> {
   const cfg = effectiveJobCheck(await read($, settings), projectInfo.key)
   const ids = typed !== undefined ? parseJobIds(typed) : activeJobIds(await read($, steps))
-  if (!cfg.command.trim()) return void (await update($, jobTest, () => ({ running: false, ok: false, text: 'No command set yet: type one above and Save.', ran: '' })))
-  if (ids.length === 0) return void (await update($, jobTest, () => ({ running: false, ok: false, text: 'No job ids to test: type one or more (e.g. 482910).', ran: '' })))
-  await update($, jobTest, () => ({ running: true, ok: false, text: `Testing ${ids.length} job${ids.length === 1 ? '' : 's'}…`, ran: '' }))
+  if (!cfg.command.trim()) return void (await update($, jobTest, () => ({ running: false, ok: false, text: 'No command set yet: type one above and Save.', ran: '', raw: '' })))
+  if (ids.length === 0) return void (await update($, jobTest, () => ({ running: false, ok: false, text: 'No job ids to test: type one or more (e.g. 482910).', ran: '', raw: '' })))
+  await update($, jobTest, () => ({ running: true, ok: false, text: `Testing ${ids.length} job${ids.length === 1 ? '' : 's'}…`, ran: '', raw: '' }))
   const r = await execJobCommand($, cfg.command, ids, cfg.timeoutMs)
   const text = r.ok
     ? `✓ ${ids.map(id => { const j = r.jobs![id]!; return `${id} ${j.state}${j.elapsed ? ` ${j.elapsed}` : ''}` }).join(' · ')}`
     : `✗ ${r.error}`
-  await update($, jobTest, () => ({ running: false, ok: r.ok, text, ran: r.cmd }))
-  await logEvent($, 'job-check-test', { ids: ids.length, ok: r.ok })
+  await update($, jobTest, () => ({ running: false, ok: r.ok, text, ran: r.cmd, raw: r.raw ?? '' }))
+  await logEvent($, 'job-check-test', { ids: ids.length, ok: r.ok, ...(via ? { via } : {}) })
+  return { route: !r.ok && isRouteError(r.error, r.exitCode) }
+}
+
+/**
+ * The plan tool's `jobs` (0.43): what Settings → Cluster jobs sets, set by the lead. It writes the same settings (this
+ * project's or all projects', through editSettings, so a hand edit of settings.json is read first), says in Settings that
+ * the lead did, and answers with the check in force and, with `test`, what the Test button shows. Nothing changes if any
+ * value is refused.
+ */
+async function applyJobsRequest($: EngineInterface, raw: unknown): Promise<string> {
+  const req = parseJobsRequest(raw)
+  if (req.errors.length) return `Job checks not changed: ${req.errors.join(' ')}`
+  const key = projectInfo.key
+  const scope = req.scope === 'project' && !key ? 'all' : req.scope
+  const fields = [
+    ...(req.patch.command !== undefined ? ['command'] : []),
+    ...(req.patch.intervalSec !== undefined ? ['interval'] : []),
+    ...(req.patch.timeoutMs !== undefined ? ['time limit'] : []),
+    ...(req.wake !== undefined ? ['wake switch'] : []),
+  ]
+  if (fields.length) {
+    await editSettings($, s => {
+      const next = Object.keys(req.patch).length ? withJobCheck(s, scope, key, req.patch) : s
+
+      return req.wake !== undefined ? { ...next, jobWake: req.wake } : next
+    })
+    const where = scope === 'project' ? 'this project' : 'all projects'
+    await update($, jobsLead, () => `The lead ${req.patch.command === '' ? 'cleared' : 'set'} job checks for ${where} (${fields.join(', ')}). Change or clear them below.`)
+    await logEvent($, 'jobs-set', { scope, fields, via: 'lead' })
+    await watchJobs($)
+  }
+  const lines = [jobConfigText(await read($, settings), key)]
+  if (scope !== req.scope) lines.push('(This chat has no project, so this is the setting for all projects.)')
+  if (req.test !== undefined) {
+    const route = await testJobCheck($, req.test === true ? undefined : req.test.join(' '), 'lead')
+    const t = await read($, jobTest)
+    lines.push(`Test: ${t.text}`)
+    if (t.ran) lines.push(`Ran: ${t.ran}`)
+    if (t.raw) lines.push(`First line: ${t.raw}`)
+    if (route?.route) lines.push('This counts as the route being down: periodic checks back off 5-120 min until it works.')
+  }
+
+  return lines.join('\n')
 }
 
 /**
@@ -2374,6 +2425,19 @@ async function registerPlanTool($: EngineInterface) {
           required: ['action'],
         },
         checkJobs: { type: 'boolean', description: 'Run the configured cluster job health check now for all active job ids in the plan' },
+        jobs: {
+          type: 'object',
+          description:
+            'Cluster job checks, as in Settings → Cluster jobs (the person sees and can undo it there). {} reads them. command: shell command, {ids} = job ids, "" = off; intervalSec: 0 = only checkJobs; timeoutMs; wake: wake the chat when a step\'s jobs end; scope: "project" (default) or "all"; test: true (the plan\'s jobs) or job ids, runs the check and returns the parsed states',
+          properties: {
+            scope: { type: 'string', enum: ['project', 'all'] },
+            command: { type: 'string' },
+            intervalSec: { type: 'integer', minimum: 0, maximum: 86_400 },
+            timeoutMs: { type: 'integer', minimum: 1000, maximum: 120_000 },
+            wake: { type: 'boolean' },
+            test: { anyOf: [{ type: 'boolean' }, { type: 'array', items: { type: 'string' } }] },
+          },
+        },
         steps: { type: 'array', items: stepSchema(wheres, PARTS_DEPTH) },
         done,
         ...start,
@@ -2670,7 +2734,7 @@ The user installed this mod so that each step of a task runs on the cheapest mod
 ${tiers}
 3. where = "here" for steps that need this conversation's accumulated context or back-and-forth with the user, and for small steps (under ~5 tool calls: a subagent costs ~15-40k tokens just to start). where = "agent" for self-contained steps, above all ones that read a lot. A "here" step runs on this chat's own model and thinking level, which no tier can change: still give it the tier its work needs, since that is the default if the user sends it to a subagent, and the router flags a here step rated above this chat's model. Do not mark a step "light" to mean "do it quickly here".
 4. Delegate an "agent" step with the Agent tool, its description starting with "[<step id>]". Do not set model or effort: the router sets them from the plan. Never use subagent_type "fork" for a routed step, since a fork ignores the model. Delegate a part under its own id ("[s3.a]"); with "count": N make N Agent calls with that id, started together, and the part is done when all N finish. Write a self-contained brief: goal, files, what to return. Light-tier briefs ask for a findings list, not fixes; spot-check surprising findings. If a light result is weak, say so: the user can rerun the step one rung higher from the pane.
-5. Mark "here" steps done through ${PLAN_TOOL} (done: [ids]) as you finish them. A group is done when all its parts are; naming it in done marks its unfinished parts done. Every delegated step (a subagent${live ? ' or helper' : ''} step, parts included) needs a verdict once you have checked its result: call ${PLAN_TOOL} with done: [{id, verdict, why}] (a subagent step is marked done when its agent ends; still give it one). The verdict says what happened, not how it felt: "ok" = you used the result as returned or with small edits; "weak" = it needed a rerun, you redid part of it, or review found a substantive error; "overkill" = plainly mechanical work (finding, listing, extracting, short output, no judgment) that ran above the light tier; "cut-short" = the run was stopped by something outside the model (lost connection, quota or rate limit, a crash, the person stopping it): it says nothing about the model. why: a few words.${helperText}${skillRule}${
+5. Mark "here" steps done through ${PLAN_TOOL} (done: [ids]) as you finish them. A group is done when all its parts are; naming it in done marks its unfinished parts done. Every delegated step (a subagent${live ? ' or helper' : ''} step, parts included) needs a verdict once you have checked its result: call ${PLAN_TOOL} with done: [{id, verdict, why}] (a subagent step is marked done when its agent ends; still give it one). The verdict says what happened, not how it felt: "ok" = you used the result as returned or with small edits; "weak" = it needed a rerun, you redid part of it, or review found a substantive error; "overkill" = plainly mechanical work (finding, listing, extracting, short output, no judgment) that ran above the light tier; "cut-short" = the run was stopped by something outside the model (lost connection, quota or rate limit, a crash, the person stopping it): it says nothing about the model. why: a few words. ${PLAN_TOOL} also sets job checks (jobs) and a step's links, gates and waits (update).${helperText}${skillRule}${
     set.hereEffort.enabled ? `\n\nHere-step effort (an experiment the user turned on): ${hereEffortRule(set)}` : ''
   }`
 }
@@ -2694,6 +2758,7 @@ type PlanInput = {
   name?: string
   plan?: PlanAction
   checkJobs?: boolean
+  jobs?: unknown
   steps?: PlanNode[]
   done?: DoneRef[]
   start?: StartRef[]
@@ -2862,6 +2927,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const jobCheckCfg = effectiveJobCheck(set, projectInfo.key)
   const jobSource = jobCheckSource(set, projectInfo.key)
   const jobTestState = await read($, jobTest)
+  const jobsLeadText = await read($, jobsLead)
   const mirrorSaid = await read($, mirrorNote)
   const nowT = await nowMs($)
   const depsEdit = await read($, editingDeps)
@@ -2871,7 +2937,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const scope: JobScope = pickedScope === 'all' || pickedScope === 'project' ? pickedScope : jobSource === 'all' ? 'all' : 'project'
   // Cluster jobs shows in Settings once it can matter: a plan with job ids, something set, or /router jobs asked for it.
   const jobsGroupShown =
-    jobIds.length > 0 || jobSource !== 'off' || !!set.jobCheck?.command?.trim() || Object.keys(set.jobCheckByProject ?? {}).length > 0 || (await read($, jobsAsked))
+    jobIds.length > 0 || jobSource !== 'off' || !!set.jobCheck?.command?.trim() || Object.keys(set.jobCheckByProject ?? {}).length > 0 || !!jobsLeadText || (await read($, jobsAsked))
 
   // Groups are the sum of their parts: counted once, through the parts.
   const work = leavesOf(list)
@@ -4891,7 +4957,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
           settingsGroup(
             'jobs',
             'Cluster jobs',
-            jobSource === 'off' ? 'checks off' : `${jobSource === 'project' ? 'this project' : 'all projects'} · ${jobCheckCfg.intervalSec > 0 ? `every ${Math.round(jobCheckCfg.intervalSec / 60)} min` : 'on demand'}`,
+            `${jobSource === 'off' ? 'checks off' : `${jobSource === 'project' ? 'this project' : 'all projects'} · ${jobCheckCfg.intervalSec > 0 ? `every ${Math.round(jobCheckCfg.intervalSec / 60)} min` : 'on demand'}`}${jobsLeadText ? ' · set by the lead' : ''}`,
             { custom: groupDiffers.jobs },
             () => {
               const own = scope === 'project' ? set.jobCheckByProject?.[projectInfo.key] : set.jobCheck
@@ -4902,6 +4968,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
               const timeoutOpts = [5000, 15_000, 30_000, 60_000]
               const edit = (patch: Parameters<typeof withJobCheck>[3]) =>
                 void (async () => {
+                  await update($, jobsLead, () => '')
                   await editSettings($, x => withJobCheck(x, scope, projectInfo.key, patch))
                   await watchJobs($)
                 })()
@@ -4911,6 +4978,11 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                 <Text key="jobs-help" dimColor size="footnote" wrap="wrap">
                   Checks the jobs named in plan steps' links with one command for all of them: on demand (↻ Jobs), or every few minutes while jobs run.
                 </Text>,
+                jobsLeadText ? (
+                  <Text key="jobs-lead" color="warning" size="footnote" wrap="wrap">
+                    {jobsLeadText}
+                  </Text>
+                ) : null,
                 settingRow(
                   'jobs-scope',
                   'Applies to',
@@ -4970,7 +5042,10 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                   'Wake the chat when jobs end',
                   'When every job of a step has ended, a turn starts that tells the chat (as a note at its next turn while it is busy).',
                   set.jobWake !== false,
-                  () => void editSettings($, x => ({ ...x, jobWake: x.jobWake === false })),
+                  () => void (async () => {
+                    await update($, jobsLead, () => '')
+                    await editSettings($, x => ({ ...x, jobWake: x.jobWake === false }))
+                  })(),
                   set.jobWake === false,
                 ),
                 <Box key="jobs-test-row" flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
@@ -4987,6 +5062,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                   </Text>
                 ) : null,
                 jobTestState.ran ? <Text key="jobs-test-ran" dimColor size="footnote" wrap="wrap">{`Ran: ${jobTestState.ran}`}</Text> : null,
+                jobTestState.raw ? <Text key="jobs-test-raw" dimColor size="footnote" wrap="wrap">{`First line: ${jobTestState.raw}`}</Text> : null,
               ]
             },
           )}
@@ -5406,13 +5482,16 @@ export const register: Register = on => {
 
   on('tool.call', { tool: PLAN_TOOL }, async ($, e) => {
     const input = e as unknown as PlanInput
+    // A hand edit of settings.json made during the chat is read before this call looks at the settings (0.43).
+    await refreshShared($)
     const set = await read($, settings)
     let ask: string | undefined
     let modelsText: string | undefined
+    let jobsText: string | undefined
     // What the agent is handed here is the plan as it stands, so it knows every step now.
     const withNotes = async (body: string) => {
       await watchJobs($)
-      const text = [body, ask, modelsText].filter(Boolean).join('\n\n')
+      const text = [body, ask, modelsText, jobsText].filter(Boolean).join('\n\n')
       const helperChange = await helperNote($)
       const pending = [...(await read($, notes)), ...(helperChange ? [helperChange] : [])]
       await update($, notes, () => [])
@@ -5452,7 +5531,11 @@ export const register: Register = on => {
     // Notes and proposals about models work on their own, or beside steps.
     if (input.models !== undefined) {
       modelsText = await acceptModels($, input.models)
-      if (!input.steps && !input.done && !input.start && !input.update && !input.plan && !input.checkJobs) return { result: modelsText }
+      if (!input.steps && !input.done && !input.start && !input.update && !input.plan && !input.checkJobs && input.jobs === undefined) return { result: modelsText }
+    }
+    if (input.jobs !== undefined) {
+      jobsText = await applyJobsRequest($, input.jobs)
+      if (!input.steps && !input.done && !input.start && !input.update && !input.plan && !input.checkJobs) return withNotes('')
     }
     if (input.checkJobs) {
       const checked = await runJobCheck($, true)
