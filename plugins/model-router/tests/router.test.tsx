@@ -5702,3 +5702,93 @@ test('Plans ▾ stays away from a plain new plan (the control budget), and comes
   expect(await pane.find({ type: 'Button', key: 'plans-toggle' } as never)).toBeTruthy()
   await pane.unmount()
 })
+
+// --- Changing waits, gates and links in a step's details (0.41) ---
+
+test('details: waits ticked and unticked (a loop refused), gate added with a prompt, approved, undone and removed; each told to the lead', async ($, on) => {
+  on('tool.call', { tool: 'Agent' }, () => ({ result: { output: 'ran' } }))
+  await boot($, on, [])
+  await $.tool.call({
+    tool: PLAN,
+    steps: [
+      { id: 's1', title: 'Sweep', tier: 'light', where: 'here' },
+      { id: 's2', title: 'Fit', tier: 'standard', where: 'agent', dependsOn: ['s1'] },
+      { id: 's3', title: 'Write', tier: 'standard', where: 'agent' },
+    ],
+  } as never)
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  const notesOf = async () => String(((await $.tool.call({ tool: PLAN, update: [] } as never)) as { result: string }).result)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'open:s3' })
+  expect(await pane.find(text(/^Waits on nothing$/))).toBeTruthy()
+  await pane.press({ key: 'deps-edit:s3' })
+  await pane.press({ key: 'dep:s3:s2' })
+  expect(await pane.find(text(/^Waits on: s2 \(○\)$/))).toBeTruthy()
+  expect(await pane.find(text(/· waits: s2/))).toBeTruthy()
+  expect(await notesOf()).toContain('The person changed what step [s3] waits on: s2.')
+  // s1 → s3 would close a loop (s3 waits on s2, which waits on s1).
+  await pane.press({ key: 'open:s1' })
+  await pane.press({ key: 'deps-edit:s1' })
+  await pane.press({ key: 'dep:s1:s3' })
+  expect(await pane.find(text(/^s1 cannot wait on s3: s3 already waits on s1/))).toBeTruthy()
+  expect(await pane.find(text(/^Waits on nothing$/))).toBeTruthy()
+  await pane.press({ key: 'deps-edit:s1' })
+  // Untick (one step's list is open at a time).
+  await pane.press({ key: 'deps-edit:s3' })
+  await pane.press({ key: 'dep:s3:s2' })
+  expect(await pane.find(text(/· waits: s2/))).toBeFalsy()
+
+  // A gate from the pane blocks delegation; its prompt is typed; Approve, Undo approval, Remove.
+  await pane.press({ key: 'gate-toggle:s3' })
+  expect(await pane.find(text(/^Gate: approval needed \(waiting\)$/))).toBeTruthy()
+  await pane.input({ key: 'gate-prompt:s3', text: 'owner reads the fit first' })
+  expect(await pane.find(text(/^· gate: owner reads the fit first$/))).toBeTruthy()
+  expect(await notesOf()).toContain('The person put a gate on step [s3] (owner reads the fit first)')
+  expect(((await $.tool.call({ tool: 'Agent', description: '[s3] Write', prompt: 'go' } as never)) as { deny?: string }).deny).toMatch(/gated/)
+  await pane.press({ key: 'gate-approve:s3' })
+  expect(await pane.find(text(/^Gate: owner reads the fit first \(approved\)$/))).toBeTruthy()
+  await pane.press({ key: 'gate-undo:s3' })
+  expect(await pane.find(text(/^Gate: owner reads the fit first \(waiting\)$/))).toBeTruthy()
+  expect(await notesOf()).toContain('The person took back the approval of step [s3]')
+  expect(((await $.tool.call({ tool: 'Agent', description: '[s3] Write', prompt: 'go' } as never)) as { deny?: string }).deny).toMatch(/gated/)
+  await pane.press({ key: 'gate-toggle:s3' })
+  expect(await pane.find(text(/^No gate$/))).toBeTruthy()
+  expect(await notesOf()).toContain('The person removed the gate on step [s3].')
+  expect(((await $.tool.call({ tool: 'Agent', description: '[s3] Write', prompt: 'go' } as never)) as { deny?: string }).deny).toBeUndefined()
+  await pane.unmount()
+})
+
+test('details: links added, changed and removed field by field (bad job ids left out, said why), and copied', async ($, on) => {
+  const copied: string[] = []
+  await boot($, on, [], [], new Map(), () => {
+    on('ui.copy', (_, e) => {
+      copied.push((e as { text: string }).text)
+      return { value: { isCopied: true } }
+    })
+    helperWorld(on, new Map()).setup()
+  })
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here' }] } as never)
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  const notesOf = async () => String(((await $.tool.call({ tool: PLAN, update: [] } as never)) as { result: string }).result)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'open:s1' })
+  await pane.press({ key: 'links-edit:s1' })
+  await pane.input({ key: 'link:s1:branch', text: 'feat/v2' })
+  await pane.input({ key: 'link:s1:worktree', text: '../repo-v2' })
+  await pane.input({ key: 'link:s1:jobs', text: '482910, 482911 rm;-rf' })
+  expect(await pane.find(text(/^Branch: feat\/v2$/))).toBeTruthy()
+  expect(await pane.find(text(/^Not a job id, left out: rm;-rf$/))).toBeTruthy()
+  expect(await pane.find(text(/^· 2 jobs$/))).toBeTruthy()
+  const told = await notesOf()
+  expect(told).toContain("The person set step [s1]'s branch link to feat/v2.")
+  expect(told).toContain("The person set step [s1]'s jobs link to 482910, 482911.")
+  // An empty field removes that link only.
+  await pane.input({ key: 'link:s1:branch', text: '' })
+  expect(await pane.find(text(/^Branch: /))).toBeFalsy()
+  expect(await pane.find(text(/^Worktree: \.\.\/repo-v2$/))).toBeTruthy()
+  // Copy puts the value on the clipboard and says so.
+  await pane.press({ key: 'copy:s1:worktree' })
+  expect(copied).toEqual(['../repo-v2'])
+  expect(await pane.find(text(/^Worktree copied\.$/))).toBeTruthy()
+  await pane.unmount()
+})

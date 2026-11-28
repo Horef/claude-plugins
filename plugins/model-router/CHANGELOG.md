@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.41.0 (2026-11-28)
+- step details change waits (loops refused), gates (add, prompt, undo approval, remove) and links field by field, with Copy; each change told to the lead
+
 ## 0.40.0 (2026-11-28)
 - Plans ▾: Save this plan as, closed plans with Reopen, Close; /router plans open|close|save; person's plan actions told to the lead
 

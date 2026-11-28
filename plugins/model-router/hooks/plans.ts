@@ -590,3 +590,33 @@ export const routeDownText = (health: JobHealthState, now: number): string => {
 
   return left > 0 ? `route down, next try in ${left} min` : 'route down, next try now'
 }
+
+export type LinkField = keyof StepLinks
+
+/** A step's links with one field set from what the person typed: lists split at commas or spaces (job ids must be valid), empty clears it. */
+export const withLinkField = (links: StepLinks | undefined, field: LinkField, raw: string): { links: StepLinks | undefined; dropped: string[] } => {
+  const next: Record<string, unknown> = { ...(links ?? {}) }
+  const dropped: string[] = []
+  if (field === 'jobs' || field === 'refs') {
+    const items = raw.split(/[\s,]+/).filter(Boolean)
+    const kept = field === 'jobs' ? items.filter(id => validJobId(id) || (dropped.push(id), false)) : items
+    next[field] = kept.length ? kept : undefined
+  } else {
+    next[field] = raw.trim() || undefined
+  }
+
+  return { links: cleanLinks(next), dropped }
+}
+
+/** The person ticks or unticks one step a step waits on: the new list, or why not (itself, its own parts, or a loop). */
+export const toggleDep = (list: readonly Step[], id: string, dep: string): { deps?: string[]; error?: string } => {
+  const s = list.find(x => x.id === id)
+  if (!s || dep === id || !list.some(x => x.id === dep)) return { error: `${dep} is not another step of this plan.` }
+  if (dep.startsWith(`${id}.`) || id.startsWith(`${dep}.`)) return { error: `${id} cannot wait on its own group or parts.` }
+  const had = s.dependsOn ?? []
+  const deps = had.includes(dep) ? had.filter(d => d !== dep) : [...had, dep]
+  const trial = list.map(x => (x.id === id ? { ...x, dependsOn: deps.length ? deps : undefined } : x))
+  if (!had.includes(dep) && validateDeps(trial).warnings.some(w => w.includes('cycle'))) return { error: `${id} cannot wait on ${dep}: ${dep} already waits on ${id}, directly or through other steps.` }
+
+  return { deps: deps.length ? deps : undefined }
+}

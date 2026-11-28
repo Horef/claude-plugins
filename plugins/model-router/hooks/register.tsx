@@ -143,8 +143,8 @@ import {
 import { CHECK_TIMEOUT_MS, UPDATING_URL, afterCheck, changelogUrl, dueForCheck, guideUrl, isDevInstall, isNewer, manifestUrl, updateRequest, versionOfManifest } from './update'
 import type { UpdateState } from './update'
 import { TAGS, checkNote, findNote, mergeNotes, normId, parseNotesFile } from './notes'
-import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, backoffMin, endedSteps, isGated, isRouteError, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
-import type { JobScope } from './plans'
+import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, backoffMin, endedSteps, isGated, isRouteError, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
+import type { JobScope, LinkField } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
 import type { Check, HelperAdvice, HelperMode, Learned, Suggestion } from './logic'
@@ -218,6 +218,10 @@ const showPlans = atom({ plugin: 'model-router', key: 'showPlans' } as const, fa
 const closedPlans = atom({ plugin: 'model-router', key: 'closedPlans' } as const, [])
 const showClosed = atom({ plugin: 'model-router', key: 'showClosed' } as const, false)
 const plansNote = atom({ plugin: 'model-router', key: 'plansNote' } as const, '')
+// Editing a step's waits or links in its details (one step at a time), and the one-line answer under it (a refusal, "copied").
+const editingDeps = atom({ plugin: 'model-router', key: 'editingDeps' } as const, '')
+const editingLinks = atom({ plugin: 'model-router', key: 'editingLinks' } as const, '')
+const stepNote = atom({ plugin: 'model-router', key: 'stepNote' } as const, { id: '', text: '', bad: false })
 const jobHealth = atom({ plugin: 'model-router', key: 'jobHealth' } as const, { jobs: {} })
 // Settings → Cluster jobs (O15): the scope being edited ('' = the one in force), the Test button's result, and whether
 // /router jobs asked for the group (it is shown then even with no jobs and nothing set).
@@ -1590,6 +1594,57 @@ async function applyUpdates($: EngineInterface, items: UpdateRef[]) {
   for (const id of approvedLog) await logEvent($, 'gate-approved', { id, via: 'chat' })
 }
 
+/** Copies one link to the clipboard of the surface the press came from, and says so under the step. */
+async function copyText($: EngineInterface, id: string, label: string, text: string, surface: unknown) {
+  let ok = false
+  try {
+    ok = !!(await $.ui.copy({ text, surface } as never)).isCopied
+  } catch {
+    ok = false
+  }
+  await update($, stepNote, () => ({ id, text: ok ? `${label} copied.` : `${label} could not be copied here: select the text instead.`, bad: !ok }))
+}
+
+/** A change the person made to a step in the pane (waits, gate, links): applied, saved with a named plan, and told to the lead. */
+async function editStepByPerson($: EngineInterface, id: string, fn: (s: Step) => Step, note: string) {
+  await editStep($, id, fn)
+  await saveActivePlan($)
+  await update($, notes, n => [...n, note])
+  await logEvent($, 'step-edit', { id, via: 'pane' })
+}
+
+async function toggleDepByPerson($: EngineInterface, id: string, dep: string) {
+  const r = toggleDep(await read($, steps), id, dep)
+  if (r.error) return void (await update($, stepNote, () => ({ id, text: r.error!, bad: true })))
+  await update($, stepNote, () => ({ id: '', text: '', bad: false }))
+  await editStepByPerson($, id, s => ({ ...s, dependsOn: r.deps }), `The person changed what step [${id}] waits on: ${r.deps?.join(', ') ?? 'nothing'}.`)
+}
+
+async function setGateByPerson($: EngineInterface, id: string, gate: boolean | string | undefined) {
+  const prompt = typeof gate === 'string' ? gate.trim() : gate
+  const next = prompt === '' ? true : prompt
+  await editStepByPerson(
+    $,
+    id,
+    s => ({ ...s, gate: next || undefined, gateApproved: next ? s.gateApproved : undefined, gateApprovedBy: next ? s.gateApprovedBy : undefined }),
+    next ? `The person put a gate on step [${id}] (${gatePrompt(next)}): do not start or delegate it until they approve it.` : `The person removed the gate on step [${id}].`,
+  )
+}
+
+async function undoApproval($: EngineInterface, id: string) {
+  await editStepByPerson($, id, s => ({ ...s, gateApproved: undefined, gateApprovedBy: undefined }), `The person took back the approval of step [${id}]: it is gated again; do not start or delegate it until they approve it.`)
+  await logEvent($, 'gate-unapproved', { id, via: 'pane' })
+}
+
+async function setLinkByPerson($: EngineInterface, id: string, field: LinkField, raw: string) {
+  const step = (await read($, steps)).find(s => s.id === id)
+  if (!step) return
+  const r = withLinkField(step.links, field, raw)
+  await update($, stepNote, () => (r.dropped.length ? { id, text: `Not a job id, left out: ${r.dropped.join(', ')}`, bad: true } : { id: '', text: '', bad: false }))
+  const shown = r.links?.[field]
+  await editStepByPerson($, id, s => ({ ...s, links: r.links }), `The person set step [${id}]'s ${field} link to ${Array.isArray(shown) ? shown.join(', ') : shown ?? 'nothing (removed)'}.`)
+}
+
 /** Approves a gated step from the pane and queues a note so the lead knows it may proceed. */
 async function approveGate($: EngineInterface, id: string) {
   const step = (await read($, steps)).find(s => s.id === id)
@@ -2789,6 +2844,9 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const jobTestState = await read($, jobTest)
   const mirrorSaid = await read($, mirrorNote)
   const nowT = await nowMs($)
+  const depsEdit = await read($, editingDeps)
+  const linksEdit = await read($, editingLinks)
+  const stepSaid = await read($, stepNote)
   const pickedScope = await read($, jobScope)
   const scope: JobScope = pickedScope === 'all' || pickedScope === 'project' ? pickedScope : jobSource === 'all' ? 'all' : 'project'
   // Cluster jobs shows in Settings once it can matter: a plan with job ids, something set, or /router jobs asked for it.
@@ -3340,6 +3398,106 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   }
 
   const isOpen = (s: Step) => stepOpen(pv, set, s.id)
+  // Layer 2 of a step (its details): what it waits on, its gate and its links, each changeable here; the person owns gates.
+  const LINK_FIELDS: [LinkField, string, string][] = [
+    ['branch', 'Branch', 'feat/v1'],
+    ['worktree', 'Worktree', '../repo-v1'],
+    ['helper', 'Helper terminal', 't21'],
+    ['report', 'Report', '.scratch/REPORT.md'],
+    ['jobs', 'Job ids', '482910, 482911'],
+    ['refs', 'Refs', 'R14, D22, PR#112'],
+  ]
+  const planEdits = (s: Step) => {
+    const live = s.status !== 'done'
+    const others = list.filter(x => x.id !== s.id && !x.id.startsWith(`${s.id}.`) && !s.id.startsWith(`${x.id}.`))
+    const depsOpen = depsEdit === s.id
+    const L = s.links ?? {}
+    const copyRow = (field: string, label: string, value: string) => (
+      <Box key={`lk:${s.id}:${field}`} flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+        <Text dimColor size="footnote" wrap="wrap">{`${label}: ${value}`}</Text>
+        <Button key={`copy:${s.id}:${field}`} plain dimColor onPress={press => copyText($, s.id, label, value, press.surface)}>
+          Copy
+        </Button>
+      </Box>
+    )
+
+    return [
+      <Box key={`deps-row:${s.id}`} flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+        <Text dimColor size="footnote" wrap="wrap">
+          {s.dependsOn?.length ? `Waits on: ${s.dependsOn.map(id => `${id} (${STATUS_GLYPH[list.find(x => x.id === id)?.status ?? 'planned']})`).join(', ')}` : 'Waits on nothing'}
+        </Text>
+        {live && others.length > 0 ? (
+          <Button key={`deps-edit:${s.id}`} plain onPress={() => void update($, editingDeps, v => (v === s.id ? '' : s.id))}>
+            {depsOpen ? 'Done' : 'Change ▾'}
+          </Button>
+        ) : null}
+      </Box>,
+      depsOpen ? (
+        <Box key={`deps-list:${s.id}`} flexDirection="column" paddingLeft={2}>
+          {others.map(x => {
+            const on = !!s.dependsOn?.includes(x.id)
+            return (
+              <Button key={`dep:${s.id}:${x.id}`} plain dimColor={!on} onPress={() => toggleDepByPerson($, s.id, x.id)}>
+                {`${on ? '●' : '○'} ${x.id} ${x.title}`}
+              </Button>
+            )
+          })}
+        </Box>
+      ) : null,
+      live || s.gate ? (
+        <Box key={`gate-row:${s.id}`} flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+          <Text color={s.gate && !s.gateApproved ? 'warning' : undefined} dimColor={!s.gate || !!s.gateApproved} size="footnote" wrap="wrap">
+            {s.gate ? `Gate: ${gatePrompt(s.gate)} (${s.gateApproved ? (s.gateApprovedBy ? `approved from chat: "${s.gateApprovedBy}"` : 'approved') : 'waiting'})` : 'No gate'}
+          </Text>
+          {live ? (
+            <Button key={`gate-toggle:${s.id}`} plain onPress={() => setGateByPerson($, s.id, s.gate ? undefined : true)}>
+              {s.gate ? 'Remove gate' : 'Add gate'}
+            </Button>
+          ) : null}
+          {live && s.gate && s.gateApproved ? (
+            <Button key={`gate-undo:${s.id}`} plain onPress={() => undoApproval($, s.id)}>
+              Undo approval
+            </Button>
+          ) : null}
+        </Box>
+      ) : null,
+      live && s.gate && !s.gateApproved && Input ? (
+        <Input key={`gate-prompt:${s.id}`} value={typeof s.gate === 'string' ? s.gate : ''} placeholder="What to check before it starts (optional)" submitLabel="Save" onSubmit={v => setGateByPerson($, s.id, v)} />
+      ) : null,
+      L.branch ? copyRow('branch', 'Branch', L.branch) : null,
+      L.worktree ? copyRow('worktree', 'Worktree', L.worktree) : null,
+      L.helper ? <Text key={`lhdet:${s.id}`} dimColor size="footnote" wrap="wrap">{`Helper: ${L.helper}`}</Text> : null,
+      L.report ? copyRow('report', 'Report', L.report) : null,
+      L.refs?.length ? <Text key={`lrefs:${s.id}`} dimColor size="footnote" wrap="wrap">{`Refs: ${L.refs.join(', ')}`}</Text> : null,
+    ]
+  }
+  // After the jobs: the links editor behind one handle, and the step's one-line answer (a refusal, "copied").
+  const linkEditor = (s: Step) => {
+    const open = linksEdit === s.id
+    const L = (s.links ?? {}) as Record<string, string | string[] | undefined>
+
+    return [
+      Input ? (
+        <Button key={`links-edit:${s.id}`} plain onPress={() => void update($, editingLinks, v => (v === s.id ? '' : s.id))}>
+          {open ? 'Links ▴' : s.links ? 'Edit links ▸' : 'Add links ▸'}
+        </Button>
+      ) : null,
+      open && Input ? (
+        <Box key={`links-form:${s.id}`} flexDirection="column" rowGap="xs" paddingLeft={2}>
+          {LINK_FIELDS.map(([f, label, ph]) => {
+            const v = L[f]
+            return <Input key={`link:${s.id}:${f}`} label={label} value={Array.isArray(v) ? v.join(', ') : (v ?? '')} placeholder={ph} submitLabel="Save" onSubmit={t => setLinkByPerson($, s.id, f, t)} />
+          })}
+          <Text dimColor size="footnote" wrap="wrap">Enter saves a field; an empty field removes that link.</Text>
+        </Box>
+      ) : null,
+      stepSaid.id === s.id && stepSaid.text ? (
+        <Text key={`step-note:${s.id}`} color={stepSaid.bad ? 'warning' : 'success'} size="footnote" wrap="wrap">
+          {stepSaid.text}
+        </Text>
+      ) : null,
+    ]
+  }
   const opener = (s: Step) => (
     <Button key={`open:${s.id}`} plain onPress={() => void update($, paneView, v => ({ ...v, toggled: { ...v.toggled, [s.id]: !stepOpen(v, set, s.id) } }))}>
       {isOpen(s) ? '▾' : '▸'}
@@ -3495,22 +3653,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
             {verdictText(s)}
             {s.fallback ? <Text key={`fallback:${s.id}`} dimColor size="footnote" wrap="wrap">{`ran as a Claude agent: ${s.fallback}`}</Text> : null}
             {s.setupHeavy && <Text color="warning" size="footnote" wrap="wrap">Mostly start-up cost: a step this small is cheaper done here.</Text>}
-            {s.dependsOn?.length ? (
-              <Text key={`deps-detail:${s.id}`} dimColor size="footnote" wrap="wrap">
-                {`Depends on: ${s.dependsOn.map(id => `${id} (${STATUS_GLYPH[list.find(x => x.id === id)?.status ?? 'planned']})`).join(', ')}`}
-              </Text>
-            ) : null}
-            {s.gate ? (
-              <Text key={`gate-detail:${s.id}`} color={s.gateApproved ? undefined : 'warning'} dimColor={!!s.gateApproved} size="footnote" wrap="wrap">
-                {`Gate: ${gatePrompt(s.gate)} (${s.gateApproved ? (s.gateApprovedBy ? `approved from chat: "${s.gateApprovedBy}"` : 'approved') : 'waiting'})`}
-              </Text>
-            ) : null}
-            {(s.links?.branch || s.links?.worktree) && (
-              <Text key={`lbr:${s.id}`} dimColor size="footnote" wrap="wrap">
-                {[s.links.branch ? `Branch: ${s.links.branch}` : '', s.links.worktree ? `Worktree: ${s.links.worktree}` : ''].filter(Boolean).join(' · ')}
-              </Text>
-            )}
-            {s.links?.helper && <Text key={`lhdet:${s.id}`} dimColor size="footnote" wrap="wrap">{`Helper: ${s.links.helper}`}</Text>}
+            {planEdits(s)}
             {s.links?.jobs?.length ? (
               <Box key={`ljdet:${s.id}`} flexDirection="column">
                 {s.links.jobs.map(id => {
@@ -3537,8 +3680,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                 </Box>
               </Box>
             ) : null}
-            {s.links?.report && <Text key={`lrep:${s.id}`} dimColor size="footnote" wrap="wrap">{`Report: ${s.links.report}`}</Text>}
-            {s.links?.refs?.length ? <Text key={`lrefs:${s.id}`} dimColor size="footnote" wrap="wrap">{`Refs: ${s.links.refs.join(', ')}`}</Text> : null}
+            {linkEditor(s)}
           </Box>
         )}
       </Box>
