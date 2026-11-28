@@ -156,14 +156,23 @@ export const isBlocked = (list: readonly Step[], s: Step): boolean =>
 export const isGated = (s: Step): boolean =>
   s.status === 'planned' && !!s.gate && !s.gateApproved
 
+/** What `gateApprovedBy` holds when auto-approve approved the gate. */
+export const AUTO_APPROVER = 'auto-approve'
+
+/** A gate auto-approve may approve: set by the lead (a step without `gateBy` counts as the lead's), not yet approved. */
+export const isLeadGate = (s: Step): boolean => !!s.gate && !s.gateApproved && s.gateBy !== 'person'
+
+/** The state of a step's gate for the plan text and the step details. */
+export const gateStateText = (s: Step): string =>
+  !s.gateApproved ? 'waiting' : s.gateApprovedBy === AUTO_APPROVER ? `approved by ${AUTO_APPROVER}` : s.gateApprovedBy ? `approved from chat: "${s.gateApprovedBy}"` : 'approved'
+
 /** Extra metadata suffix for `planText`: dependencies, gate state, and artifact links. */
 export const stepMetaText = (list: readonly Step[], s: Step): string => {
   const parts: string[] = []
   const unmet = s.status === 'done' ? [] : unmetDeps(list, s)
   if (unmet.length) parts.push(`waits on ${unmet.join(', ')}`)
   if (s.gate) {
-    const gState = s.gateApproved ? (s.gateApprovedBy ? `approved from chat: "${s.gateApprovedBy}"` : 'approved') : 'waiting'
-    parts.push(`gate: ${gatePrompt(s.gate)} (${gState})`)
+    parts.push(`gate: ${gatePrompt(s.gate)} (${gateStateText(s)})`)
   }
   const l = s.links
   if (l?.branch) parts.push(`branch ${l.branch}`)
@@ -295,6 +304,7 @@ export const mergePersistedSteps = (disk: readonly Step[], local: readonly Step[
       ...base,
       gateApproved: base.gateApproved || other.gateApproved || undefined,
       gateApprovedBy: base.gateApprovedBy ?? other.gateApprovedBy,
+      gateBy: base.gateBy === 'person' || other.gateBy === 'person' ? ('person' as const) : base.gateBy ?? other.gateBy,
       links: mergeConcurrentLinks(d.links, l.links),
       verdict: base.verdict ?? other.verdict,
       why: base.why ?? other.why,
