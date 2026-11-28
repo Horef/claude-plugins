@@ -3314,7 +3314,7 @@ test('notes: the seed has the facts, a note is found by id, alias or normalised 
 })
 
 test('the models report: parsed, older helpers.py recognised, stale providers found, news and asks worked out', () => {
-  const report = parseModelsReport(JSON.stringify({ providers: { agy: { date: '2026-11-19', checked: '2026-11-19', count: 3 } }, not_offered: [{ template: 'kiro-light', model: 'claude-haiku-5.5' }], newer: [], new: [{ provider: 'agy', model: 'gemini-5-xenon', first_seen: ago(1) }, { provider: 'bad' }], gone: [{ provider: 'kiro', model: 'glm-4', since: ago(2) }] }))!
+  const report = parseModelsReport(JSON.stringify({ providers: { agy: { date: ago(1), checked: ago(1), count: 3 } }, not_offered: [{ template: 'kiro-light', model: 'claude-haiku-5.5' }], newer: [], new: [{ provider: 'agy', model: 'gemini-5-xenon', first_seen: ago(1) }, { provider: 'bad' }], gone: [{ provider: 'kiro', model: 'glm-4', since: ago(2) }] }))!
   expect(report.new).toHaveLength(1)
   expect(parseModelsReport('kiro     5 models (2026-11-08)\nNEWER ...')).toBeUndefined()
   expect(hasModelsJson('/h/.claude/plugins/cache/mk/herdr-delegate/0.6.0/skills/herdr-delegate/scripts/helpers.py')).toBe(false)
