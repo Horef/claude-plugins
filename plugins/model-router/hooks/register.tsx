@@ -214,6 +214,10 @@ const planName = atom({ plugin: 'model-router', key: 'planName' } as const, '')
 const planRevision = atom({ plugin: 'model-router', key: 'planRevision' } as const, 0)
 const openPlans = atom({ plugin: 'model-router', key: 'openPlans' } as const, [])
 const showPlans = atom({ plugin: 'model-router', key: 'showPlans' } as const, false)
+// Closed saved plans of this project (the drawer's Closed list), whether it is open, and why a pane action was refused.
+const closedPlans = atom({ plugin: 'model-router', key: 'closedPlans' } as const, [])
+const showClosed = atom({ plugin: 'model-router', key: 'showClosed' } as const, false)
+const plansNote = atom({ plugin: 'model-router', key: 'plansNote' } as const, '')
 const jobHealth = atom({ plugin: 'model-router', key: 'jobHealth' } as const, { jobs: {} })
 // Settings → Cluster jobs (O15): the scope being edited ('' = the one in force), the Test button's result, and whether
 // /router jobs asked for the group (it is shown then even with no jobs and nothing set).
@@ -956,6 +960,7 @@ async function refreshOpenPlans($: EngineInterface) {
   const all = await listProjectPlans($)
   const open = all.filter(p => p.status === 'open').map(planSummaryOf)
   await update($, openPlans, () => open)
+  await update($, closedPlans, () => all.filter(p => p.status === 'closed').map(planSummaryOf))
 
   return all
 }
@@ -1030,6 +1035,45 @@ async function openNamedPlan($: EngineInterface, rawName: string): Promise<{ ok:
   const s = planSummaryOf(disk)
 
   return { ok: true, text: `Opened plan "${disk.name}" (${s.done}/${s.total} done).` }
+}
+
+/**
+ * Saves the plan in force under a name (the plan tool's save, the pane's Save as, /router plans save). From the pane and
+ * the slash command (`fresh`), a name another saved plan already has is refused rather than merged into it.
+ */
+async function saveNamedPlan($: EngineInterface, rawName: unknown, fresh = false): Promise<{ ok: boolean; text: string }> {
+  const slug = normPlanName(rawName)
+  if (!slug) return { ok: false, text: fresh ? 'Use lowercase letters, digits, dots, underscores or hyphens (e.g. v1-sweep).' : 'Invalid plan name for save.' }
+  if ((await read($, steps)).length === 0) return { ok: false, text: 'No active plan steps to save.' }
+  if (fresh && slug !== (await read($, planName))) {
+    const dir = await plansDir($)
+    if (dir && (await readText($, `${dir}/${slug}.json`))) return { ok: false, text: `A saved plan is already called "${slug}": open it from Plans, or pick another name.` }
+  }
+  await update($, planName, () => slug)
+  await update($, planRevision, () => 0)
+  await saveActivePlan($, 'open')
+  await refreshStatus($)
+
+  return { ok: true, text: `Saved plan as "${slug}".` }
+}
+
+/** The pane's or /router's plan actions: done, and the lead told, since the plan it works from may have changed. */
+async function planActionFromPerson($: EngineInterface, act: 'save' | 'open' | 'close', name: string): Promise<{ ok: boolean; text: string }> {
+  const res = act === 'save' ? await saveNamedPlan($, name, true) : act === 'open' ? await openNamedPlan($, name) : await closeNamedPlan($, name)
+  if (res.ok) {
+    const after = await read($, steps)
+    const note =
+      act === 'save'
+        ? `The person saved this plan as "${normPlanName(name)}"; it persists across sessions.`
+        : act === 'open'
+          ? `The person opened the saved plan "${normPlanName(name)}"; follow its steps now:\n${planText(after, await read($, settings), (await read($, main)).model, await learnedOf($))}`
+          : `The person closed the saved plan "${normPlanName(name)}".${after.length === 0 ? ' There is no plan in force now.' : ''}`
+    await update($, notes, n => [...n, note])
+    await logEvent($, 'plan-action', { act, via: 'person' })
+  }
+  await update($, plansNote, () => (res.ok ? '' : res.text))
+
+  return res
 }
 
 async function closeNamedPlan($: EngineInterface, rawName?: string): Promise<{ ok: boolean; text: string }> {
@@ -2730,7 +2774,14 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const welcomed = await read($, welcomeSeen)
   const activePlanName = await read($, planName)
   const savedPlans = await read($, openPlans)
+  const closedSaved = await read($, closedPlans)
+  const closedOpen = await read($, showClosed)
+  const plansSaid = await read($, plansNote)
   const plansOpen = await read($, showPlans)
+  // Plans ▾ once there is something to switch to or keep: saved plans, a named plan, or a plan of several days (links,
+  // waits, gates). A plain new plan keeps its controls few; /router plans save names it too.
+  const multiDay = list.some(s => s.links || s.dependsOn?.length || s.gate)
+  const plansHandle = savedPlans.length > 0 || closedSaved.length > 0 || !!activePlanName || multiDay
   const jobsState = await read($, jobHealth)
   const jobIds = activeJobIds(list)
   const jobCheckCfg = effectiveJobCheck(set, projectInfo.key)
@@ -3554,6 +3605,11 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
         <Box flexDirection="column">
           <Text key="plan-empty" size="footnote" wrap="wrap">No plan yet. Multi-step tasks show their steps here.</Text>
           {!always && <Text dimColor size="footnote" wrap="wrap">Turn on "Plan every message" in Settings to plan single-step tasks too.</Text>}
+          {plansHandle ? (
+            <Button key="plans-toggle" plain onPress={() => void update($, showPlans, v => !v)}>
+              {`Saved plans (${savedPlans.length + closedSaved.length}) ${plansOpen ? '▴' : '▾'}`}
+            </Button>
+          ) : null}
         </Box>
       ) : (
         <Box flexDirection="column" rowGap="xs">
@@ -3568,7 +3624,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                   {jobsState.routeDown ? `↻ Jobs (${routeDownText(jobsState, nowT)})` : '↻ Jobs'}
                 </Button>
               ) : null}
-              {savedPlans.length > 0 ? (
+              {plansHandle ? (
                 <Button key="plans-toggle" plain onPress={() => void update($, showPlans, v => !v)}>
                   {plansOpen ? 'Plans ▴' : 'Plans ▾'}
                 </Button>
@@ -3598,23 +3654,51 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
           )}
         </Box>
       )}
-      {planHeadShown && plansOpen && savedPlans.length > 0 && (
-        <Box key="plans-drawer" flexDirection="column" paddingLeft={2}>
+      {planHeadShown && plansOpen && plansHandle && (
+        <Box key="plans-drawer" flexDirection="column" paddingLeft={2} rowGap="xs">
+          {!activePlanName && list.length > 0 && Input ? (
+            <Input key="plan-save-name" placeholder="Save this plan as… (e.g. v1-sweep)" submitLabel="Save" onSubmit={v => planActionFromPerson($, 'save', v)} />
+          ) : null}
+          {!activePlanName && list.length > 0 ? (
+            <Text key="plans-save-why" dimColor size="footnote" wrap="wrap">
+              A saved plan stays across sessions and worktrees of this repo.
+            </Text>
+          ) : null}
           {savedPlans.map(p => (
             <Box key={`plan-item:${p.name}`} flexDirection="row" columnGap="sm" alignItems="center">
               <Text weight={p.name === activePlanName ? 'semibold' : undefined} size="footnote">
-                {`${p.name} · ${p.done}/${p.total}`}
+                {`${p.name === activePlanName ? '● ' : ''}${p.name} · ${p.done}/${p.total}`}
               </Text>
               {p.name !== activePlanName && (
-                <Button key={`plan-open:${p.name}`} plain onPress={() => void openNamedPlan($, p.name)}>
+                <Button key={`plan-open:${p.name}`} plain onPress={() => planActionFromPerson($, 'open', p.name)}>
                   Open
                 </Button>
               )}
-              <Button key={`plan-close:${p.name}`} plain dimColor onPress={() => void closeNamedPlan($, p.name)}>
+              <Button key={`plan-close:${p.name}`} plain dimColor onPress={() => planActionFromPerson($, 'close', p.name)}>
                 Close
               </Button>
             </Box>
           ))}
+          {closedSaved.length > 0 ? (
+            <Button key="plans-closed" plain dimColor onPress={() => void update($, showClosed, v => !v)}>
+              {`Closed (${closedSaved.length}) ${closedOpen ? '▾' : '▸'}`}
+            </Button>
+          ) : null}
+          {closedOpen
+            ? closedSaved.map(p => (
+                <Box key={`plan-closed:${p.name}`} flexDirection="row" columnGap="sm" alignItems="center" paddingLeft={2}>
+                  <Text dimColor size="footnote">{`${p.name} · ${p.done}/${p.total} · ${p.updatedAt.slice(0, 10)}`}</Text>
+                  <Button key={`plan-reopen:${p.name}`} plain onPress={() => planActionFromPerson($, 'open', p.name)}>
+                    Reopen
+                  </Button>
+                </Box>
+              ))
+            : null}
+          {plansSaid ? (
+            <Text key="plans-note" color="warning" size="footnote" wrap="wrap">
+              {plansSaid}
+            </Text>
+          ) : null}
         </Box>
       )}
       {planHeadShown && jobsState.error && (
@@ -5128,6 +5212,15 @@ export const register: Register = on => {
 
       return { text: `${now}\nChange and test it in the pane: Settings → Cluster jobs (opened).` }
     }
+    const plansCmd = /^plans\s+(open|close|save)(?:\s+(\S+))?$/.exec(arg)
+    if (plansCmd) {
+      const [, act, name] = plansCmd as unknown as [string, 'open' | 'close' | 'save', string | undefined]
+      if (!name && act !== 'close') return { text: `Usage: /router plans ${act} <name>` }
+      const res = await planActionFromPerson($, act, name ?? (await read($, planName)))
+      await refreshOpenPlans($)
+
+      return { text: res.text }
+    }
     if (arg === 'plans') {
       const all = await listProjectPlans($)
       if (all.length === 0) return { text: 'No saved plans in this project.' }
@@ -5135,7 +5228,7 @@ export const register: Register = on => {
         const s = planSummaryOf(p)
         return `- ${s.name} [${s.status}] ${s.done}/${s.total} done (updated ${s.updatedAt.slice(0, 10)})`
       })
-      return { text: `Saved plans in this project:\n${lines.join('\n')}` }
+      return { text: `Saved plans in this project:\n${lines.join('\n')}\n/router plans open|close|save <name>, or Plans ▾ in the pane.` }
     }
     await $.ui.open({ id: PANE, title: 'Model router' })
 
@@ -5216,13 +5309,8 @@ export const register: Register = on => {
         return withNotes(res.text)
       }
       if (act === 'save') {
-        const slug = normPlanName(input.plan.name)
-        if (!slug) return withNotes('Invalid plan name for save.')
-        if ((await read($, steps)).length === 0) return withNotes('No active plan steps to save.')
-        await update($, planName, () => slug)
-        await update($, planRevision, () => 0)
-        await saveActivePlan($, 'open')
-        return withNotes(`Saved plan as "${slug}".\n${await shown()}`)
+        const res = await saveNamedPlan($, input.plan.name)
+        return withNotes(res.ok ? `${res.text}\n${await shown()}` : res.text)
       }
     }
     const updates = Array.isArray(input.update) ? input.update : []

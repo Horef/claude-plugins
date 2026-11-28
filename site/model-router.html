@@ -342,7 +342,7 @@
 <p>Useful for multi-day workstreams with several branches, helpers and cluster jobs. Unnamed plans stay single-session and ephemeral as before.</p>
 <h4>Turn it on</h4>
 <ol class="steps">
-  <li>Ask Claude to create a named plan (e.g. <code>name: "v1-sweep"</code>) or save an existing one with <code>plan: {action: "save", name: "…"}</code>.</li>
+  <li>Save the plan in force from <strong>Plans ▾ → Save this plan as…</strong> in the pane (or <code>/router plans save v1-sweep</code>, or ask Claude for a named plan). The same drawer opens, closes and reopens saved plans (<em>Closed (n) ▸</em>); <code>/router plans open|close &lt;name&gt;</code> does it from the prompt.</li>
   <li>For cluster job checks, run <code>/router jobs</code> (or open <strong>Settings → Cluster jobs</strong>, shown once a plan has job ids): pick <em>This project</em> or <em>All projects</em>, type the command (<code>{ids}</code> becomes the job ids, e.g. <code>ssh cluster "squeue -h -j {ids} -o '%i %T %M %R'"</code>), choose how often, and press <strong>Test</strong> to see what comes back. Empty turns checks off.</li>
 </ol>
 <h4>Check it works</h4>

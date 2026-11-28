@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.40.0 (2026-11-28)
+- Plans ▾: Save this plan as, closed plans with Reopen, Close; /router plans open|close|save; person's plan actions told to the lead
+
 ## 0.39.0 (2026-11-28)
 - jobs watched on a timer while idle; all jobs of a step ended wakes an idle chat once (switch in Cluster jobs) or queues a note; back-off 5-120 min while the route is down (O14)
 

@@ -5639,3 +5639,66 @@ test('O14 Wake the chat when jobs end: on by default in Cluster jobs; off, an en
   expect(res.result).toContain('All jobs of [s1] ended: 1 CD.')
   void rows
 })
+
+// --- Plans ▾: save, reopen and close from the pane and /router plans (0.40) ---
+
+test('Plans ▾: Save as names a plan, Closed lists closed plans to Reopen, Close; /router plans open|close|save; the lead is told', async ($, on) => {
+  const files = new Map<string, string>()
+  const dir = `${HOME}/.config/model-router/plans/${projectKeyOf('default')}`
+  const listDir = (d: string) => {
+    const prefix = d.endsWith('/') ? d : `${d}/`
+    return [...files.keys()].filter(k => k.startsWith(prefix) && !k.slice(prefix.length).includes('/')).map(k => ({ name: k.slice(prefix.length), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }))
+  }
+  const now = new Date().toISOString()
+  files.set(`${dir}/calib.json`, JSON.stringify({ version: 1, name: 'calib', project: '/', status: 'closed', createdAt: now, updatedAt: '2026-11-20T10:00:00Z', revision: 2, planStatus: 'approved', steps: [{ ...newStep('c1', 'Calibrate', 'light', 'here'), status: 'done' }] }))
+  await boot($, on, [], [], files, () => {
+    on('fs.list', (_, e) => ({ value: listDir((e as { path: string }).path) }))
+  })
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  const notesOf = async () => String(((await $.tool.call({ tool: PLAN, plan: { action: 'list' } } as never)) as { result: string }).result)
+
+  // With a closed saved plan in the project the handle is there even before naming this plan.
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here' }, { id: 's2', title: 'Fit', tier: 'light', where: 'here', dependsOn: ['s1'] }] } as never)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'plans-toggle' })
+  await pane.input({ key: 'plan-save-name', text: 'V1 Sweep' })
+  expect(files.has(`${dir}/v1-sweep.json`)).toBe(true)
+  expect(await pane.find(text(/^Plan: v1-sweep · 0 of 2 done/))).toBeTruthy()
+  expect(await notesOf()).toContain('The person saved this plan as "v1-sweep"')
+  // A name another saved plan has is refused, beside the field.
+  const refused = String(((await $.command.run({ command: 'router', args: 'plans save calib' } as never)) as { text: string }).text)
+  expect(refused).toContain('already called "calib"')
+  // Closed plans behind one handle; Reopen makes it the plan in force and tells the lead its steps.
+  if (!(await pane.find({ key: 'plans-drawer' } as never))) await pane.press({ key: 'plans-toggle' })
+  await pane.press({ key: 'plans-closed' })
+  await pane.press({ key: 'plan-reopen:calib' })
+  expect(await pane.find(text(/^Plan: calib · 1 of 1 done/))).toBeTruthy()
+  const told = await notesOf()
+  expect(told).toContain('The person opened the saved plan "calib"')
+  expect(told).toContain('[c1] Calibrate')
+  expect(JSON.parse(files.get(`${dir}/calib.json`)!).status).toBe('open')
+  // Close another open plan from the drawer.
+  if (!(await pane.find({ key: 'plans-drawer' } as never))) await pane.press({ key: 'plans-toggle' })
+  await pane.press({ key: 'plan-close:v1-sweep' })
+  expect(JSON.parse(files.get(`${dir}/v1-sweep.json`)!).status).toBe('closed')
+  // /router plans close closes the plan in force; the empty pane still offers the saved plans.
+  const closed = String(((await $.command.run({ command: 'router', args: 'plans close' } as never)) as { text: string }).text)
+  expect(closed).toBe('Closed plan "calib".')
+  expect(await pane.find(text(/^No plan yet/))).toBeTruthy()
+  expect((await pane.find({ type: 'Button', key: 'plans-toggle' } as never) as { text?: string })?.text).toMatch(/^Saved plans \(2\)/)
+  const opened = String(((await $.command.run({ command: 'router', args: 'plans open v1-sweep' } as never)) as { text: string }).text)
+  expect(opened).toContain('Opened plan "v1-sweep"')
+  await pane.unmount()
+})
+
+test('Plans ▾ stays away from a plain new plan (the control budget), and comes with links, waits or gates', async ($, on) => {
+  await boot($, on, [])
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Read', tier: 'light', where: 'here' }] } as never)
+  let pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  expect(await pane.find({ type: 'Button', key: 'plans-toggle' } as never)).toBeFalsy()
+  await pane.unmount()
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Read', tier: 'light', where: 'here', gate: true }] } as never)
+  pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  expect(await pane.find({ type: 'Button', key: 'plans-toggle' } as never)).toBeTruthy()
+  await pane.unmount()
+})
