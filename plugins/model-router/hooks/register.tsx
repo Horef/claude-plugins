@@ -220,10 +220,12 @@ const jobHealth = atom({ plugin: 'model-router', key: 'jobHealth' } as const, { 
 const jobScope = atom({ plugin: 'model-router', key: 'jobScope' } as const, '')
 const jobTest = atom({ plugin: 'model-router', key: 'jobTest' } as const, { running: false, ok: false, text: '', ran: '' })
 const jobsAsked = atom({ plugin: 'model-router', key: 'jobsAsked' } as const, false)
+// What happened to a hand edit of settings.json (O15), said once in Settings.
+const mirrorNote = atom({ plugin: 'model-router', key: 'mirrorNote' } as const, '')
 const projectInfo = { key: '', root: '' }
 let jobCheckBusy = false
 
-const STORE = { auto: 'autoApprove', always: 'alwaysPlan', settings: 'settings', history: 'history', lifetime: 'lifetime', effortLog: 'effortLog', genome: 'genomeNoted', modelNews: 'modelNews', welcome: 'welcomeSeen', update: 'update' }
+const STORE = { mirrorAt: 'mirrorAt', auto: 'autoApprove', always: 'alwaysPlan', settings: 'settings', history: 'history', lifetime: 'lifetime', effortLog: 'effortLog', genome: 'genomeNoted', modelNews: 'modelNews', welcome: 'welcomeSeen', update: 'update' }
 const EFFORT_LOG_CAP = 200
 const HISTORY_CAP = 500
 
@@ -412,7 +414,11 @@ let loading: Promise<boolean> | undefined
 /** Resolves once the remembered state is loaded (loading it if need be); false when loading failed, so nothing may be written. */
 function ready($: EngineInterface) {
   loading ??= loadRemembered($).then(
-    () => true,
+    async () => {
+      await adoptNewerMirror($)
+
+      return true
+    },
     err => {
       void fault($, 'load', err)
       loading = undefined
@@ -466,9 +472,74 @@ async function writeMirror($: EngineInterface) {
       await syncShared($)
       const body = { settings: await read($, settings), autoApprove: await read($, autoApprove), alwaysPlan: await read($, alwaysPlan) }
       await $.fs.write(path, `${JSON.stringify(body, null, 2)}\n`)
+      // The file's time after the router's own write: a later time means it was edited by hand (O15).
+      await $.store.set(STORE.mirrorAt, (await mirrorTime($)) ?? Date.now())
     })
   } catch (err) {
     await fault($, 'mirror', err)
+  }
+}
+
+/** The mirror file's modification time in ms, or undefined (no home, no file, or no listing). */
+async function mirrorTime($: EngineInterface): Promise<number | undefined> {
+  try {
+    const path = await mirrorPath($)
+    if (!path) return undefined
+    const cut = path.lastIndexOf('/')
+    const hit = (await $.fs.list(path.slice(0, cut))).find(x => x.name === path.slice(cut + 1))
+
+    return typeof hit?.mtimeMs === 'number' ? hit.mtimeMs : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * O15: settings.json edited by hand, that is newer than the router's own last write of it, is read into the store (the
+ * whole file, as a settings change) and then written back in the router's form. Checked when a chat starts, at each turn
+ * and when Settings open. A file that is not valid JSON is left alone and said so in Settings. Never throws.
+ */
+async function adoptNewerMirror($: EngineInterface): Promise<boolean> {
+  try {
+    const t = await mirrorTime($)
+    if (t === undefined) return false
+    const at = await $.store.get(STORE.mirrorAt)
+    // No time kept yet (an older version wrote the file): this file is the baseline, not an edit.
+    if (typeof at !== 'number') {
+      await $.store.set(STORE.mirrorAt, t)
+      return false
+    }
+    if (t <= at + 1000) return false
+    await $.store.set(STORE.mirrorAt, t)
+    const m = await readMirror($)
+    if (!m) {
+      await update($, mirrorNote, () => 'settings.json was edited but is not valid JSON, so it was not read; Settings here are unchanged.')
+      await logEvent($, 'mirror-unreadable')
+      return false
+    }
+    await locked('settings', async () => {
+      if (!m.settings || typeof m.settings !== 'object') return
+      const next = mergeSettings(m.settings)
+      await $.store.set(STORE.settings, next)
+      await update($, settings, () => next)
+    })
+    if (typeof m.autoApprove === 'boolean') {
+      await $.store.set(STORE.auto, m.autoApprove)
+      await update($, autoApprove, () => m.autoApprove === true)
+    }
+    if (typeof m.alwaysPlan === 'boolean') {
+      await $.store.set(STORE.always, m.alwaysPlan)
+      await update($, alwaysPlan, () => m.alwaysPlan === true)
+    }
+    await update($, mirrorNote, () => 'Read your edit of ~/.config/model-router/settings.json.')
+    await logEvent($, 'mirror-read')
+    await writeMirror($)
+    await refreshStatus($)
+
+    return true
+  } catch (err) {
+    await fault($, 'mirror', err)
+    return false
   }
 }
 
@@ -523,6 +594,7 @@ async function syncShared($: EngineInterface) {
 async function refreshShared($: EngineInterface) {
   if (!(await ready($))) return
   try {
+    await adoptNewerMirror($)
     await syncShared($)
   } catch (err) {
     await fault($, 'refresh', err)
@@ -2585,6 +2657,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const jobCheckCfg = effectiveJobCheck(set, projectInfo.key)
   const jobSource = jobCheckSource(set, projectInfo.key)
   const jobTestState = await read($, jobTest)
+  const mirrorSaid = await read($, mirrorNote)
   const pickedScope = await read($, jobScope)
   const scope: JobScope = pickedScope === 'all' || pickedScope === 'project' ? pickedScope : jobSource === 'all' ? 'all' : 'project'
   // Cluster jobs shows in Settings once it can matter: a plan with job ids, something set, or /router jobs asked for it.
@@ -4127,7 +4200,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     <Box key="section:settings" flexDirection="column" rowGap="sm">
       <Box flexDirection="row" justifyContent="space-between" alignItems="center">
         <Text size="heading" weight="semibold">Settings</Text>
-        <Button key="settings-done" variant="primary" onPress={() => void (async () => { await update($, picking, () => ''); await update($, showSettings, () => false) })()}>
+        <Button key="settings-done" variant="primary" onPress={() => void (async () => { await update($, picking, () => ''); await update($, mirrorNote, () => ''); await update($, showSettings, () => false) })()}>
           Done
         </Button>
       </Box>
@@ -4136,6 +4209,11 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
           • differs from the default
         </Text>
       )}
+      {mirrorSaid ? (
+        <Text key="mirror-note" color={mirrorSaid.startsWith('Read') ? 'success' : 'warning'} size="footnote" wrap="wrap">
+          {mirrorSaid}
+        </Text>
+      ) : null}
 
       {switchRow('auto', 'Ask me before a plan runs', 'Off: plans run at once, without the "Run it?" question.', !auto, () => void setAuto($, !auto), differs.auto)}
       {switchRow('always', 'Plan every message', 'Plan before any message that needs tools, not only multi-step tasks.', always, () => void setAlways($, !always), differs.always)}

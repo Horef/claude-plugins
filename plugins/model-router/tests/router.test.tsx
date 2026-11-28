@@ -5431,3 +5431,51 @@ test('O15 /router jobs says what is set and opens Settings → Cluster jobs, eve
   expect(await pane.find({ key: 'jobs-command' } as never)).toBeTruthy()
   await pane.unmount()
 })
+
+test('O15 settings.json edited by hand is read when newer than the router\'s own write; an older file or bad JSON is not', async ($, on) => {
+  const files = new Map<string, string>()
+  // The first file (an older version wrote it, no time kept) says autoApprove false and a job command: the store wins.
+  files.set(MIRROR, JSON.stringify({ settings: { ...DEFAULT_SETTINGS, jobCheck: { command: 'old {ids}', intervalSec: 0, timeoutMs: 15_000 } }, autoApprove: false }))
+  // A file's time moves on whenever its text changes, as a disk's does.
+  const seen = new Map<string, { text?: string; t: number }>()
+  let clock = 1_000_000
+  const dir = MIRROR.slice(0, MIRROR.lastIndexOf('/'))
+  const { store } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS }]], [], files, () => {
+    on('fs.list', (_, e) => {
+      if ((e as { path: string }).path !== dir || !files.has(MIRROR)) return { value: [] }
+      const was = seen.get(MIRROR)
+      if (!was || was.text !== files.get(MIRROR)) seen.set(MIRROR, { text: files.get(MIRROR), t: (clock += 10_000) })
+      return { value: [{ name: 'settings.json', kind: 'file' as const, size: 1, mtimeMs: seen.get(MIRROR)!.t, isLink: false }] }
+    })
+  })
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  expect((store.get('settings') as { jobCheck: { command: string } }).jobCheck.command).toBe('')
+  expect(store.get('autoApprove')).toBe(true)
+
+  // A change in the pane writes the file; the router's own write is not an edit.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  await pane.press({ key: 'open-pane' })
+  await $.turn.start({ text: 'second', turnId: 't1' })
+  const mine = JSON.parse(files.get(MIRROR)!) as { settings: { jobCheck: { command: string }; openPane: boolean } }
+  expect(mine.settings.jobCheck.command).toBe('')
+
+  // Edited by hand: read at the next turn, into the store, and said once in Settings.
+  mine.settings.jobCheck = { command: 'ssh c "squeue -h -j {ids}"', intervalSec: 600, timeoutMs: 15_000 } as never
+  files.set(MIRROR, JSON.stringify({ ...mine, alwaysPlan: true }))
+  await $.turn.start({ text: 'third', turnId: 't2' })
+  expect((store.get('settings') as { jobCheck: { command: string; intervalSec: number } }).jobCheck).toEqual({ command: 'ssh c "squeue -h -j {ids}"', intervalSec: 600, timeoutMs: 15_000 })
+  expect(store.get('alwaysPlan')).toBe(true)
+  expect(await pane.find({ type: 'Text', text: /^Read your edit of ~\/\.config\/model-router\/settings\.json\.$/ } as never)).toBeTruthy()
+  // Rewritten in the router's form; that write is not read again as an edit.
+  expect(files.get(MIRROR)).toContain('"intervalSec": 600')
+  await $.turn.start({ text: 'fourth', turnId: 't3' })
+  expect((store.get('settings') as { jobCheck: { command: string } }).jobCheck.command).toBe('ssh c "squeue -h -j {ids}"')
+
+  // Not valid JSON: left alone, the store kept, and Settings say why.
+  files.set(MIRROR, '{ "settings": { oops')
+  await $.turn.start({ text: 'fifth', turnId: 't4' })
+  expect((store.get('settings') as { jobCheck: { command: string } }).jobCheck.command).toBe('ssh c "squeue -h -j {ids}"')
+  expect(await pane.find({ type: 'Text', text: /not valid JSON/ } as never)).toBeTruthy()
+  await pane.unmount()
+})

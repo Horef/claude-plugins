@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.37.0 (2026-11-28)
+- settings.json edited by hand is read when newer than the router's own write (O15)
+
 ## 0.36.0 (2026-11-28)
 - Settings → Cluster jobs: per-project or global job check command, interval, timeout and Test; /router jobs (O15)
 
