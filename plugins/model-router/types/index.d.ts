@@ -213,6 +213,8 @@ export type Settings = {
   jobCheck?: JobCheckConfig
   /** Per-project overrides for cluster job health checks, keyed by projectKey (O13). */
   jobCheckByProject?: Record<string, Partial<JobCheckConfig>>
+  /** When every job of a step has ended, start a turn telling the chat (a note at its next turn while it is busy) (O14). */
+  jobWake?: boolean
 }
 
 export type JobCheckConfig = {
@@ -238,6 +240,10 @@ export type JobHealthState = {
   stale?: boolean
   error?: string
   jobs: Record<string, JobStatus>
+  /** The way to the cluster failed (O14): failures in a row, and when the next periodic try is allowed. */
+  routeDown?: { fails: number; nextAt: string }
+  /** Steps whose ended jobs were told to the chat, as `<step>:<sorted ids>` (O14). */
+  told?: string[]
 }
 
 export type HereEffortSettings = {

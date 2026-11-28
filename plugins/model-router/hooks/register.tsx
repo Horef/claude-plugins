@@ -143,7 +143,7 @@ import {
 import { CHECK_TIMEOUT_MS, UPDATING_URL, afterCheck, changelogUrl, dueForCheck, guideUrl, isDevInstall, isNewer, manifestUrl, updateRequest, versionOfManifest } from './update'
 import type { UpdateState } from './update'
 import { TAGS, checkNote, findNote, mergeNotes, normId, parseNotesFile } from './notes'
-import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, isGated, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
+import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, backoffMin, endedSteps, isGated, isRouteError, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
 import type { JobScope } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
@@ -224,6 +224,10 @@ const jobsAsked = atom({ plugin: 'model-router', key: 'jobsAsked' } as const, fa
 const mirrorNote = atom({ plugin: 'model-router', key: 'mirrorNote' } as const, '')
 const projectInfo = { key: '', root: '' }
 let jobCheckBusy = false
+// The periodic job check's timer (O14), and whether the main chat is in a turn (a wake then waits as a note).
+let jobTimer: { cancel: () => void } | undefined
+const JOB_TICK_MS = 60_000
+let leadBusy = false
 
 const STORE = { mirrorAt: 'mirrorAt', auto: 'autoApprove', always: 'alwaysPlan', settings: 'settings', history: 'history', lifetime: 'lifetime', effortLog: 'effortLog', genome: 'genomeNoted', modelNews: 'modelNews', welcome: 'welcomeSeen', update: 'update' }
 const EFFORT_LOG_CAP = 200
@@ -1075,12 +1079,22 @@ async function discoverProjectPlans($: EngineInterface) {
   }
 }
 
+/** The time in ms from the engine's clock, or the system's where nothing answers it. */
+async function nowMs($: EngineInterface): Promise<number> {
+  try {
+    const t = await $.clock.now()
+    return typeof t === 'number' && Number.isFinite(t) ? t : Date.now()
+  } catch {
+    return Date.now()
+  }
+}
+
 /** Runs a job check command on a batch of ids: the parsed states, or the first line of what went wrong. Never throws. */
-async function execJobCommand($: EngineInterface, command: string, ids: readonly string[], timeoutMs: number): Promise<{ ok: boolean; jobs?: Record<string, JobStatus>; error?: string; cmd: string }> {
+async function execJobCommand($: EngineInterface, command: string, ids: readonly string[], timeoutMs: number): Promise<{ ok: boolean; jobs?: Record<string, JobStatus>; error?: string; exitCode?: number; cmd: string }> {
   const cmd = jobCommandFor(command, ids)
   try {
     const r = await $.process.run(['sh', '-c', cmd], { timeoutMs })
-    if (r.exitCode !== 0) return { ok: false, error: firstLine(r.stderr || r.stdout || `exit ${r.exitCode}`), cmd }
+    if (r.exitCode !== 0) return { ok: false, error: firstLine(r.stderr || r.stdout || `exit ${r.exitCode}`), exitCode: r.exitCode ?? undefined, cmd }
 
     return { ok: true, jobs: parseJobOutput(r.stdout, ids), cmd }
   } catch (err) {
@@ -1088,36 +1102,93 @@ async function execJobCommand($: EngineInterface, command: string, ids: readonly
   }
 }
 
-/** Runs the configured cluster job health check (batched across active job ids). */
+/**
+ * Runs the configured cluster job health check, batched across job ids. A periodic check (not forced) asks only about jobs
+ * that have not ended, at the set interval, and while the route is down only once its back-off window has passed (O14):
+ * never more than one try per window. A forced check (↻, Test, checkJobs) asks about every job of unfinished steps.
+ */
 async function runJobCheck($: EngineInterface, force = false): Promise<{ ran: boolean; text: string }> {
   const set = await read($, settings)
   const cfg = effectiveJobCheck(set, projectInfo.key)
   if (!cfg.command.trim()) return { ran: false, text: 'Job health check is not configured.' }
-  const ids = activeJobIds(await read($, steps))
-  if (ids.length === 0) return { ran: false, text: 'No active cluster jobs in the plan.' }
+  const list = await read($, steps)
   const prev = await read($, jobHealth)
+  const ids = force ? activeJobIds(list) : jobsToWatch(list, prev)
+  if (ids.length === 0) return { ran: false, text: force ? 'No active cluster jobs in the plan.' : '' }
+  const now = await nowMs($)
   if (!force) {
     if (cfg.intervalSec <= 0) return { ran: false, text: '' }
-    const last = prev.checkedAt ? Date.parse(prev.checkedAt) : 0
-    if (last && Date.now() - last < cfg.intervalSec * 1000) return { ran: false, text: '' }
+    if (prev.routeDown) {
+      if (now < Date.parse(prev.routeDown.nextAt)) return { ran: false, text: '' }
+    } else {
+      const last = prev.checkedAt ? Date.parse(prev.checkedAt) : 0
+      if (last && now - last < cfg.intervalSec * 1000) return { ran: false, text: '' }
+    }
   }
   if (jobCheckBusy) return { ran: false, text: 'Job health check already running.' }
   jobCheckBusy = true
   try {
     const r = await execJobCommand($, cfg.command, ids, cfg.timeoutMs)
-    const checkedAt = new Date().toISOString()
+    const checkedAt = new Date(now).toISOString()
     if (!r.ok) {
-      const next = { ...prev, checkedAt, stale: true, error: r.error }
+      const route = isRouteError(r.error, r.exitCode)
+      const fails = route ? (prev.routeDown?.fails ?? 0) + 1 : 0
+      const next = { ...prev, checkedAt, stale: true, error: r.error, routeDown: route ? { fails, nextAt: new Date(now + backoffMin(fails) * 60_000).toISOString() } : undefined }
       await update($, jobHealth, () => next)
-      await logEvent($, 'job-check-error', { ids: ids.length, error: r.error })
-      return { ran: true, text: formatJobSummary(next, ids) }
+      await logEvent($, 'job-check-error', { ids: ids.length, error: r.error, ...(route ? { routeDown: fails } : {}) })
+      const down = route ? ` · ${routeDownText(next, now)}` : ''
+      return { ran: true, text: `${formatJobSummary(next, ids)}${down}` }
     }
-    const next = { checkedAt, stale: false, error: undefined, jobs: { ...prev.jobs, ...r.jobs } }
+    const next = { ...prev, checkedAt, stale: false, error: undefined, routeDown: undefined, jobs: { ...prev.jobs, ...r.jobs } }
     await update($, jobHealth, () => next)
     await logEvent($, 'job-check', { ids: ids.length })
+    await tellEndedJobs($)
     return { ran: true, text: formatJobSummary(next, ids) }
   } finally {
     jobCheckBusy = false
+    await watchJobs($)
+  }
+}
+
+/**
+ * O14: steps whose jobs have all ended are told to the chat once per step and job set. An idle chat gets a turn of its own
+ * (one prompt for what ended in this check), unless "Wake the chat when jobs end" is off; a busy chat, or one with waking
+ * off, gets a router note at its next turn.
+ */
+async function tellEndedJobs($: EngineInterface) {
+  const health = await read($, jobHealth)
+  const ended = endedSteps(await read($, steps), health, health.told ?? [])
+  if (ended.length === 0) return
+  await update($, jobHealth, h => ({ ...h, told: [...(h.told ?? []), ...ended.map(e => e.key)].slice(-200) }))
+  const wake = (await read($, settings)).jobWake !== false && !leadBusy
+  await logEvent($, 'jobs-ended', { steps: ended.map(e => e.id), wake })
+  if (wake) {
+    try {
+      await $.prompt.submit({ text: `[model-router] ${ended.map(e => e.text).join(' ')}` })
+      return
+    } catch {
+      // The chat took no prompt: the note below reaches it at its next turn.
+    }
+  }
+  await update($, notes, n => [...n, ...ended.map(e => e.text)])
+}
+
+/**
+ * Keeps one timer while periodic checks can matter (a command, an interval, and jobs that have not ended), so jobs are
+ * checked while the chat is idle too, not only when a turn starts; runJobCheck decides each minute whether one is due.
+ */
+async function watchJobs($: EngineInterface) {
+  const cfg = effectiveJobCheck(await read($, settings), projectInfo.key)
+  const wanted = !!cfg.command.trim() && cfg.intervalSec > 0 && jobsToWatch(await read($, steps), await read($, jobHealth)).length > 0
+  if (wanted && !jobTimer) {
+    try {
+      jobTimer = $.clock.every(JOB_TICK_MS, () => void runJobCheck($, false).catch(() => undefined))
+    } catch {
+      // No timer here: checks then run when a turn starts, as before 0.39.
+    }
+  } else if (!wanted && jobTimer) {
+    jobTimer.cancel()
+    jobTimer = undefined
   }
 }
 
@@ -2666,6 +2737,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const jobSource = jobCheckSource(set, projectInfo.key)
   const jobTestState = await read($, jobTest)
   const mirrorSaid = await read($, mirrorNote)
+  const nowT = await nowMs($)
   const pickedScope = await read($, jobScope)
   const scope: JobScope = pickedScope === 'all' || pickedScope === 'project' ? pickedScope : jobSource === 'all' ? 'all' : 'project'
   // Cluster jobs shows in Settings once it can matter: a plan with job ids, something set, or /router jobs asked for it.
@@ -2771,7 +2843,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     prices: set.models.length > 0 || models.some(priceDiffers),
     skills: Object.keys(set.skills).length > 0,
     diagnostics: differs.log || differs.herdrView || differs.updateCheck,
-    jobs: !!set.jobCheck?.command?.trim() || Object.keys(set.jobCheckByProject ?? {}).length > 0,
+    jobs: !!set.jobCheck?.command?.trim() || Object.keys(set.jobCheckByProject ?? {}).length > 0 || set.jobWake === false,
     advanced: differs.hereEffort || (set.hereEffort.enabled && differs.hereLimit) || TIER_ORDER.some(t => tierDiffers(t).scope),
   }
   const preset = presetOf(set)
@@ -3400,7 +3472,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                 })}
                 <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
                   <Text key={`ljchk:${s.id}`} color={jobsState.stale ? 'warning' : undefined} dimColor={!jobsState.stale} size="footnote" wrap="wrap">
-                    {jobCheckCfg.command.trim() ? jobsCheckedText(jobsState, Date.now()) : 'Job checks are off.'}
+                    {jobCheckCfg.command.trim() ? jobsCheckedText(jobsState, nowT) : 'Job checks are off.'}
                   </Text>
                   {jobCheckCfg.command.trim() ? (
                     <Button key={`jobs-check:${s.id}`} plain onPress={() => runJobCheck($, true)}>
@@ -3493,7 +3565,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
             <Box flexDirection="row" columnGap="sm">
               {jobIds.length > 0 && jobCheckCfg.command.trim() ? (
                 <Button key="check-jobs" plain onPress={() => void runJobCheck($, true)}>
-                  ↻ Jobs
+                  {jobsState.routeDown ? `↻ Jobs (${routeDownText(jobsState, nowT)})` : '↻ Jobs'}
                 </Button>
               ) : null}
               {savedPlans.length > 0 ? (
@@ -4575,7 +4647,11 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
               const timeout = own?.timeoutMs ?? jobCheckCfg.timeoutMs
               const everyOpts = [0, 300, 600, 1800, 3600]
               const timeoutOpts = [5000, 15_000, 30_000, 60_000]
-              const edit = (patch: Parameters<typeof withJobCheck>[3]) => void editSettings($, x => withJobCheck(x, scope, projectInfo.key, patch))
+              const edit = (patch: Parameters<typeof withJobCheck>[3]) =>
+                void (async () => {
+                  await editSettings($, x => withJobCheck(x, scope, projectInfo.key, patch))
+                  await watchJobs($)
+                })()
               const projectName = projectInfo.key.replace(/-[0-9a-f]{8}$/, '') || 'this project'
 
               return [
@@ -4635,6 +4711,14 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                     [...new Set([...timeoutOpts, timeout])].sort((a, b) => a - b).map(n => ({ value: String(n), label: `${Math.round(n / 1000)} s` })),
                     v => edit({ timeoutMs: Number(v) }),
                   ),
+                ),
+                switchRow(
+                  'jobs-wake',
+                  'Wake the chat when jobs end',
+                  'When every job of a step has ended, a turn starts that tells the chat (as a note at its next turn while it is busy).',
+                  set.jobWake !== false,
+                  () => void editSettings($, x => ({ ...x, jobWake: x.jobWake === false })),
+                  set.jobWake === false,
                 ),
                 <Box key="jobs-test-row" flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
                   {jobIds.length > 0 ? (
@@ -4756,7 +4840,8 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     const atWork = work.filter(s => s.status === 'running')
     const gatedStep = work.find(isGated)
     const badJob = Object.values(jobsState.jobs).find(j => j.bad)
-    const alert = gatedStep ? `◇ ${gatedStep.id} gate: ${gatePrompt(gatedStep.gate)}` : badJob ? `✗ job ${badJob.id} ${badJob.badge}` : ''
+    const routeDown = jobIds.length > 0 && jobsState.routeDown ? `✗ jobs: ${routeDownText(jobsState, nowT)}` : ''
+    const alert = gatedStep ? `◇ ${gatedStep.id} gate: ${gatePrompt(gatedStep.gate)}` : badJob ? `✗ job ${badJob.id} ${badJob.badge}` : routeDown
     const shown = (atWork.length > 0 ? atWork : work.filter(s => s.status === 'planned').slice(0, 1)).slice(0, alert ? 1 : 2)
     const head =
       list.length === 0
@@ -4971,6 +5056,9 @@ async function updateCommand($: EngineInterface, sub: string): Promise<string> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    jobTimer?.cancel()
+    jobTimer = undefined
+    leadBusy = false
     loading = undefined
     loggedHealth = ''
     surfaceNow = e.surface ?? undefined
@@ -5061,6 +5149,7 @@ export const register: Register = on => {
     let modelsText: string | undefined
     // What the agent is handed here is the plan as it stands, so it knows every step now.
     const withNotes = async (body: string) => {
+      await watchJobs($)
       const text = [body, ask, modelsText].filter(Boolean).join('\n\n')
       const helperChange = await helperNote($)
       const pending = [...(await read($, notes)), ...(helperChange ? [helperChange] : [])]
@@ -5425,6 +5514,7 @@ export const register: Register = on => {
   // A counted step (N identical agents) is done when its Nth run ends.
   on('turn.complete', async ($, e, next) => {
     const ran = await next(e)
+    if (!e.agentId) leadBusy = false
     if (!e.agentId) return ran
     const step = await stepOfAgent($, e.agentId)
     if (!step) return ran
@@ -5497,6 +5587,7 @@ export const register: Register = on => {
   // does not depend on how the prompt arrived.
   on('turn.start', async ($, e, next) => {
     if (e.agentId) return next(e)
+    leadBusy = true
     diag.turns += 1
     // Settings another session changed since this one last looked.
     await refreshShared($)

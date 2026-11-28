@@ -546,6 +546,47 @@ export const jobsBadge = (ids: readonly string[], health: JobHealthState): { tex
 export const jobsCheckedText = (health: JobHealthState, now: number): string => {
   if (!health.checkedAt) return 'not checked yet'
   const ago = agoText(health.checkedAt, now)
+  if (health.routeDown) return `${routeDownText(health, now)} (failed ${ago}: ${health.error ?? 'no connection'})`
 
   return health.stale ? `check failed ${ago}: ${health.error ?? 'unknown error'}; states are from before` : `checked ${ago}`
+}
+
+/** Badges of a job that has ended: completed, failed in some way, or gone from the queue. */
+export const ENDED_BADGES = new Set(['CD', 'FAIL', 'OOM', 'TO', 'CA', 'NF', 'PR', 'gone'])
+export const jobEnded = (st: JobStatus | undefined): boolean => !!st && ENDED_BADGES.has(st.badge)
+
+/** The job ids a periodic check still asks about: those of unfinished steps whose last known state has not ended. */
+export const jobsToWatch = (list: readonly Step[], health: JobHealthState): string[] => activeJobIds(list).filter(id => !jobEnded(health.jobs[id]))
+
+const ROUTE_RE = /could not resolve|name or service not known|nodename nor servname|timed out|timeout|no route to host|network is unreachable|connection refused|connection closed|connection reset|host is down|kex_exchange_identification|broken pipe|port 22/i
+
+/** A failed check that says the way to the cluster is down (VPN off, no network): ssh exits 255, or a connection error. */
+export const isRouteError = (error: string | undefined, exitCode?: number): boolean => exitCode === 255 || ROUTE_RE.test(error ?? '')
+
+/** Minutes to wait after the n-th route failure in a row: 5, 10, 20, 40, 80, then 120 at most. */
+export const backoffMin = (fails: number): number => Math.min(120, 5 * 2 ** Math.max(0, fails - 1))
+
+/**
+ * Unfinished steps whose jobs have all ended, not yet told (O14): its key (step and job set, so a new job set is told
+ * again) and the line for the chat, "All jobs of [s2] ended: 2 CD, 1 FAIL."
+ */
+export const endedSteps = (list: readonly Step[], health: JobHealthState, told: readonly string[]): { id: string; key: string; text: string }[] =>
+  list.flatMap(s => {
+    if (s.group || s.status === 'done') return []
+    const ids = (s.links?.jobs ?? []).filter(validJobId)
+    if (ids.length === 0 || !ids.every(id => jobEnded(health.jobs[id]))) return []
+    const key = `${s.id}:${[...ids].sort().join(',')}`
+    if (told.includes(key)) return []
+    const counts = new Map<string, number>()
+    for (const id of ids) counts.set(health.jobs[id]!.badge, (counts.get(health.jobs[id]!.badge) ?? 0) + 1)
+
+    return [{ id: s.id, key, text: `All jobs of [${s.id}] ended: ${[...counts].map(([b, n]) => `${n} ${b}`).join(', ')}.` }]
+  })
+
+/** The route-down line: "route down, next try in 8 min" (or "next try now" once due). */
+export const routeDownText = (health: JobHealthState, now: number): string => {
+  if (!health.routeDown) return ''
+  const left = Math.ceil((Date.parse(health.routeDown.nextAt) - now) / 60_000)
+
+  return left > 0 ? `route down, next try in ${left} min` : 'route down, next try now'
 }

@@ -5541,3 +5541,101 @@ test('jobs on screen: with checks off the details say so and Set up ▸ opens Se
   expect(await pane.find({ key: 'group-body:jobs' } as never)).toBeTruthy()
   await pane.unmount()
 })
+
+// --- O14: jobs watched while idle, a wake when all jobs of a step end, back-off while the route is down ---
+
+test('O14 jobs are checked on a timer; all jobs of a step ended wakes an idle chat once; a down route backs off 5, 10 min with one try a window', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const ran: string[] = []
+  const prompts: string[] = []
+  let out: { exitCode: number; stdout: string; stderr: string } = { exitCode: 0, stdout: '482910 RUNNING 1:00\n482911 PENDING\n482912 RUNNING 1:00\n', stderr: '' }
+  let clock!: ReturnType<typeof mock.clock>
+  const { rows } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}', intervalSec: 600 } } }]], [], new Map(), () => {
+    clock = mock.clock(on, { now: Date.parse('2026-11-28T10:00:00Z') })
+    on('process.run', (_, e) => {
+      const cmd = (e as { argv: string[] }).argv.join(' ')
+      if (!cmd.startsWith('sh -c sq')) return { value: { exitCode: 1, stdout: '', stderr: '' } }
+      ran.push(cmd)
+      return { value: out }
+    })
+    on('prompt.submit', (_, e) => {
+      prompts.push((e as { text: string }).text)
+      return { text: (e as { text: string }).text }
+    })
+  })
+  const end = (turnId: string) => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' } as never)
+  await $.tool.call({
+    tool: PLAN,
+    steps: [
+      { id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910', '482911'] } },
+      { id: 's2', title: 'Fit', tier: 'light', where: 'here', links: { jobs: ['482912'] } },
+    ],
+  } as never)
+  await $.turn.start({ text: 'go', turnId: 't0' })
+  await clock.settle()
+  expect(ran.length).toBe(1)
+  await end('t0')
+  // The timer looks each minute; the interval (10 min) decides.
+  await clock.advance(60_000)
+  expect(ran.length).toBe(1)
+  out = { exitCode: 0, stdout: '482910 COMPLETED 2:00\n482911 FAILED 0:10\n482912 RUNNING 3:00\n', stderr: '' }
+  await clock.advance(540_000)
+  expect(ran.length).toBe(2)
+  // Every job of s1 has ended: the idle chat gets one turn saying so.
+  expect(prompts).toEqual(['[model-router] All jobs of [s1] ended: 1 CD, 1 FAIL.'])
+  // Ended jobs are not asked about again, and s1 is not told twice.
+  out = { exitCode: 255, stdout: '', stderr: 'ssh: connect to host cluster port 22: Network is unreachable' }
+  await clock.advance(600_000)
+  expect(ran.length).toBe(3)
+  expect(ran.at(-1)).toContain('sq 482912')
+  expect(ran.at(-1)).not.toContain('482910')
+  // Route down: no try for 5 min, then one; then 10 min.
+  for (let i = 0; i < 4; i++) await clock.advance(60_000)
+  expect(ran.length).toBe(3)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'open:s2' })
+  expect(await pane.find({ type: 'Text', text: /^route down, next try in 1 min \(failed 4 min ago: ssh: connect to host cluster port 22: Network is unreachable\)$/ } as never)).toBeTruthy()
+  await clock.advance(60_000)
+  expect(ran.length).toBe(4)
+  for (let i = 0; i < 9; i++) await clock.advance(60_000)
+  expect(ran.length).toBe(4)
+  // ↻ (checkJobs) still forces one try inside the window.
+  const forced = (await $.tool.call({ tool: PLAN, checkJobs: true } as never)) as { result: string }
+  expect(ran.length).toBe(5)
+  expect(forced.result).toContain('route down, next try in 20 min')
+  // The chat is busy when s2's jobs end: a router note at its next turn, no wake.
+  await $.turn.start({ text: 'busy', turnId: 't1' })
+  out = { exitCode: 0, stdout: '482912 COMPLETED 9:00\n', stderr: '' }
+  await clock.advance(20 * 60_000)
+  expect(ran.length).toBe(6)
+  expect(prompts.length).toBe(1)
+  await end('t1')
+  await $.turn.start({ text: 'next', turnId: 't2' })
+  expect(JSON.stringify(rows.appended())).toContain('All jobs of [s2] ended: 1 CD.')
+  await pane.unmount()
+})
+
+test('O14 Wake the chat when jobs end: on by default in Cluster jobs; off, an ended step is a router note instead', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const prompts: string[] = []
+  const { store, rows } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}' } } }]], [], new Map(), () => {
+    on('process.run', () => ({ value: { exitCode: 0, stdout: '482910 COMPLETED 2:00\n', stderr: '' } }))
+    on('prompt.submit', (_, e) => {
+      prompts.push((e as { text: string }).text)
+      return { text: (e as { text: string }).text }
+    })
+  })
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  if (!(await pane.find({ key: 'group-body:jobs' } as never))) await pane.press({ key: 'group:jobs' })
+  expect((await pane.find({ type: 'Button', key: 'jobs-wake' } as never) as { text?: string })?.text).toBe('On')
+  await pane.press({ key: 'jobs-wake' })
+  expect((store.get('settings') as { jobWake: boolean }).jobWake).toBe(false)
+  await pane.unmount()
+  // Asked by the chat itself (checkJobs): the note comes back in that call's result.
+  const res = (await $.tool.call({ tool: PLAN, checkJobs: true } as never)) as { result: string }
+  expect(prompts).toEqual([])
+  expect(res.result).toContain('All jobs of [s1] ended: 1 CD.')
+  void rows
+})
