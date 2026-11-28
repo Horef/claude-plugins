@@ -296,6 +296,8 @@ export type Step = {
   group?: boolean
   /** N identical agents with this id run at once (a leaf only). */
   count?: number
+  /** Which links came from a helper's <hc> message (0.42). */
+  linkFrom?: LinkFromMap
   /** Runs of a counted step that have finished; the step is done at `count`. */
   runs?: number
   /** Helper step: the template the main agent launched, and the model the helper reported on screen. */
@@ -337,6 +339,9 @@ export type Step = {
 }
 
 /** Artifact links attached to a plan step (O13). */
+/** Links a helper message filled in (O13 capture), by field: who sent it and what it said (0.42). */
+export type LinkFromMap = Partial<Record<keyof StepLinks, { from: string; value: string | string[] }>>
+
 export type StepLinks = {
   branch?: string
   worktree?: string

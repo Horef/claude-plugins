@@ -1,5 +1,5 @@
 // Pure logic for O13: step artifact links, dependencies, approval gates, persistence, <hc> capture, and job health.
-import type { JobCheckConfig, JobHealthState, JobStatus, PersistedPlan, PlanSummary, Settings, Step, StepLinks } from '../types'
+import type { JobCheckConfig, JobHealthState, JobStatus, LinkFromMap, PersistedPlan, PlanSummary, Settings, Step, StepLinks } from '../types'
 
 const trimStr = (v: unknown, max = 240): string | undefined => {
   if (typeof v !== 'string') return undefined
@@ -619,4 +619,31 @@ export const toggleDep = (list: readonly Step[], id: string, dep: string): { dep
   if (!had.includes(dep) && validateDeps(trial).warnings.some(w => w.includes('cycle'))) return { error: `${id} cannot wait on ${dep}: ${dep} already waits on ${id}, directly or through other steps.` }
 
   return { deps: deps.length ? deps : undefined }
+}
+
+export type LinkFrom = LinkFromMap
+
+/** What a helper message added to a step's links, by field and sender (O13 capture; shown as "← t21" in the pane). */
+export const capturedFields = (prev: StepLinks | undefined, next: StepLinks | undefined, from: string, had: LinkFrom | undefined): LinkFrom | undefined => {
+  const out: LinkFrom = { ...(had ?? {}) }
+  for (const f of ['branch', 'worktree', 'helper', 'report'] as const) {
+    if (next?.[f] && next[f] !== prev?.[f]) out[f] = { from, value: next[f]! }
+  }
+  for (const f of ['jobs', 'refs'] as const) {
+    const added = (next?.[f] ?? []).filter(x => !(prev?.[f] ?? []).includes(x))
+    if (added.length === 0) continue
+    const kept = had?.[f]?.from === from && Array.isArray(had[f]!.value) ? (had[f]!.value as string[]) : []
+    out[f] = { from, value: [...kept, ...added.filter(x => !kept.includes(x))] }
+  }
+
+  return Object.keys(out).length ? out : undefined
+}
+
+/** The helper a link (or one item of a list link) came from, while it still holds what the helper sent. */
+export const linkSource = (s: Step, field: LinkField, item?: string): string | undefined => {
+  const got = s.linkFrom?.[field]
+  if (!got) return undefined
+  if (Array.isArray(got.value)) return item !== undefined && got.value.includes(item) && s.links?.[field]?.includes(item as never) ? got.from : undefined
+
+  return s.links?.[field] === got.value ? got.from : undefined
 }

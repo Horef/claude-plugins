@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.42.0 (2026-11-28)
+- links a helper's <hc> message filled in are marked ← tXX in step details until changed
+
 ## 0.41.0 (2026-11-28)
 - step details change waits (loops refused), gates (add, prompt, undo approval, remove) and links field by field, with Copy; each change told to the lead
 

@@ -143,7 +143,7 @@ import {
 import { CHECK_TIMEOUT_MS, UPDATING_URL, afterCheck, changelogUrl, dueForCheck, guideUrl, isDevInstall, isNewer, manifestUrl, updateRequest, versionOfManifest } from './update'
 import type { UpdateState } from './update'
 import { TAGS, checkNote, findNote, mergeNotes, normId, parseNotesFile } from './notes'
-import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, backoffMin, endedSteps, isGated, isRouteError, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
+import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, backoffMin, endedSteps, capturedFields, isGated, isRouteError, linkSource, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
 import type { JobScope, LinkField } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
@@ -3412,9 +3412,13 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     const others = list.filter(x => x.id !== s.id && !x.id.startsWith(`${s.id}.`) && !s.id.startsWith(`${x.id}.`))
     const depsOpen = depsEdit === s.id
     const L = s.links ?? {}
+    const mark = (field: LinkField, item?: string) => {
+      const from = linkSource(s, field, item)
+      return from ? ` ← ${from}` : ''
+    }
     const copyRow = (field: string, label: string, value: string) => (
       <Box key={`lk:${s.id}:${field}`} flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
-        <Text dimColor size="footnote" wrap="wrap">{`${label}: ${value}`}</Text>
+        <Text dimColor size="footnote" wrap="wrap">{`${label}: ${value}${mark(field as LinkField)}`}</Text>
         <Button key={`copy:${s.id}:${field}`} plain dimColor onPress={press => copyText($, s.id, label, value, press.surface)}>
           Copy
         </Button>
@@ -3468,7 +3472,10 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
       L.worktree ? copyRow('worktree', 'Worktree', L.worktree) : null,
       L.helper ? <Text key={`lhdet:${s.id}`} dimColor size="footnote" wrap="wrap">{`Helper: ${L.helper}`}</Text> : null,
       L.report ? copyRow('report', 'Report', L.report) : null,
-      L.refs?.length ? <Text key={`lrefs:${s.id}`} dimColor size="footnote" wrap="wrap">{`Refs: ${L.refs.join(', ')}`}</Text> : null,
+      L.refs?.length ? <Text key={`lrefs:${s.id}`} dimColor size="footnote" wrap="wrap">{`Refs: ${L.refs.map(r => `${r}${mark('refs', r)}`).join(', ')}`}</Text> : null,
+      (['branch', 'worktree', 'report'] as const).some(f => linkSource(s, f)) || (['jobs', 'refs'] as const).some(f => (L[f] ?? []).some(x => linkSource(s, f, x))) ? (
+        <Text key={`lfrom:${s.id}`} dimColor size="footnote" wrap="wrap">← marks a link taken from a helper's message.</Text>
+      ) : null,
     ]
   }
   // After the jobs: the links editor behind one handle, and the step's one-line answer (a refusal, "copied").
@@ -3660,7 +3667,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                   const st = jobsState.jobs[id]
                   return (
                     <Text key={`ljob1:${s.id}:${id}`} color={st?.bad ? 'error' : undefined} dimColor={!st?.bad} size="footnote" wrap="wrap">
-                      {`Job ${id}: ${st ? `${st.state}${st.elapsed ? ` ${st.elapsed}` : ''}${st.reason ? ` (${st.reason})` : ''}` : 'not checked'}`}
+                      {`Job ${id}: ${st ? `${st.state}${st.elapsed ? ` ${st.elapsed}` : ''}${st.reason ? ` (${st.reason})` : ''}` : 'not checked'}${linkSource(s, 'jobs', id) ? ` ← ${linkSource(s, 'jobs', id)}` : ''}`}
                     </Text>
                   )
                 })}
@@ -5827,7 +5834,7 @@ export const register: Register = on => {
     if (typeof turnText === 'string' && turnText.includes('<hc ')) {
       const hit = extractHcLinks(turnText, await read($, steps))
       if (hit?.changed) {
-        await editStep($, hit.stepId, s => ({ ...s, links: hit.links }))
+        await editStep($, hit.stepId, s => ({ ...s, links: hit.links, linkFrom: capturedFields(s.links, hit.links, hit.from, s.linkFrom) }))
         await saveActivePlan($)
         await logEvent($, 'link-from-hc', { id: hit.stepId, from: hit.from })
       }

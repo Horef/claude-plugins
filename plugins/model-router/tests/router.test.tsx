@@ -5792,3 +5792,24 @@ test('details: links added, changed and removed field by field (bad job ids left
   expect(await pane.find(text(/^Worktree copied\.$/))).toBeTruthy()
   await pane.unmount()
 })
+
+// --- Links taken from helper messages are marked (0.42) ---
+
+test('links a helper message filled in are marked ← tXX in the details, until someone changes them; lead-set links are not', async ($, on) => {
+  await boot($, on, [])
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'standard', where: 'helper', links: { helper: 't21', branch: 'lead-branch', refs: ['D9'] } }] } as never)
+  await $.turn.start({ text: '<hc from="t21">Submitted batch job 482910. report: .scratch/REPORT.md. Added R14.</hc>', turnId: 't-hc1' })
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'open:s1' })
+  expect(await pane.find(text(/^Report: \.scratch\/REPORT\.md ← t21$/))).toBeTruthy()
+  expect(await pane.find(text(/^Branch: lead-branch$/))).toBeTruthy()
+  expect(await pane.find(text(/^Refs: D9, R14 ← t21$/))).toBeTruthy()
+  expect(await pane.find(text(/^Job 482910: not checked ← t21$/))).toBeTruthy()
+  expect(await pane.find(text(/^← marks a link taken from a helper's message\.$/))).toBeTruthy()
+  // The person changes the report: it is theirs now, no mark.
+  await pane.press({ key: 'links-edit:s1' })
+  await pane.input({ key: 'link:s1:report', text: 'docs/REPORT.md' })
+  expect(await pane.find(text(/^Report: docs\/REPORT\.md$/))).toBeTruthy()
+  await pane.unmount()
+})
