@@ -427,7 +427,11 @@ const SLURM_BADGE: Record<string, { badge: string; bad?: boolean }> = {
   PREEMPTED: { badge: 'PR', bad: true },
 }
 
-/** Parses `squeue -h -o '%i %T %M %R'` (or `<id> <STATE> [elapsed] [reason...]`) lines. */
+/**
+ * Parses `squeue -h -o '%i %T %M %R'` and `sacct -X -n -o jobid%20,state%20,elapsed,reason%30` lines, or any
+ * `<id> <STATE> [elapsed] [reason...]`. sacct's "CANCELLED by 1234" has spaces in its state (the state stays CANCELLED,
+ * "by 1234" goes to the reason), a truncated "CANCELLED+" is CANCELLED, and its reason "None" is no reason.
+ */
 export const parseJobOutput = (stdout: string, queried: readonly string[]): Record<string, JobStatus> => {
   const out: Record<string, JobStatus> = {}
   for (const raw of stdout.split('\n')) {
@@ -435,11 +439,18 @@ export const parseJobOutput = (stdout: string, queried: readonly string[]): Reco
     if (!line) continue
     const cols = line.split(/\s+/)
     const id = cols[0]
-    const st = cols[1]?.toUpperCase()
+    const st = cols[1]?.toUpperCase().replace(/\+$/, '')
     if (!id || !st || !validJobId(id)) continue
     const mapped = SLURM_BADGE[st] ?? { badge: st.slice(0, 6) }
-    const elapsed = cols[2]
-    const reason = cols.slice(3).join(' ') || undefined
+    let rest = cols.slice(2)
+    let by = ''
+    if (st === 'CANCELLED' && rest[0]?.toLowerCase() === 'by' && rest.length >= 2) {
+      by = `by ${rest[1]}`
+      rest = rest.slice(2)
+    }
+    const elapsed = rest[0]
+    const said = rest.slice(1).join(' ')
+    const reason = [by, /^none$/i.test(said) ? '' : said].filter(Boolean).join(' ') || undefined
     out[id] = { id, state: st, badge: mapped.badge, ...(elapsed ? { elapsed } : {}), ...(reason ? { reason } : {}), ...(mapped.bad ? { bad: true } : {}) }
   }
   for (const id of queried) {
@@ -514,6 +525,62 @@ export const jobCheckSource = (set: Settings, key: string): 'project' | 'all' | 
   return set.jobCheck?.command?.trim() ? 'all' : 'off'
 }
 
+/** What the plan tool's `jobs` asks for, checked: nothing changes when `errors` is not empty. */
+export type JobsRequest = {
+  scope: JobScope
+  patch: Partial<Record<keyof JobCheckConfig, string | number | undefined>>
+  wake?: boolean
+  test?: true | string[]
+  errors: string[]
+}
+
+/** Checks the plan tool's `jobs` object (scope, command, intervalSec, timeoutMs, wake, test) against what the Settings group accepts. */
+export const parseJobsRequest = (raw: unknown): JobsRequest => {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const out: JobsRequest = { scope: 'project', patch: {}, errors: [] }
+  if (raw !== undefined && r !== raw) out.errors.push('jobs must be an object, e.g. { command, intervalSec }.')
+  if (r.scope !== undefined) {
+    if (r.scope === 'project' || r.scope === 'all') out.scope = r.scope
+    else out.errors.push('scope must be "project" (this project, the default) or "all".')
+  }
+  if (r.command !== undefined) {
+    if (typeof r.command === 'string') out.patch.command = r.command.trim()
+    else out.errors.push('command must be text ("" turns checks off).')
+  }
+  if (r.intervalSec !== undefined) {
+    if (Number.isInteger(r.intervalSec) && (r.intervalSec as number) >= 0 && (r.intervalSec as number) <= 86_400) out.patch.intervalSec = r.intervalSec as number
+    else out.errors.push('intervalSec must be a whole number from 0 to 86400 (0 = only when asked).')
+  }
+  if (r.timeoutMs !== undefined) {
+    if (Number.isInteger(r.timeoutMs) && (r.timeoutMs as number) >= 1000 && (r.timeoutMs as number) <= 120_000) out.patch.timeoutMs = r.timeoutMs as number
+    else out.errors.push('timeoutMs must be a whole number from 1000 to 120000.')
+  }
+  if (r.wake !== undefined) {
+    if (typeof r.wake === 'boolean') out.wake = r.wake
+    else out.errors.push('wake must be true or false.')
+  }
+  if (r.test !== undefined && r.test !== false) {
+    if (r.test === true) out.test = true
+    else if (Array.isArray(r.test) && r.test.every(x => typeof x === 'string')) out.test = r.test as string[]
+    else out.errors.push('test must be true (the plan\'s jobs) or a list of job ids.')
+  }
+
+  return out
+}
+
+/** "every 15 min", "every 90 s" or "on demand" (only when asked). */
+export const everyText = (sec: number): string => (sec <= 0 ? 'on demand' : sec % 60 ? `every ${sec} s` : `every ${sec / 60} min`)
+
+/** The job check in force, as the plan tool answers: where it comes from, the command, how often, the time limit, and waking. */
+export const jobConfigText = (set: Settings, key: string): string => {
+  const src = jobCheckSource(set, key)
+  const wake = `wake ${set.jobWake === false ? 'off' : 'on'}`
+  if (src === 'off') return `Job checks are off for this project (no command set); ${wake}.`
+  const cfg = effectiveJobCheck(set, key)
+
+  return `Job checks (${src === 'project' ? 'this project' : 'all projects'}): ${cfg.command}\n${everyText(cfg.intervalSec)}, gives up after ${Math.round(cfg.timeoutMs / 1000)} s, ${wake}.`
+}
+
 /** How long ago, in a few words: "just now", "4 min ago", "2 h ago", "3 d ago". */
 export const agoText = (iso: string | undefined, now: number): string => {
   const t = iso ? Date.parse(iso) : NaN
@@ -558,7 +625,7 @@ export const jobEnded = (st: JobStatus | undefined): boolean => !!st && ENDED_BA
 /** The job ids a periodic check still asks about: those of unfinished steps whose last known state has not ended. */
 export const jobsToWatch = (list: readonly Step[], health: JobHealthState): string[] => activeJobIds(list).filter(id => !jobEnded(health.jobs[id]))
 
-const ROUTE_RE = /could not resolve|name or service not known|nodename nor servname|timed out|timeout|no route to host|network is unreachable|connection refused|connection closed|connection reset|host is down|kex_exchange_identification|broken pipe|port 22/i
+const ROUTE_RE = /vpn (is )?(down|off)|could not resolve|name or service not known|nodename nor servname|timed out|timeout|no route to host|network is unreachable|connection refused|connection closed|connection reset|host is down|kex_exchange_identification|broken pipe|port 22/i
 
 /** A failed check that says the way to the cluster is down (VPN off, no network): ssh exits 255, or a connection error. */
 export const isRouteError = (error: string | undefined, exitCode?: number): boolean => exitCode === 255 || ROUTE_RE.test(error ?? '')
