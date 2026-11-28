@@ -2,6 +2,11 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-11-28 (evening): model-router 0.43.0-0.43.1, the plan tool does what the pane does
+Owner: models using the router should be able to do everything themselves (a simple_complex_v1 lead had to ask the owner to paste the job command into Settings). A uni Sonnet helper built (PR #143): 0.43.0 `jobs` on the plan tool (scope, command, interval, timeout, wake, test; pane marks "set by the lead"); parity audit of 0.31-0.42 controls (only Cluster jobs lacked a tool path; gate approval stays approvedBy-only); hand edits of settings.json adopted before the router's own writes; one sentence in the injected rules; sacct output and "VPN down" exit parsed. 0.43.1: the models-report test's fixture date made relative (fixture only, own commit), so the suite is clean.
+- Commands: `claude plugin test plugins/model-router` 209 pass, 0 fail; `loop.py eval model-router` exit 0; CI green.
+- Not verified: real ssh/sacct; the 0.43 pane in a terminal.
+
 ## 2026-11-28 (later): model-router 0.36-0.42.2, plan features seen and changed in the pane (O14, O15)
 Owner, after using 0.35 in simple_complex_v1: most plan features could not be seen or changed in the pane; O15 job checks could not be configured at all; O14 jobs-ended event and back-off. A uni Opus helper audited the pane in a pty (only Approve was changeable), then built (PR #141): 0.36 Settings → Cluster jobs with Test and `/router jobs`; 0.37 settings.json read when newer than the router's write; 0.38 job states and last check in the pane and Herdr; 0.39 idle job watching, an idle chat woken via prompt.submit when every job of a step ends (owner's choice; switch, on), note when busy, back-off 5-120 min on a down route; 0.40 Plans ▾ Save as / Reopen / Close and slash twins; 0.41 waits, gates and links editable in step details; 0.42 ← tXX marks; 0.42.1 pty polish; 0.42.2 hand edits read at chat start.
 - Commands: `claude plugin test plugins/model-router` 198 pass, 1 known date-fixture fail (also on main); 16 new tests failed first; pty 150x60 and 48x32 screenshots looked at by the lead; CI green.
