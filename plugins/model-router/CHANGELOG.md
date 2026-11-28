@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.38.0 (2026-11-28)
+- jobs on screen: state counts on the row, each job and the last check in details with Check now or Set up, job states in the Herdr view
+
 ## 0.37.0 (2026-11-28)
 - settings.json edited by hand is read when newer than the router's own write (O15)
 

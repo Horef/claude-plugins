@@ -143,7 +143,7 @@ import {
 import { CHECK_TIMEOUT_MS, UPDATING_URL, afterCheck, changelogUrl, dueForCheck, guideUrl, isDevInstall, isNewer, manifestUrl, updateRequest, versionOfManifest } from './update'
 import type { UpdateState } from './update'
 import { TAGS, checkNote, findNote, mergeNotes, normId, parseNotesFile } from './notes'
-import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, isGated, jobCheckSource, jobCommandFor, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
+import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, isGated, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
 import type { JobScope } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
@@ -373,6 +373,7 @@ async function publishState($: EngineInterface) {
       main: await read($, main),
       planBaseCost: (await read($, planBase)).mainCost,
       totals: await read($, chatTotals),
+      jobs: await read($, jobHealth),
       news: newsLines(newModelsCard({ news: await read($, modelNews), notes: await read($, modelNotes), report: hs.report, cache: hs.models, cfg: hs.status === 'ready' ? hs.config : undefined, set, today: dayOf(new Date()) })),
     })
     const same = snapshotKey(snap)
@@ -1118,6 +1119,13 @@ async function runJobCheck($: EngineInterface, force = false): Promise<{ ran: bo
   } finally {
     jobCheckBusy = false
   }
+}
+
+/** Opens Settings at Cluster jobs (the pane's "Set up ▸" and /router jobs). */
+async function openJobSettings($: EngineInterface) {
+  await update($, jobsAsked, () => true)
+  await update($, showSettings, () => true)
+  await editSettings($, s => (s.openGroups.includes('jobs') ? s : { ...s, openGroups: [...s.openGroups, 'jobs'] }))
 }
 
 /** Settings → Cluster jobs → Test (O15): runs the command in force on the plan's job ids or ids typed, and shows what came back. */
@@ -3309,16 +3317,14 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
             </Button>
           )}
           {s.links?.helper && <Text key={`lhelp:${s.id}`} dimColor size="footnote">{`· ${s.links.helper}`}</Text>}
-          {s.links?.jobs?.[0] && (() => {
-            const jid = s.links!.jobs![0]!
-            const jst = jobsState.jobs[jid]
-            const extra = s.links!.jobs!.length > 1 ? ` +${s.links!.jobs!.length - 1}` : ''
+          {s.links?.jobs?.length ? (() => {
+            const b = jobsBadge(s.links!.jobs!, jobsState)
             return (
-              <Text key={`ljob:${s.id}`} color={jst?.bad ? 'error' : jst?.badge === 'R' ? 'success' : undefined} dimColor={!jst || (!jst.bad && jst.badge !== 'R')} size="footnote">
-                {`· job ${jid}${jst ? ` ${jst.badge}` : ''}${extra}`}
+              <Text key={`ljob:${s.id}`} color={b.bad ? 'error' : b.running ? 'success' : undefined} dimColor={!b.bad && !b.running} size="footnote">
+                {`· ${b.text}`}
               </Text>
             )
-          })()}
+          })() : null}
           {s.links?.refs?.[0] && <Text key={`lref:${s.id}`} dimColor size="footnote">{`· ${s.links.refs[0]}`}</Text>}
           {up && (
             <Button key={`rerun:${s.id}`} plain onPress={() => void rerun($, s.id)}>
@@ -3383,14 +3389,30 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
             )}
             {s.links?.helper && <Text key={`lhdet:${s.id}`} dimColor size="footnote" wrap="wrap">{`Helper: ${s.links.helper}`}</Text>}
             {s.links?.jobs?.length ? (
-              <Text key={`ljdet:${s.id}`} dimColor size="footnote" wrap="wrap">
-                {`Jobs: ${s.links.jobs
-                  .map(id => {
-                    const st = jobsState.jobs[id]
-                    return st ? `${id} ${st.state}${st.elapsed ? ` ${st.elapsed}` : ''}${st.reason ? ` (${st.reason})` : ''}` : id
-                  })
-                  .join(' · ')}${jobsState.stale ? ' (stale)' : ''}`}
-              </Text>
+              <Box key={`ljdet:${s.id}`} flexDirection="column">
+                {s.links.jobs.map(id => {
+                  const st = jobsState.jobs[id]
+                  return (
+                    <Text key={`ljob1:${s.id}:${id}`} color={st?.bad ? 'error' : undefined} dimColor={!st?.bad} size="footnote" wrap="wrap">
+                      {`Job ${id}: ${st ? `${st.state}${st.elapsed ? ` ${st.elapsed}` : ''}${st.reason ? ` (${st.reason})` : ''}` : 'not checked'}`}
+                    </Text>
+                  )
+                })}
+                <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+                  <Text key={`ljchk:${s.id}`} color={jobsState.stale ? 'warning' : undefined} dimColor={!jobsState.stale} size="footnote" wrap="wrap">
+                    {jobCheckCfg.command.trim() ? jobsCheckedText(jobsState, Date.now()) : 'Job checks are off.'}
+                  </Text>
+                  {jobCheckCfg.command.trim() ? (
+                    <Button key={`jobs-check:${s.id}`} plain onPress={() => runJobCheck($, true)}>
+                      ↻ Check now
+                    </Button>
+                  ) : (
+                    <Button key={`jobs-setup:${s.id}`} plain onPress={() => openJobSettings($)}>
+                      Set up ▸
+                    </Button>
+                  )}
+                </Box>
+              </Box>
             ) : null}
             {s.links?.report && <Text key={`lrep:${s.id}`} dimColor size="footnote" wrap="wrap">{`Report: ${s.links.report}`}</Text>}
             {s.links?.refs?.length ? <Text key={`lrefs:${s.id}`} dimColor size="footnote" wrap="wrap">{`Refs: ${s.links.refs.join(', ')}`}</Text> : null}
@@ -5006,9 +5028,7 @@ export const register: Register = on => {
       return { text: path ? `Model router report written: ${path}. Send this file.` : `Model router report not written: ${await read($, reportNote)}` }
     }
     if (arg === 'jobs') {
-      await update($, jobsAsked, () => true)
-      await update($, showSettings, () => true)
-      await editSettings($, s => (s.openGroups.includes('jobs') ? s : { ...s, openGroups: [...s.openGroups, 'jobs'] }))
+      await openJobSettings($)
       await $.ui.open({ id: PANE, title: 'Model router' })
       const set = await read($, settings)
       const cfg = effectiveJobCheck(set, projectInfo.key)

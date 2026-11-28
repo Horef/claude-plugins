@@ -513,3 +513,39 @@ export const jobCheckSource = (set: Settings, key: string): 'project' | 'all' | 
 
   return set.jobCheck?.command?.trim() ? 'all' : 'off'
 }
+
+/** How long ago, in a few words: "just now", "4 min ago", "2 h ago", "3 d ago". */
+export const agoText = (iso: string | undefined, now: number): string => {
+  const t = iso ? Date.parse(iso) : NaN
+  if (!Number.isFinite(t)) return ''
+  const min = Math.max(0, Math.round((now - t) / 60_000))
+  if (min < 1) return 'just now'
+  if (min < 60) return `${min} min ago`
+  const h = Math.round(min / 60)
+
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} d ago`
+}
+
+/**
+ * A step's jobs in one short badge: `job 482910 R` for one; `jobs 2R 1PD` for several, unchecked ones as `?`; `3 jobs`
+ * before any check. `bad` when one failed (FAIL, OOM, TO, CA…), `running` when one runs and none failed.
+ */
+export const jobsBadge = (ids: readonly string[], health: JobHealthState): { text: string; bad: boolean; running: boolean } => {
+  const states = ids.map(id => health.jobs[id])
+  const bad = states.some(s => s?.bad)
+  const running = !bad && states.some(s => s?.badge === 'R')
+  if (ids.length === 1) return { text: `job ${ids[0]}${states[0] ? ` ${states[0].badge}` : ''}`, bad, running }
+  if (states.every(s => !s)) return { text: `${ids.length} jobs`, bad, running }
+  const counts = new Map<string, number>()
+  for (const s of states) counts.set(s?.badge ?? '?', (counts.get(s?.badge ?? '?') ?? 0) + 1)
+
+  return { text: `jobs ${[...counts].map(([b, n]) => `${n}${b}`).join(' ')}`, bad, running }
+}
+
+/** When the jobs were last checked, and whether that check failed: "checked 4 min ago", "not checked yet", "check failed 2 min ago: …". */
+export const jobsCheckedText = (health: JobHealthState, now: number): string => {
+  if (!health.checkedAt) return 'not checked yet'
+  const ago = agoText(health.checkedAt, now)
+
+  return health.stale ? `check failed ${ago}: ${health.error ?? 'unknown error'}; states are from before` : `checked ${ago}`
+}

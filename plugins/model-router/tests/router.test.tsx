@@ -5479,3 +5479,65 @@ test('O15 settings.json edited by hand is read when newer than the router\'s own
   expect(await pane.find({ type: 'Text', text: /not valid JSON/ } as never)).toBeTruthy()
   await pane.unmount()
 })
+
+// --- Job states on screen (0.38) ---
+
+test('jobs on screen: the row counts states, details list each job with the last check and ↻ Check now; checks off offer Set up ▸', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const ran: string[] = []
+  await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}' } } }]], [], new Map(), () => {
+    on('process.run', (_, e) => {
+      ran.push((e as { argv: string[] }).argv.join(' '))
+      return { value: { exitCode: 0, stdout: '482910 RUNNING 12:34 node01\n482911 OUT_OF_MEMORY 05:00\n', stderr: '' } }
+    })
+  })
+  await $.tool.call({
+    tool: PLAN,
+    steps: [
+      { id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910', '482911'] } },
+      { id: 's2', title: 'Fit', tier: 'light', where: 'here', links: { jobs: ['482912'] } },
+    ],
+  } as never)
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  expect(await pane.find(text(/^· 2 jobs$/))).toBeTruthy()
+  expect(await pane.find(text(/^· job 482912$/))).toBeTruthy()
+  await pane.press({ key: 'open:s1' })
+  expect(await pane.find(text(/^Job 482910: not checked$/))).toBeTruthy()
+  expect(await pane.find(text(/^not checked yet$/))).toBeTruthy()
+  await pane.press({ key: 'jobs-check:s1' })
+  expect(ran.filter(r => r.startsWith('sh -c sq')).length).toBe(1)
+  expect(await pane.find(text(/^· jobs 1R 1OOM$/))).toBeTruthy()
+  expect(await pane.find(text(/^· job 482912 gone$/))).toBeTruthy()
+  expect(await pane.find(text(/^Job 482910: RUNNING 12:34 \(node01\)$/))).toBeTruthy()
+  expect(await pane.find(text(/^Job 482911: OUT_OF_MEMORY 05:00$/))).toBeTruthy()
+  expect(await pane.find(text(/^checked just now$/))).toBeTruthy()
+  await pane.unmount()
+
+  // The Herdr view gets the same states and the time of the check.
+  const snap = buildSnapshot({
+    router: VERSION,
+    chat: 'c1',
+    at: new Date('2026-11-28T10:05:00Z'),
+    status: 'approved',
+    health: { ok: true, text: 'Router on' },
+    list: [{ ...newStep('s1', 'Sweep', 'light', 'here'), links: { jobs: ['482910', '482911'] } }],
+    set: DEFAULT_SETTINGS,
+    main: { cost: 0 },
+    planBaseCost: 0,
+    totals: { mainCost: 0, agentCost: 0, mainEquivalent: 0, steps: 0, helper: EMPTY_HELPER },
+    jobs: { checkedAt: '2026-11-28T10:01:00Z', jobs: { '482910': { id: '482910', state: 'RUNNING', badge: 'R' }, '482911': { id: '482911', state: 'PENDING', badge: 'PD' } } },
+  })
+  expect(snap.steps[0]!.notes.join(' ')).toContain('jobs 1R 1PD (482910,482911) · checked 4 min ago')
+})
+
+test('jobs on screen: with checks off the details say so and Set up ▸ opens Settings → Cluster jobs', async ($, on) => {
+  await boot($, on, [])
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' } as never)
+  await pane.press({ key: 'open:s1' })
+  expect(await pane.find({ type: 'Text', text: /^Job checks are off\.$/ } as never)).toBeTruthy()
+  await pane.press({ key: 'jobs-setup:s1' })
+  expect(await pane.find({ key: 'group-body:jobs' } as never)).toBeTruthy()
+  await pane.unmount()
+})
