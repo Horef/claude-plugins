@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.36.0 (2026-11-28)
+- Settings → Cluster jobs: per-project or global job check command, interval, timeout and Test; /router jobs (O15)
+
 ## 0.35.1 (2026-11-28)
 - require approvedBy quote for chat gate approval; pty separator and status dot polish
 

@@ -343,7 +343,7 @@
 <h4>Turn it on</h4>
 <ol class="steps">
   <li>Ask Claude to create a named plan (e.g. <code>name: "v1-sweep"</code>) or save an existing one with <code>plan: {action: "save", name: "…"}</code>.</li>
-  <li>For cluster job checks, set <code>jobCheck.command</code> (or per-project <code>jobCheckByProject</code>) in <code>~/.config/model-router/settings.json</code>; leave it empty to keep job checks off.</li>
+  <li>For cluster job checks, run <code>/router jobs</code> (or open <strong>Settings → Cluster jobs</strong>, shown once a plan has job ids): pick <em>This project</em> or <em>All projects</em>, type the command (<code>{ids}</code> becomes the job ids, e.g. <code>ssh cluster "squeue -h -j {ids} -o '%i %T %M %R'"</code>), choose how often, and press <strong>Test</strong> to see what comes back. Empty turns checks off.</li>
 </ol>
 <h4>Check it works</h4>
 <p>The pane header reads <code>Plan: v1-sweep · 2 of 5 done</code> with <strong>Plans ▾</strong> (and <strong>↻ Jobs</strong> when jobs and a check command are set). A new session in the same repo auto-loads a single open plan with a one-line note.</p>

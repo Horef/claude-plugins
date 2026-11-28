@@ -459,3 +459,57 @@ export const formatJobSummary = (health: JobHealthState, ids: readonly string[])
 
   return `${head}: ${items.join(', ')}${err}`
 }
+
+/** The shell command for a batch of job ids: `{ids}` becomes them, comma-separated; without it they go at the end. */
+export const jobCommandFor = (cmd: string, ids: readonly string[]): string => {
+  const joined = ids.join(',')
+
+  return cmd.includes('{ids}') ? cmd.replace(/\{ids\}/g, joined) : `${cmd} ${joined}`
+}
+
+/** Job ids typed by hand (commas or spaces between them), valid ones only, each once. */
+export const parseJobIds = (raw: string): string[] => {
+  const out: string[] = []
+  for (const id of raw.split(/[\s,]+/)) if (id && validJobId(id) && !out.includes(id)) out.push(id)
+
+  return out
+}
+
+export type JobScope = 'project' | 'all'
+
+/**
+ * Settings with one scope's job check changed (O15): 'all' edits the default for every project, 'project' this project's
+ * override, where a field set to undefined goes back to the default (an override left empty is removed).
+ */
+export const withJobCheck = (set: Settings, scope: JobScope, key: string, patch: Partial<Record<keyof JobCheckConfig, string | number | undefined>>): Settings => {
+  if (scope === 'all' || !key) {
+    const base: JobCheckConfig = set.jobCheck ?? { command: '', intervalSec: 0, timeoutMs: 15_000 }
+    const next = { ...base }
+    if (typeof patch.command === 'string') next.command = patch.command.trim()
+    if (typeof patch.intervalSec === 'number') next.intervalSec = patch.intervalSec
+    if (typeof patch.timeoutMs === 'number') next.timeoutMs = patch.timeoutMs
+
+    return { ...set, jobCheck: next }
+  }
+  const own: Partial<JobCheckConfig> = { ...(set.jobCheckByProject?.[key] ?? {}) }
+  for (const k of ['command', 'intervalSec', 'timeoutMs'] as const) {
+    if (!(k in patch)) continue
+    const v = patch[k]
+    if (v === undefined || (k === 'command' && typeof v === 'string' && !v.trim())) delete own[k]
+    else if (k === 'command') own.command = String(v).trim()
+    else own[k] = Number(v)
+  }
+  const all = { ...(set.jobCheckByProject ?? {}) }
+  if (Object.keys(own).length) all[key] = own
+  else delete all[key]
+
+  return { ...set, jobCheckByProject: all }
+}
+
+/** Where the job check in force comes from: this project's override, the default for all projects, or nowhere (off). */
+export const jobCheckSource = (set: Settings, key: string): 'project' | 'all' | 'off' => {
+  const own = key ? set.jobCheckByProject?.[key] : undefined
+  if (own?.command !== undefined) return own.command.trim() ? 'project' : 'off'
+
+  return set.jobCheck?.command?.trim() ? 'all' : 'off'
+}

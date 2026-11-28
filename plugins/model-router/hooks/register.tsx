@@ -2,7 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Hook, ModelUsage, Register } from 'claude-code'
 
-import type { CostView, Effort, EffortSwitch, HelperChoice, HelperPick, HelperState, HelperTotals, HelperUsage, HistoryEntry, Lifetime, ModelNews, ModelNote, ModelsReport, PersistedPlan, PlanNode, PlanSummary, Proposal, Rung, Settings, Step, StepDraft, StepKnown, Tier, Totals, Usage, Verdict, Where } from '../types'
+import type { CostView, Effort, EffortSwitch, HelperChoice, HelperPick, HelperState, HelperTotals, HelperUsage, HistoryEntry, JobStatus, Lifetime, ModelNews, ModelNote, ModelsReport, PersistedPlan, PlanNode, PlanSummary, Proposal, Rung, Settings, Step, StepDraft, StepKnown, Tier, Totals, Usage, Verdict, Where } from '../types'
 import {
   EMPTY_HELPER,
   EMPTY_USAGE,
@@ -143,7 +143,8 @@ import {
 import { CHECK_TIMEOUT_MS, UPDATING_URL, afterCheck, changelogUrl, dueForCheck, guideUrl, isDevInstall, isNewer, manifestUrl, updateRequest, versionOfManifest } from './update'
 import type { UpdateState } from './update'
 import { TAGS, checkNote, findNote, mergeNotes, normId, parseNotesFile } from './notes'
-import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, isGated, mergeLinks, mergePersistedSteps, normPlanName, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps } from './plans'
+import { activeJobIds, asDeps, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, isBlocked, isGated, jobCheckSource, jobCommandFor, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
+import type { JobScope } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
 import type { Check, HelperAdvice, HelperMode, Learned, Suggestion } from './logic'
@@ -214,6 +215,11 @@ const planRevision = atom({ plugin: 'model-router', key: 'planRevision' } as con
 const openPlans = atom({ plugin: 'model-router', key: 'openPlans' } as const, [])
 const showPlans = atom({ plugin: 'model-router', key: 'showPlans' } as const, false)
 const jobHealth = atom({ plugin: 'model-router', key: 'jobHealth' } as const, { jobs: {} })
+// Settings → Cluster jobs (O15): the scope being edited ('' = the one in force), the Test button's result, and whether
+// /router jobs asked for the group (it is shown then even with no jobs and nothing set).
+const jobScope = atom({ plugin: 'model-router', key: 'jobScope' } as const, '')
+const jobTest = atom({ plugin: 'model-router', key: 'jobTest' } as const, { running: false, ok: false, text: '', ran: '' })
+const jobsAsked = atom({ plugin: 'model-router', key: 'jobsAsked' } as const, false)
 const projectInfo = { key: '', root: '' }
 let jobCheckBusy = false
 
@@ -996,6 +1002,19 @@ async function discoverProjectPlans($: EngineInterface) {
   }
 }
 
+/** Runs a job check command on a batch of ids: the parsed states, or the first line of what went wrong. Never throws. */
+async function execJobCommand($: EngineInterface, command: string, ids: readonly string[], timeoutMs: number): Promise<{ ok: boolean; jobs?: Record<string, JobStatus>; error?: string; cmd: string }> {
+  const cmd = jobCommandFor(command, ids)
+  try {
+    const r = await $.process.run(['sh', '-c', cmd], { timeoutMs })
+    if (r.exitCode !== 0) return { ok: false, error: firstLine(r.stderr || r.stdout || `exit ${r.exitCode}`), cmd }
+
+    return { ok: true, jobs: parseJobOutput(r.stdout, ids), cmd }
+  } catch (err) {
+    return { ok: false, error: firstLine(String(err)), cmd }
+  }
+}
+
 /** Runs the configured cluster job health check (batched across active job ids). */
 async function runJobCheck($: EngineInterface, force = false): Promise<{ ran: boolean; text: string }> {
   const set = await read($, settings)
@@ -1012,32 +1031,36 @@ async function runJobCheck($: EngineInterface, force = false): Promise<{ ran: bo
   if (jobCheckBusy) return { ran: false, text: 'Job health check already running.' }
   jobCheckBusy = true
   try {
-    const joined = ids.join(',')
-    const cmd = cfg.command.includes('{ids}') ? cfg.command.replace(/\{ids\}/g, joined) : `${cfg.command} ${joined}`
-    const r = await $.process.run(['sh', '-c', cmd], { timeoutMs: cfg.timeoutMs })
+    const r = await execJobCommand($, cfg.command, ids, cfg.timeoutMs)
     const checkedAt = new Date().toISOString()
-    if (r.exitCode !== 0) {
-      const err = firstLine(r.stderr || r.stdout || `exit ${r.exitCode}`)
-      const next = { ...prev, checkedAt, stale: true, error: err }
+    if (!r.ok) {
+      const next = { ...prev, checkedAt, stale: true, error: r.error }
       await update($, jobHealth, () => next)
-      await logEvent($, 'job-check-error', { ids: ids.length, error: err })
+      await logEvent($, 'job-check-error', { ids: ids.length, error: r.error })
       return { ran: true, text: formatJobSummary(next, ids) }
     }
-    const parsed = parseJobOutput(r.stdout, ids)
-    const next = { checkedAt, stale: false, error: undefined, jobs: { ...prev.jobs, ...parsed } }
+    const next = { checkedAt, stale: false, error: undefined, jobs: { ...prev.jobs, ...r.jobs } }
     await update($, jobHealth, () => next)
     await logEvent($, 'job-check', { ids: ids.length })
-    return { ran: true, text: formatJobSummary(next, ids) }
-  } catch (err) {
-    const checkedAt = new Date().toISOString()
-    const msg = firstLine(String(err))
-    const next = { ...prev, checkedAt, stale: true, error: msg }
-    await update($, jobHealth, () => next)
-    await logEvent($, 'job-check-error', { ids: ids.length, error: msg })
     return { ran: true, text: formatJobSummary(next, ids) }
   } finally {
     jobCheckBusy = false
   }
+}
+
+/** Settings → Cluster jobs → Test (O15): runs the command in force on the plan's job ids or ids typed, and shows what came back. */
+async function testJobCheck($: EngineInterface, typed?: string) {
+  const cfg = effectiveJobCheck(await read($, settings), projectInfo.key)
+  const ids = typed !== undefined ? parseJobIds(typed) : activeJobIds(await read($, steps))
+  if (!cfg.command.trim()) return void (await update($, jobTest, () => ({ running: false, ok: false, text: 'No command set yet: type one above and Save.', ran: '' })))
+  if (ids.length === 0) return void (await update($, jobTest, () => ({ running: false, ok: false, text: 'No job ids to test: type one or more (e.g. 482910).', ran: '' })))
+  await update($, jobTest, () => ({ running: true, ok: false, text: `Testing ${ids.length} job${ids.length === 1 ? '' : 's'}…`, ran: '' }))
+  const r = await execJobCommand($, cfg.command, ids, cfg.timeoutMs)
+  const text = r.ok
+    ? `✓ ${ids.map(id => { const j = r.jobs![id]!; return `${id} ${j.state}${j.elapsed ? ` ${j.elapsed}` : ''}` }).join(' · ')}`
+    : `✗ ${r.error}`
+  await update($, jobTest, () => ({ running: false, ok: r.ok, text, ran: r.cmd }))
+  await logEvent($, 'job-check-test', { ids: ids.length, ok: r.ok })
 }
 
 /**
@@ -2560,6 +2583,13 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const jobsState = await read($, jobHealth)
   const jobIds = activeJobIds(list)
   const jobCheckCfg = effectiveJobCheck(set, projectInfo.key)
+  const jobSource = jobCheckSource(set, projectInfo.key)
+  const jobTestState = await read($, jobTest)
+  const pickedScope = await read($, jobScope)
+  const scope: JobScope = pickedScope === 'all' || pickedScope === 'project' ? pickedScope : jobSource === 'all' ? 'all' : 'project'
+  // Cluster jobs shows in Settings once it can matter: a plan with job ids, something set, or /router jobs asked for it.
+  const jobsGroupShown =
+    jobIds.length > 0 || jobSource !== 'off' || !!set.jobCheck?.command?.trim() || Object.keys(set.jobCheckByProject ?? {}).length > 0 || (await read($, jobsAsked))
 
   // Groups are the sum of their parts: counted once, through the parts.
   const work = leavesOf(list)
@@ -2660,6 +2690,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     prices: set.models.length > 0 || models.some(priceDiffers),
     skills: Object.keys(set.skills).length > 0,
     diagnostics: differs.log || differs.herdrView || differs.updateCheck,
+    jobs: !!set.jobCheck?.command?.trim() || Object.keys(set.jobCheckByProject ?? {}).length > 0,
     advanced: differs.hereEffort || (set.hereEffort.enabled && differs.hereLimit) || TIER_ORDER.some(t => tierDiffers(t).scope),
   }
   const preset = presetOf(set)
@@ -4431,6 +4462,98 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
           ) : null,
         ])}
 
+        {jobsGroupShown &&
+          settingsGroup(
+            'jobs',
+            'Cluster jobs',
+            jobSource === 'off' ? 'checks off' : `${jobSource === 'project' ? 'this project' : 'all projects'} · ${jobCheckCfg.intervalSec > 0 ? `every ${Math.round(jobCheckCfg.intervalSec / 60)} min` : 'on demand'}`,
+            { custom: groupDiffers.jobs },
+            () => {
+              const own = scope === 'project' ? set.jobCheckByProject?.[projectInfo.key] : set.jobCheck
+              const shownCmd = own?.command ?? ''
+              const every = own?.intervalSec ?? jobCheckCfg.intervalSec
+              const timeout = own?.timeoutMs ?? jobCheckCfg.timeoutMs
+              const everyOpts = [0, 300, 600, 1800, 3600]
+              const timeoutOpts = [5000, 15_000, 30_000, 60_000]
+              const edit = (patch: Parameters<typeof withJobCheck>[3]) => void editSettings($, x => withJobCheck(x, scope, projectInfo.key, patch))
+              const projectName = projectInfo.key.replace(/-[0-9a-f]{8}$/, '') || 'this project'
+
+              return [
+                <Text key="jobs-help" dimColor size="footnote" wrap="wrap">
+                  Checks the jobs named in plan steps' links with one command for all of them: on demand (↻ Jobs), or every few minutes while jobs run.
+                </Text>,
+                settingRow(
+                  'jobs-scope',
+                  'Applies to',
+                  scope === 'project' ? `Only ${projectName} (all its worktrees); empty fields use the default for all projects.` : 'Every project without its own setting.',
+                  pick('jobs-scope', scope, [
+                    { value: 'project', label: `This project (${projectName})` },
+                    { value: 'all', label: 'All projects' },
+                  ], v => void update($, jobScope, () => v)),
+                ),
+                settingRow(
+                  'jobs-command',
+                  'Command',
+                  '{ids} becomes the job ids, comma-separated (at the end without it). Empty turns checks off.',
+                  null,
+                  !!shownCmd,
+                  Input ? (
+                    <Input
+                      key="jobs-command"
+                      value={shownCmd}
+                      placeholder={`ssh cluster "squeue -h -j {ids} -o '%i %T %M %R'"`}
+                      submitLabel="Save"
+                      onSubmit={v => edit({ command: v })}
+                    />
+                  ) : (
+                    <Text key="jobs-command-text" mono size="footnote" wrap="wrap">{shownCmd || 'none'}</Text>
+                  ),
+                ),
+                <Text key="jobs-now" dimColor size="footnote" wrap="wrap">
+                  {jobSource === 'off'
+                    ? 'Now: off for this project.'
+                    : `Now: ${jobCheckCfg.command} (${jobSource === 'project' ? 'this project' : 'all projects'})`}
+                </Text>,
+                settingRow(
+                  'jobs-every',
+                  'Check every',
+                  'Only while the plan has jobs that have not ended; off means only ↻ Jobs.',
+                  pick(
+                    'jobs-every',
+                    String(every),
+                    [...new Set([...everyOpts, every])].sort((a, b) => a - b).map(n => ({ value: String(n), label: n === 0 ? 'off' : n % 60 ? `${n} s` : `${n / 60} min` })),
+                    v => edit({ intervalSec: Number(v) }),
+                  ),
+                ),
+                settingRow(
+                  'jobs-timeout',
+                  'Give up after',
+                  'A check that takes longer counts as failed.',
+                  pick(
+                    'jobs-timeout',
+                    String(timeout),
+                    [...new Set([...timeoutOpts, timeout])].sort((a, b) => a - b).map(n => ({ value: String(n), label: `${Math.round(n / 1000)} s` })),
+                    v => edit({ timeoutMs: Number(v) }),
+                  ),
+                ),
+                <Box key="jobs-test-row" flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+                  {jobIds.length > 0 ? (
+                    <Button key="jobs-test" onPress={() => (jobTestState.running ? undefined : testJobCheck($))}>
+                      {`Test on the plan's ${jobIds.length} job${jobIds.length === 1 ? '' : 's'}`}
+                    </Button>
+                  ) : null}
+                  {Input ? <Input key="jobs-test-ids" placeholder="Job ids to test, e.g. 482910 482911" submitLabel="Test" onSubmit={v => testJobCheck($, v)} /> : null}
+                </Box>,
+                jobTestState.text ? (
+                  <Text key="jobs-test-result" color={jobTestState.running ? undefined : jobTestState.ok ? 'success' : 'error'} size="footnote" wrap="wrap">
+                    {jobTestState.text}
+                  </Text>
+                ) : null,
+                jobTestState.ran ? <Text key="jobs-test-ran" dimColor size="footnote" wrap="wrap">{`Ran: ${jobTestState.ran}`}</Text> : null,
+              ]
+            },
+          )}
+
         {settingsGroup('diagnostics', 'Diagnostics', `log ${set.log ? 'on' : 'off'} · Herdr view ${set.herdrView ? 'on' : 'off'}`, { custom: groupDiffers.diagnostics }, () => [
           switchRow('log', 'Keep a log', 'One file a day in ~/.config/model-router/log/, kept 14 days; no prompts or contents.', set.log, () => void editSettings($, s => ({ ...s, log: !s.log })), differs.log),
           reportRow('settings-report'),
@@ -4778,7 +4901,7 @@ export const register: Register = on => {
     if (chat.helper.steps === 0 && chat.helper.usage.length === 0 && (moved.steps > 0 || moved.usage.length > 0)) {
       await update($, chatTotals, t => ({ ...t, helper: moved }))
     }
-    await $.command.register({ name: 'router', description: 'Show the model-router pane; help: first steps; report: write a diagnostics report; update [dismiss]: check for a newer version' })
+    await $.command.register({ name: 'router', description: 'Show the model-router pane; help: first steps; report: write a diagnostics report; update [dismiss]: check for a newer version; jobs: cluster job checks; plans: saved plans' })
     setHelperConfig(undefined)
     planToolHelpers = undefined
     modelsBackground = false
@@ -4803,6 +4926,21 @@ export const register: Register = on => {
       const path = await writeReport($)
 
       return { text: path ? `Model router report written: ${path}. Send this file.` : `Model router report not written: ${await read($, reportNote)}` }
+    }
+    if (arg === 'jobs') {
+      await update($, jobsAsked, () => true)
+      await update($, showSettings, () => true)
+      await editSettings($, s => (s.openGroups.includes('jobs') ? s : { ...s, openGroups: [...s.openGroups, 'jobs'] }))
+      await $.ui.open({ id: PANE, title: 'Model router' })
+      const set = await read($, settings)
+      const cfg = effectiveJobCheck(set, projectInfo.key)
+      const src = jobCheckSource(set, projectInfo.key)
+      const now =
+        src === 'off'
+          ? 'Cluster job checks are off for this project.'
+          : `Cluster job checks (${src === 'project' ? 'this project' : 'all projects'}): ${cfg.command} · ${cfg.intervalSec > 0 ? `every ${Math.round(cfg.intervalSec / 60)} min` : 'on demand only'}.`
+
+      return { text: `${now}\nChange and test it in the pane: Settings → Cluster jobs (opened).` }
     }
     if (arg === 'plans') {
       const all = await listProjectPlans($)

@@ -5352,3 +5352,82 @@ test('O13 gates: tool gateApproved requires approvedBy quote, shows it in detail
   expect(allowed.deny).toBeUndefined()
   expect(allowed.result).toBeTruthy()
 })
+
+// --- O15: cluster job checks set and tested in the pane ---
+
+/** Picks a value on a desktop picker (a Select there). */
+const pickOption = (pane: Mounted, key: string, value: string) => (pane as unknown as { select: (q: never) => Promise<unknown> }).select({ key, value } as never)
+
+test('O15 Settings → Cluster jobs: shown with job ids, sets this project or all projects, interval and timeout, and Test runs it', async ($, on) => {
+  const ran: string[] = []
+  const projKey = projectKeyOf('default')
+  const { store } = await boot($, on, [], [], new Map(), () => {
+    on('process.run', (_, e) => {
+      const argv = (e as { argv: string[] }).argv
+      ran.push(argv.join(' '))
+      if (argv.join(' ').includes('broken')) return { value: { exitCode: 255, stdout: '', stderr: 'ssh: connect to host cluster port 22: Operation timed out' } }
+      return { value: { exitCode: 0, stdout: '482910 RUNNING 12:34 node01\n', stderr: '' } }
+    })
+  })
+  const text = (re: RegExp) => ({ type: 'Text', text: re }) as never
+  // No jobs and nothing set: the group is not there (fresh Settings stay at 12 controls).
+  let pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  expect(await pane.find({ type: 'Button', key: 'group:jobs' } as never)).toBeFalsy()
+  await pane.unmount()
+
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910', '482911'] } }] } as never)
+  pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  if (!(await pane.find({ type: 'Button', key: 'settings-done' } as never))) await pressPick(pane, 'settings')
+  expect((await pane.find({ type: 'Button', key: 'group:jobs' } as never)) as unknown).toBeTruthy()
+  expect(await pane.find(text(/^checks off$/))).toBeTruthy()
+  await pane.press({ key: 'group:jobs' })
+  // This project by default: the command goes to jobCheckByProject[projectKey], not the global default.
+  await pane.input({ key: 'jobs-command', text: `ssh cluster "squeue -h -j {ids} -o '%i %T %M %R'"` })
+  let set = store.get('settings') as { jobCheck: { command: string }; jobCheckByProject: Record<string, { command?: string; intervalSec?: number; timeoutMs?: number }> }
+  expect(set.jobCheckByProject[projKey]?.command).toBe(`ssh cluster "squeue -h -j {ids} -o '%i %T %M %R'"`)
+  expect(set.jobCheck.command).toBe('')
+  expect(await pane.find(text(/^Now: ssh cluster .*\(this project\)$/))).toBeTruthy()
+  await pickOption(pane, 'jobs-every', '600')
+  await pickOption(pane, 'jobs-timeout', '30000')
+  set = store.get('settings') as typeof set
+  expect(set.jobCheckByProject[projKey]).toEqual({ command: `ssh cluster "squeue -h -j {ids} -o '%i %T %M %R'"`, intervalSec: 600, timeoutMs: 30_000 })
+  // Test on the plan's jobs: one command with both ids, the states beside the button.
+  await pane.press({ key: 'jobs-test' })
+  expect(ran.filter(r => r.includes('squeue')).length).toBe(1)
+  expect(ran.at(-1)).toContain('482910,482911')
+  expect(await pane.find(text(/^✓ 482910 RUNNING 12:34 · 482911 GONE$/))).toBeTruthy()
+  // Ids typed by hand; a bad id is dropped.
+  await pane.input({ key: 'jobs-test-ids', text: '482999, bad;id' })
+  expect(ran.at(-1)).toContain('482999')
+  expect(ran.at(-1)).not.toContain('bad;id')
+  // All projects: the default, kept apart from this project's override.
+  await pickOption(pane, 'jobs-scope', 'all')
+  await pane.input({ key: 'jobs-command', text: 'broken {ids}' })
+  set = store.get('settings') as typeof set
+  expect(set.jobCheck.command).toBe('broken {ids}')
+  expect(set.jobCheckByProject[projKey]?.command).toContain('squeue')
+  // Emptying this project's command falls back to the default for all projects; Test shows the error.
+  await pickOption(pane, 'jobs-scope', 'project')
+  await pane.input({ key: 'jobs-command', text: '' })
+  set = store.get('settings') as typeof set
+  expect(set.jobCheckByProject[projKey]?.command).toBeUndefined()
+  expect(await pane.find(text(/^Now: broken \{ids\} \(all projects\)$/))).toBeTruthy()
+  await pane.press({ key: 'jobs-test' })
+  expect(await pane.find(text(/^✗ ssh: connect to host cluster port 22: Operation timed out$/))).toBeTruthy()
+  await pane.unmount()
+  // The plan tool's check uses what the pane set.
+  const res = (await $.tool.call({ tool: PLAN, checkJobs: true } as never)) as { result: string }
+  expect(res.result).toContain('stale')
+})
+
+test('O15 /router jobs says what is set and opens Settings → Cluster jobs, even with no jobs in the plan', async ($, on) => {
+  await boot($, on, [])
+  const said = String(((await $.command.run({ command: 'router', args: 'jobs' } as never)) as { text: string }).text)
+  expect(said).toContain('off for this project')
+  expect(said).toContain('Settings → Cluster jobs')
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' } as never)
+  expect(await pane.find({ key: 'group-body:jobs' } as never)).toBeTruthy()
+  expect(await pane.find({ key: 'jobs-command' } as never)).toBeTruthy()
+  await pane.unmount()
+})
