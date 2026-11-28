@@ -1245,6 +1245,14 @@ async function openJobSettings($: EngineInterface) {
   await update($, jobsAsked, () => true)
   await update($, showSettings, () => true)
   await editSettings($, s => (s.openGroups.includes('jobs') ? s : { ...s, openGroups: [...s.openGroups, 'jobs'] }))
+  // The group sits below the others: bring it to the top of the pane.
+  void (async () => {
+    for (const wait of [100, 400]) {
+      await $.clock.sleep(wait).catch(() => undefined)
+      const r = (await $.ui.scroll({ to: { key: 'group:jobs' }, in: PANE, block: 'start' } as never).catch(err => ({ deny: String(err) }))) as { deny?: string } | undefined
+      if (!r?.deny) return
+    }
+  })()
 }
 
 /** Settings → Cluster jobs → Test (O15): runs the command in force on the plan's job ids or ids typed, and shows what came back. */
@@ -3466,7 +3474,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
         </Box>
       ) : null,
       live && s.gate && !s.gateApproved && Input ? (
-        <Input key={`gate-prompt:${s.id}`} value={typeof s.gate === 'string' ? s.gate : ''} placeholder="What to check before it starts (optional)" submitLabel="Save" onSubmit={v => setGateByPerson($, s.id, v)} />
+        <Input key={`gate-prompt:${s.id}`} label="Check first" value={typeof s.gate === 'string' ? s.gate : ''} placeholder="what to check before it starts (optional)" submitLabel="Save" onSubmit={v => setGateByPerson($, s.id, v)} />
       ) : null,
       L.branch ? copyRow('branch', 'Branch', L.branch) : null,
       L.worktree ? copyRow('worktree', 'Worktree', L.worktree) : null,
@@ -3667,7 +3675,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                   const st = jobsState.jobs[id]
                   return (
                     <Text key={`ljob1:${s.id}:${id}`} color={st?.bad ? 'error' : undefined} dimColor={!st?.bad} size="footnote" wrap="wrap">
-                      {`Job ${id}: ${st ? `${st.state}${st.elapsed ? ` ${st.elapsed}` : ''}${st.reason ? ` (${st.reason})` : ''}` : 'not checked'}${linkSource(s, 'jobs', id) ? ` ← ${linkSource(s, 'jobs', id)}` : ''}`}
+                      {`Job ${id}: ${st ? `${st.state}${st.elapsed ? ` ${st.elapsed}` : ''}${st.reason ? (st.reason.startsWith('(') ? ` ${st.reason}` : ` (${st.reason})`) : ''}` : 'not checked'}${linkSource(s, 'jobs', id) ? ` ← ${linkSource(s, 'jobs', id)}` : ''}`}
                     </Text>
                   )
                 })}
@@ -5349,8 +5357,8 @@ export const register: Register = on => {
       return { text: path ? `Model router report written: ${path}. Send this file.` : `Model router report not written: ${await read($, reportNote)}` }
     }
     if (arg === 'jobs') {
-      await openJobSettings($)
       await $.ui.open({ id: PANE, title: 'Model router' })
+      await openJobSettings($)
       const set = await read($, settings)
       const cfg = effectiveJobCheck(set, projectInfo.key)
       const src = jobCheckSource(set, projectInfo.key)
