@@ -272,10 +272,31 @@ async function logDir($: EngineInterface) {
  * their names. Found once per module load.
  */
 let accountTagCache: string | undefined
+
+/**
+ * A helper chat: Claude Code started by herdr-delegate for a lead, working to a brief (MODEL_ROUTER_HELPER set, 0.45).
+ * There the router keeps no plan: it loads none of the project's saved plans, saves none, takes no links from <hc>
+ * messages and sends no planning rules; subagents are still routed. Found at each session start.
+ */
+let helperChat = false
+const isHelperChat = async ($: EngineInterface) => {
+  try {
+    const v = ((await $.env.get('MODEL_ROUTER_HELPER')) ?? '').trim()
+
+    return v !== '' && v !== '0' && v.toLowerCase() !== 'false'
+  } catch {
+    return false
+  }
+}
 async function accountTag($: EngineInterface): Promise<string> {
   if (accountTagCache !== undefined) return accountTagCache
-  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
-  accountTagCache = accountTagOf(await $.env.get('CLAUDE_CONFIG_DIR'), home?.replace(/[\\/]+$/, ''))
+  try {
+    const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
+    accountTagCache = accountTagOf(await $.env.get('CLAUDE_CONFIG_DIR'), home?.replace(/[\\/]+$/, ''))
+  } catch {
+    // No environment to read: the default account's names.
+    accountTagCache = ''
+  }
 
   return accountTagCache
 }
@@ -1071,6 +1092,8 @@ async function resolveProject($: EngineInterface, cwd?: string) {
 }
 
 async function plansDir($: EngineInterface) {
+  // A helper chat never reads or writes the project's plans: they are the lead's.
+  if (helperChat) return undefined
   try {
     const base = await configBase($)
     if (!base) return undefined
@@ -2876,6 +2899,8 @@ ${tiers}
   }`
 }
 
+/** What a helper chat is told in place of the rules (0.45). */
+const HELPER_CHAT_NOTE = 'Model router: this chat is a helper working to a brief from a lead (MODEL_ROUTER_HELPER is set), so the router keeps no plan here and loads none of the project\'s saved plans. Do not call the plan tool; just do the brief.'
 const REMINDER = `Model router: "Always plan" is on. Before any tool call for this message, call ${PLAN_TOOL} with the steps (one step is fine), unless the current approved plan already covers it. Answer without a plan only if no tools are needed.`
 
 const usageOf = (u: ModelUsage): Usage => ({
@@ -5537,6 +5562,7 @@ export const register: Register = on => {
     loading = undefined
     loggedHealth = ''
     accountTagCache = undefined
+    helperChat = await isHelperChat($)
     surfaceNow = e.surface ?? undefined
     await ready($)
     await logEvent($, 'start', { version: VERSION, surface: surfaceNow, model: (await read($, main)).model })
@@ -6087,7 +6113,7 @@ export const register: Register = on => {
     await syncActivePlan($)
     // Passive link capture from Herdr <hc from="tXX"> helper messages (O13).
     const turnText = (e as { text?: unknown }).text
-    if (typeof turnText === 'string' && turnText.includes('<hc ')) {
+    if (!helperChat && typeof turnText === 'string' && turnText.includes('<hc ')) {
       const hit = extractHcLinks(turnText, await read($, steps))
       if (hit?.changed) {
         await editStep($, hit.stepId, s => ({ ...s, links: hit.links, linkFrom: capturedFields(s.links, hit.links, hit.from, s.linkFrom) }))
@@ -6105,7 +6131,9 @@ export const register: Register = on => {
     const how = await read($, delivery)
     const set = await read($, settings)
     const script = (await read($, helperCfg)).script
-    if (!how.inChat) extra.push(policy(set, await read($, ruleKinds), script))
+    // A helper chat works to its brief, which says not to plan: no rules (a one-line note says why, once).
+    if (!how.inChat && !helperChat) extra.push(policy(set, await read($, ruleKinds), script))
+    if (!how.inChat && helperChat) extra.push(HELPER_CHAT_NOTE)
     const list = await read($, steps)
     const replan = how.planDue && list.length > 0
     if (replan) {
@@ -6113,7 +6141,7 @@ export const register: Register = on => {
         `Model router: the conversation was summarized. The current plan (${await read($, planStatus)}), from the router's own record:\n${planText(list, set, undefined, await learnedOf($))}`,
       )
     }
-    if (await read($, alwaysPlan)) extra.push(REMINDER)
+    if ((await read($, alwaysPlan)) && !helperChat) extra.push(REMINDER)
     // A step the user changed since the agent last knew it: one note, the final value.
     const changes = replan ? [] : await stepChanges($)
     const pending = await read($, notes)
@@ -6177,7 +6205,7 @@ export const register: Register = on => {
       await update($, policySent, () => ({ model, sentAt: new Date().toISOString() }))
       await refreshStatus($)
     }
-    if (!isSystem) return composed
+    if (!isSystem || helperChat) return composed
 
     // Only the settings shape this text, so it stays stable and the prompt cache holds.
     return {

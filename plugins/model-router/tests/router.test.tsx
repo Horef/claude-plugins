@@ -6365,3 +6365,44 @@ test('0.45 a hand edit that is not valid JSON is kept as .unreadable before the 
   expect((store.get('settings') as { openPane: boolean }).openPane).toBe(true)
   await pane.unmount()
 })
+
+const leadPlanFiles = () => {
+  const files = new Map<string, string>()
+  const saved = {
+    version: 1, name: 'lead', project: 'default', status: 'open', createdAt: '2026-11-28T08:00:00Z', updatedAt: '2026-11-28T09:00:00Z', revision: 2, planStatus: 'approved',
+    steps: [{ id: 's1', title: 'Lead step', tier: 'deep', where: 'helper', status: 'running', usage: EMPTY_USAGE, cost: 0, mainCost: 0, reruns: 0, links: { helper: 't21' } }],
+  }
+  const path = `${HOME}/.config/model-router/plans/${projectKeyOf('default')}/lead.json`
+  files.set(path, JSON.stringify(saved))
+  const listed: string[] = []
+  const setup = (on: Parameters<TestBody>[1]) => () => {
+    on('fs.list', (_, e) => {
+      const dir = (e as { path: string }).path
+      listed.push(dir)
+      const prefix = dir.endsWith('/') ? dir : `${dir}/`
+      return { value: [...files.keys()].filter(k => k.startsWith(prefix) && !k.slice(prefix.length).includes('/')).map(k => ({ name: k.slice(prefix.length), kind: 'file' as const })) }
+    })
+  }
+  return { files, path, text: JSON.stringify(saved), listed, setup }
+}
+
+test('0.45 a helper chat (MODEL_ROUTER_HELPER=1) loads none of the project\'s saved plans, writes none, takes no <hc> links and gets no planning rules', async ($, on) => {
+  const w = leadPlanFiles()
+  const { rows } = await boot($, on, [], [], w.files, w.setup(on), { HC_TERMINAL_ID: 'w1:t21', MODEL_ROUTER_HELPER: '1' })
+  await $.turn.start({ text: '<hc from="t19">Submitted batch job 123456 on branch feature/x for [s1]</hc>', turnId: 't0' })
+  expect(lastRow(rows)).toContain('this chat is a helper')
+  expect(lastRow(rows)).not.toContain('# Model routing')
+  expect(lastRow(rows)).not.toContain('Loaded open plan')
+  const current = (await $.tool.call({ tool: PLAN } as never)) as { result: string }
+  expect(current.result).not.toContain('Lead step')
+  expect(w.files.get(w.path)).toBe(w.text)
+  expect(w.listed.some(p => p.includes('/model-router/plans'))).toBe(false)
+})
+
+test('0.45 without MODEL_ROUTER_HELPER a chat still loads the project\'s single open plan (the lead\'s behaviour is unchanged)', async ($, on) => {
+  const w = leadPlanFiles()
+  const { rows } = await boot($, on, [], [], w.files, w.setup(on))
+  await $.turn.start({ text: 'continue', turnId: 't0' })
+  expect(lastRow(rows)).toContain('Loaded open plan')
+  expect(lastRow(rows)).toContain('# Model routing')
+})
