@@ -68,11 +68,11 @@ code, out, _ = run("account", "add", "claudeuni", "~/.claude-uni")
 tpl = tmp / "cfg" / "herdr-core" / "templates" / "claudeuni-deep.md"
 check(code == 0 and "wrote  claudeuni-deep" in out and tpl.exists(), "account add renders the three tiers", out)
 cmd = next(l for l in tpl.read_text().splitlines() if l.startswith("command: "))
-check(cmd == f"command: CLAUDE_CONFIG_DIR={home}/.claude-uni claude --model opus --effort high --permission-mode auto", "account template command", cmd)
+check(cmd == f"command: MODEL_ROUTER_HELPER=1 CLAUDE_CONFIG_DIR={home}/.claude-uni claude --model opus --effort high --permission-mode auto", "account template command (marked as a helper for model-router)", cmd)
 check(helpers.command_of("claudeuni-deep") == "claude", "command_of skips the CLAUDE_CONFIG_DIR assignment")
 _claude_cmd = "CLAUDE_CONFIG_DIR={config_dir} claude --model {model} --effort {effort} --permission-mode auto"
 main_cmd = helpers.command_for("claudemain", {"kind": "claude", "config_dir": "~/.claude", "command": _claude_cmd}, "sonnet", "high")
-check(main_cmd == "env -u CLAUDE_CONFIG_DIR claude --model sonnet --effort high --permission-mode auto",
+check(main_cmd == "MODEL_ROUTER_HELPER=1 env -u CLAUDE_CONFIG_DIR claude --model sonnet --effort high --permission-mode auto",
       "the default account (~/.claude) runs with CLAUDE_CONFIG_DIR unset, not set to ~/.claude (O23)", main_cmd)
 _tpl = tmp / "cfg" / "herdr-core" / "templates" / "zz-envtest.md"
 _tpl.write_text("---\nname: zz-envtest\ncommand: env -u CLAUDE_CONFIG_DIR claude --model sonnet\n---\n")
