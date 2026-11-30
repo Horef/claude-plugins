@@ -819,6 +819,12 @@ def settings_file(pname):
     return cfg_home() / "herdr-delegate" / f"{pname}-settings.json"
 
 
+# Set on every Claude Code helper this skill starts: model-router (0.45 and later) then knows the chat is a helper
+# working to a brief, and loads no plan of the project, saves none and sends no planning rules (a helper in the lead's
+# repo used to load the lead's open plan and write into it).
+HELPER_MARK = "MODEL_ROUTER_HELPER"
+
+
 def command_for(pname, prov, model, effort):
     config_dir = shlex.quote(written_dir(prov["config_dir"])) if prov.get("config_dir") else ""
     pattern = prov["command"]
@@ -826,6 +832,8 @@ def command_for(pname, prov, model, effort):
         # The default account (~/.claude) is the one Claude Code uses with CLAUDE_CONFIG_DIR UNSET: setting it, even to
         # ~/.claude, makes Claude Code read ~/.claude/.claude.json and another Keychain entry (first-run dialogs, login).
         pattern = pattern.replace("CLAUDE_CONFIG_DIR={config_dir}", "env -u CLAUDE_CONFIG_DIR")
+    if prov.get("kind") == "claude" and HELPER_MARK not in pattern:
+        pattern = f"{HELPER_MARK}=1 {pattern}"
     return fill(pattern, model=model, effort=effort, model_id=full_model_id(prov, model, effort),
                 settings=str(settings_file(pname)), config_dir=config_dir)
 
@@ -1435,6 +1443,8 @@ def headless_argv(pname, prov, entry, model, effort, prompt):
             unset.append(key)
         else:
             env[key] = val
+    if prov.get("kind") == "claude":
+        env.setdefault(HELPER_MARK, "1")
     return words, env, unset
 
 
