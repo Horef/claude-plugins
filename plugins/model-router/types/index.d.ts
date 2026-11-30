@@ -345,6 +345,8 @@ export type Step = {
   gateApprovedBy?: string
   /** Artifact links attached to this step: branch, worktree, helper terminal, cluster jobs, report path, RESULTS/D/PR refs (O13). */
   links?: StepLinks
+  /** When this step last changed in some chat (ms, a hybrid clock): a saved plan merges each step newest-wins (0.45). Absent on steps saved by 0.32-0.44. */
+  changedAt?: number
 }
 
 /** Artifact links attached to a plan step (O13). */
@@ -371,6 +373,10 @@ export type PersistedPlan = {
   revision: number
   planStatus: PlanStatus
   steps: Step[]
+  /** Step ids a replan removed, with when (ms): a step is dropped unless it changed after that (0.45). */
+  removed?: Record<string, number>
+  /** When `status` last changed (ms): the newest open or close wins (0.45). */
+  statusAt?: number
 }
 
 /** Summary of a persisted plan for the pane switcher and list action (O13). */
@@ -550,6 +556,8 @@ declare module 'claude-code' {
       /** Active named persistent plan in this session ('' for an ephemeral plan) and its last-known revision (O13). */
       planName: string
       planRevision: number
+      planRemoved: Record<string, number>
+      planStatusAt: number
       /** Persisted plans known for this project, for the Plans ▾ switcher (O13). */
       openPlans: PlanSummary[]
       /** The Plans ▾ drawer under the plan header is open (O13). */

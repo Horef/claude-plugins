@@ -91,11 +91,15 @@ export const validateDeps = (list: Step[]): { steps: Step[]; warnings: string[] 
     if (!s.dependsOn?.length) return s
     const bad: string[] = []
     const kept: string[] = []
+    const own: string[] = []
     for (const d of s.dependsOn) {
       if (d === s.id || !ids.has(d)) bad.push(d)
+      // A part waiting on its own group (or a group on its own part) could never start: refused as toggleDep does.
+      else if (d.startsWith(`${s.id}.`) || s.id.startsWith(`${d}.`)) own.push(d)
       else if (!kept.includes(d)) kept.push(d)
     }
     if (bad.length) warnings.push(`Step [${s.id}] ignored unknown/self dependsOn: ${bad.join(', ')}.`)
+    if (own.length) warnings.push(`Step [${s.id}] cannot wait on its own group or parts: ignored ${own.join(', ')}.`)
 
     return { ...s, dependsOn: kept.length ? kept : undefined }
   })
@@ -227,6 +231,15 @@ export const projectKeyOf = (root: string): string => {
   return `${base}-${fnv1a(clean)}`
 }
 
+/** A plan doc's tombstones, valid entries only; undefined when there are none. */
+const removedOf = (raw: unknown): Record<string, number> | undefined => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: Record<string, number> = {}
+  for (const [id, at] of Object.entries(raw as Record<string, unknown>)) if (id && typeof at === 'number' && Number.isFinite(at)) out[id] = at
+
+  return Object.keys(out).length ? out : undefined
+}
+
 export const parsePersistedPlan = (raw: string): PersistedPlan | undefined => {
   try {
     const p = JSON.parse(raw) as Partial<PersistedPlan>
@@ -243,6 +256,8 @@ export const parsePersistedPlan = (raw: string): PersistedPlan | undefined => {
       revision: typeof p.revision === 'number' && Number.isFinite(p.revision) ? p.revision : 1,
       planStatus: p.planStatus === 'pending' || p.planStatus === 'approved' ? p.planStatus : 'approved',
       steps: p.steps,
+      ...(removedOf(p.removed) ? { removed: removedOf(p.removed) } : {}),
+      ...(typeof p.statusAt === 'number' && Number.isFinite(p.statusAt) ? { statusAt: p.statusAt } : {}),
     }
   } catch {
     return undefined
@@ -261,7 +276,126 @@ export const planSummaryOf = (p: PersistedPlan): PlanSummary => {
   }
 }
 
-const STATUS_RANK: Record<Step['status'], number> = { planned: 0, running: 1, done: 2 }
+// --- Merging a saved plan with this chat's copy (0.45) ------------------------------
+//
+// Every chat that has a named plan in force holds a copy and writes the file. Each step carries `changedAt`, set when the
+// step changes in a chat (`stampChanged`, from a hybrid clock that never goes back and is moved past every stamp read
+// from the file); a merge takes, per step, the newer of the two copies, so a running or done step is never set back by
+// another chat's older copy, and a change made here is never lost to a save made elsewhere. A replan that drops a step
+// leaves a tombstone (`removed[id]`, when): the step stays gone unless a copy changed after it. A step on one side only
+// is kept (added elsewhere, or here). Steps saved by 0.32-0.44 have no stamp (0): any change made here wins over them,
+// and on a tie the file's copy wins, since it is the newer save.
+
+/** Fields that are this chat's own bookkeeping, not a change to the step: they never stamp it. */
+const UNSTAMPED = new Set(['usage', 'cost', 'mainCost', 'unpriced', 'resolvedModel', 'effortNote', 'priorOutput', 'setupHeavy', 'asked', 'helperPick', 'changedAt'])
+
+const stepSig = (s: Step): string => {
+  const r = s as unknown as Record<string, unknown>
+
+  return JSON.stringify(
+    Object.keys(r)
+      .filter(k => !UNSTAMPED.has(k) && r[k] !== undefined)
+      .sort()
+      .map(k => [k, r[k]]),
+  )
+}
+
+/** `after` with `changedAt` set to `now()` on every step that is new or changed since `before`; the others keep theirs. */
+export const stampChanged = (before: readonly Step[], after: readonly Step[], now: () => number): Step[] => {
+  const prev = new Map(before.map(s => [s.id, s]))
+
+  return after.map(s => {
+    const p = prev.get(s.id)
+    if (p && (p === s || stepSig(p) === stepSig(s))) return s.changedAt === p.changedAt ? s : { ...s, changedAt: p.changedAt }
+
+    return { ...s, changedAt: now() }
+  })
+}
+
+/** The newest stamp in a plan (steps and tombstones), so the clock can move past it. */
+export const newestStamp = (list: readonly Step[], removed?: Record<string, number>, statusAt?: number): number =>
+  Math.max(0, statusAt ?? 0, ...list.map(s => s.changedAt ?? 0), ...Object.values(removed ?? {}))
+
+const unionRemoved = (a?: Record<string, number>, b?: Record<string, number>): Record<string, number> => {
+  const out: Record<string, number> = { ...(a ?? {}) }
+  for (const [id, at] of Object.entries(b ?? {})) out[id] = Math.max(out[id] ?? 0, at)
+
+  return out
+}
+
+/**
+ * Merges the saved copy of a plan (`disk`) with this chat's (`local`): per step the newer copy (a tie goes to the file),
+ * tombstones from both sides, steps found on one side only kept unless a tombstone is newer. The cost of a step travels
+ * with the copy that counted more of it. Order: this chat's, with steps new from the file placed after the step they follow there.
+ */
+export const mergePlanSteps = (
+  disk: { steps: readonly Step[]; removed?: Record<string, number> },
+  local: { steps: readonly Step[]; removed?: Record<string, number> },
+): { steps: Step[]; removed: Record<string, number> } => {
+  const removed = unionRemoved(disk.removed, local.removed)
+  const diskById = new Map(disk.steps.map(s => [s.id, s]))
+  const localById = new Map(local.steps.map(s => [s.id, s]))
+  const order = local.steps.map(s => s.id)
+  disk.steps.forEach((s, i) => {
+    if (localById.has(s.id)) return
+    const after = disk.steps.slice(0, i).reverse().find(x => order.includes(x.id))
+    order.splice(after ? order.indexOf(after.id) + 1 : order.length, 0, s.id)
+  })
+  const steps: Step[] = []
+  for (const id of order) {
+    const d = diskById.get(id)
+    const l = localById.get(id)
+    let win = d && l ? ((l.changedAt ?? 0) > (d.changedAt ?? 0) ? l : d) : (l ?? d)!
+    if ((win.changedAt ?? 0) <= (removed[id] ?? -1)) continue
+    const other = win === l ? d : l
+    if (other && (other.cost ?? 0) > (win.cost ?? 0)) {
+      win = { ...win, usage: other.usage, cost: other.cost, mainCost: other.mainCost, unpriced: other.unpriced, priorOutput: other.priorOutput }
+    }
+    steps.push(win)
+  }
+  // A step that lives on has no tombstone left to argue with.
+  for (const s of steps) if (removed[s.id] !== undefined) delete removed[s.id]
+
+  return { steps, removed }
+}
+
+/** Two step titles say the same thing: equal once normalised, or sharing at least half their words. */
+export const titlesAlike = (a: string, b: string): boolean => {
+  const words = (t: string) => new Set(t.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 1))
+  const wa = words(a)
+  const wb = words(b)
+  if (a.trim().toLowerCase() === b.trim().toLowerCase()) return true
+  if (wa.size === 0 || wb.size === 0) return false
+  let both = 0
+  for (const w of wa) if (wb.has(w)) both += 1
+
+  return both / (wa.size + wb.size - both) >= 0.5
+}
+
+/**
+ * Whether steps posted without naming a plan revise the plan in force (its steps keep their status, edits and links, and a
+ * named plan keeps its file) or start a new plan (0.45). Ids alone cannot tell: every plan has an s1. The rule:
+ * - nothing in force, or every step of it done: a new plan (ids repeat after a finished plan);
+ * - no id shared: a new plan;
+ * - a plan with no progress and no name (all planned, never saved): sharing ids is enough, so pane edits carry over to
+ *   reworded steps, as before;
+ * - otherwise (a named plan, or one with a running or done step): a revision only when ids AND titles largely match:
+ *   at least half of the old steps' ids come back, and at least half of those keep a title alike (`titlesAlike`).
+ * A call that names the plan in force is always its revision (decided by the caller).
+ */
+export const isPlanRevision = (old: readonly Step[], posted: readonly { id: string; title: string }[], named: boolean): boolean => {
+  if (old.length === 0 || old.every(o => o.status === 'done')) return false
+  const byId = new Map(old.map(o => [o.id, o]))
+  const shared = posted.filter(p => byId.has(p.id))
+  if (shared.length === 0) return false
+  const progress = old.some(o => o.status !== 'planned')
+  if (!named && !progress) return true
+  const alike = shared.filter(p => titlesAlike(byId.get(p.id)!.title, p.title)).length
+
+  return shared.length * 2 >= old.length && alike * 2 >= shared.length
+}
+
+// --- Passive link capture from Herdr <hc from="tXX"> messages (O13) ---------------
 
 const unionArr = (a?: string[], b?: string[]): string[] | undefined => {
   const out = [...(a ?? [])]
@@ -270,116 +404,89 @@ const unionArr = (a?: string[], b?: string[]): string[] | undefined => {
   return out.length ? out : undefined
 }
 
-const mergeConcurrentLinks = (disk?: StepLinks, local?: StepLinks): StepLinks | undefined => {
-  if (!disk && !local) return undefined
-  const out: StepLinks = {
-    ...(disk?.branch || local?.branch ? { branch: local?.branch ?? disk?.branch } : {}),
-    ...(disk?.worktree || local?.worktree ? { worktree: local?.worktree ?? disk?.worktree } : {}),
-    ...(disk?.helper || local?.helper ? { helper: local?.helper ?? disk?.helper } : {}),
-    ...(disk?.report || local?.report ? { report: local?.report ?? disk?.report } : {}),
-  }
-  const jobs = unionArr(disk?.jobs, local?.jobs)
-  const refs = unionArr(disk?.refs, local?.refs)
-  if (jobs) out.jobs = jobs
-  if (refs) out.refs = refs
+const HC_MSG = /<hc\s+from="([^"]+)">([\s\S]*?)<\/hc>/g
 
-  return Object.keys(out).length ? out : undefined
+/** Words that follow "branch" in prose ("pushed the branch and opened …"), never a branch name. */
+const NOT_BRANCH = new Set(['a', 'an', 'and', 'are', 'as', 'at', 'been', 'but', 'by', 'for', 'from', 'has', 'have', 'in', 'into', 'is', 'it', 'name', 'not', 'now', 'of', 'on', 'or', 'that', 'the', 'then', 'this', 'to', 'up', 'was', 'with'])
+
+/**
+ * The branch a helper message names after the word "branch": a quoted or backticked name, or a bare token that looks
+ * like a branch (it has a "/" or "-", e.g. feat/x, fix-12) and is not a common word.
+ */
+export const branchOf = (body: string): string | undefined => {
+  for (const m of body.matchAll(/\bbranch\b[:\s]+(?:`([^`\s]+)`|"([^"\s]+)"|'([^'\s]+)'|([A-Za-z0-9._/-]+))/gi)) {
+    const quoted = m[1] ?? m[2] ?? m[3]
+    const tok = (quoted ?? m[4])?.replace(/[.,;:]+$/, '')
+    if (!tok || !/^[A-Za-z0-9._/-]+$/.test(tok) || tok.startsWith('-') || NOT_BRANCH.has(tok.toLowerCase())) continue
+    if (quoted || /[/-]/.test(tok)) return tok
+  }
+
+  return undefined
 }
 
 /**
- * Step-level merge when another session bumped `revision` on disk before this session wrote.
- * Keeps higher status progression (planned < running < done), union of links, and any gate approval.
+ * The step a message from helper `from` is about. Its own unfinished steps (links.helper) come first: one it cites by
+ * `[id]` or "step id", else its one running step, else its one unfinished step. A helper with none unfinished: a step
+ * the message cites, or (citing none) its one finished step, which then takes refs and a report but no new jobs.
  */
-export const mergePersistedSteps = (disk: readonly Step[], local: readonly Step[]): Step[] => {
-  const diskById = new Map(disk.map(s => [s.id, s]))
-  const localIds = new Set(local.map(s => s.id))
-  const merged = local.map(l => {
-    const d = diskById.get(l.id)
-    if (!d) return l
-    const dWins = STATUS_RANK[d.status] > STATUS_RANK[l.status]
-    const base = dWins ? d : l
-    const other = dWins ? l : d
+const hcTarget = (body: string, from: string, list: readonly Step[]): Step | undefined => {
+  const leaves = list.filter(s => !s.group)
+  const mine = leaves.filter(s => s.links?.helper && (s.links.helper === from || s.links.helper.startsWith(`${from} `)))
+  const live = mine.filter(s => s.status !== 'done')
+  const cited = new Set<string>()
+  for (const hit of body.matchAll(/\[([a-zA-Z0-9._-]+)\]/g)) cited.add(hit[1]!)
+  for (const hit of body.matchAll(/\bstep\s+([a-zA-Z0-9._-]+)\b/gi)) cited.add(hit[1]!)
+  const one = (xs: Step[]) => (xs.length === 1 ? xs[0] : undefined)
+  if (live.length) return one(live.filter(s => cited.has(s.id))) ?? one(live.filter(s => s.status === 'running')) ?? one(live)
 
-    return {
-      ...base,
-      gateApproved: base.gateApproved || other.gateApproved || undefined,
-      gateApprovedBy: base.gateApprovedBy ?? other.gateApprovedBy,
-      gateBy: base.gateBy === 'person' || other.gateBy === 'person' ? ('person' as const) : base.gateBy ?? other.gateBy,
-      links: mergeConcurrentLinks(d.links, l.links),
-      verdict: base.verdict ?? other.verdict,
-      why: base.why ?? other.why,
+  return one(leaves.filter(s => cited.has(s.id))) ?? (cited.size === 0 ? one(mine) : undefined)
+}
+
+export type HcHit = { stepId: string; from: string; links: StepLinks; changed: boolean }
+
+/**
+ * Best-effort extraction of artifact links from a helper's `<hc from="tXX">` messages (every block in the text, in order,
+ * each seeing what the ones before it added). Never overwrites scalar links already set; appends unique jobs and refs.
+ * The helper terminal is tied to a step (links.helper) only when the step is running or an unfinished delegated step
+ * (agent or helper), never because the message merely mentions a here step or a finished one; a finished step gets no new job ids.
+ */
+export const extractHcLinks = (text: string, list: readonly Step[]): HcHit[] => {
+  const hits: HcHit[] = []
+  let cur = [...list]
+  for (const m of text.matchAll(HC_MSG)) {
+    const from = m[1]!.trim()
+    const body = m[2]!
+    if (!from || cur.length === 0) continue
+    const target = hcTarget(body, from, cur)
+    if (!target) continue
+    const done = target.status === 'done'
+    const jobs: string[] = []
+    if (!done) {
+      for (const hit of body.matchAll(/Submitted batch job (\d{5,9})\b/gi)) if (!jobs.includes(hit[1]!)) jobs.push(hit[1]!)
+      for (const hit of body.matchAll(/\bjob[:# ]+(\d{5,9})\b/gi)) if (!jobs.includes(hit[1]!)) jobs.push(hit[1]!)
     }
-  })
-  // Preserve steps added on disk by another session
-  for (const d of disk) {
-    if (!localIds.has(d.id)) merged.push(d)
+    const refs: string[] = []
+    for (const hit of body.matchAll(/\b(R\d+|D\d+|PR#\d+)\b/g)) if (!refs.includes(hit[1]!)) refs.push(hit[1]!)
+    const repMatch = /\breport[: ]+([\w./-]+\.md)\b/i.exec(body) ?? /(\.scratch\/REPORT\.md)\b/.exec(body)
+    const report = repMatch?.[1]?.replace(/[.,;:]+$/, '')
+    const branch = branchOf(body)
+
+    const prev = target.links ?? {}
+    const next: StepLinks = { ...prev }
+    const ties = target.status === 'running' || (target.where !== 'here' && !done)
+    if (!next.helper && ties) next.helper = from
+    if (!next.branch && branch) next.branch = branch
+    if (!next.report && report) next.report = report
+    const mergedJobs = unionArr(prev.jobs, jobs)
+    if (mergedJobs) next.jobs = mergedJobs
+    const mergedRefs = unionArr(prev.refs, refs)
+    if (mergedRefs) next.refs = mergedRefs
+    const changed = JSON.stringify(prev) !== JSON.stringify(next)
+    hits.push({ stepId: target.id, from, links: next, changed })
+    if (changed) cur = cur.map(s => (s.id === target.id ? { ...s, links: next } : s))
   }
 
-  return merged
-}
-
-// --- Passive link capture from Herdr <hc from="tXX"> messages (O13) ---------------
-
-const HC_MSG = /<hc\s+from="([^"]+)">([\s\S]*?)<\/hc>/
-
-/**
- * Best-effort extraction of artifact links from a helper's `<hc from="tXX">` message.
- * Targets a unique step matching `links.helper === from` or an explicit `[stepId]` in the body.
- * Never overwrites scalar links already set by the lead; appends unique jobs and refs.
- */
-export const extractHcLinks = (
-  text: string,
-  list: readonly Step[],
-): { stepId: string; from: string; links: StepLinks; changed: boolean } | undefined => {
-  const m = HC_MSG.exec(text)
-  if (!m || list.length === 0) return undefined
-  const from = m[1]!.trim()
-  const body = m[2]!
-  if (!from) return undefined
-
-  const byHelper = list.filter(s => !s.group && s.links?.helper && (s.links.helper === from || s.links.helper.startsWith(`${from} `)))
-  let target: Step | undefined
-  if (byHelper.length === 1) {
-    target = byHelper[0]
-  } else {
-    const pool = byHelper.length > 1 ? byHelper : list.filter(s => !s.group)
-    const cited = new Set<string>()
-    for (const hit of body.matchAll(/\[([a-zA-Z0-9._-]+)\]/g)) cited.add(hit[1]!)
-    for (const hit of body.matchAll(/\bstep\s+([a-zA-Z0-9._-]+)\b/gi)) cited.add(hit[1]!)
-    const matched = pool.filter(s => cited.has(s.id))
-    if (matched.length === 1) target = matched[0]
-  }
-  if (!target) return undefined
-
-  const jobs: string[] = []
-  for (const hit of body.matchAll(/Submitted batch job (\d{5,9})\b/gi)) {
-    if (!jobs.includes(hit[1]!)) jobs.push(hit[1]!)
-  }
-  for (const hit of body.matchAll(/\bjob[:# ]+(\d{5,9})\b/gi)) {
-    if (!jobs.includes(hit[1]!)) jobs.push(hit[1]!)
-  }
-  const refs: string[] = []
-  for (const hit of body.matchAll(/\b(R\d+|D\d+|PR#\d+)\b/g)) {
-    if (!refs.includes(hit[1]!)) refs.push(hit[1]!)
-  }
-  const repMatch = /\breport[: ]+([\w./-]+\.md)\b/i.exec(body) ?? /(\.scratch\/REPORT\.md)\b/.exec(body)
-  const report = repMatch?.[1]?.replace(/[.,;:]+$/, '')
-  const brMatch = /\bbranch[: ]+([a-zA-Z0-9._/-]+)/i.exec(body)
-  const branch = brMatch?.[1]?.replace(/[.,;:]+$/, '')
-
-  const prev = target.links ?? {}
-  const next: StepLinks = { ...prev }
-  if (!next.helper) next.helper = from
-  if (!next.branch && branch) next.branch = branch
-  if (!next.report && report) next.report = report
-  const mergedJobs = unionArr(prev.jobs, jobs)
-  if (mergedJobs) next.jobs = mergedJobs
-  const mergedRefs = unionArr(prev.refs, refs)
-  if (mergedRefs) next.refs = mergedRefs
-
-  const changed = JSON.stringify(prev) !== JSON.stringify(next)
-
-  return { stepId: target.id, from, links: next, changed }
+  return hits
 }
 
 // --- Cluster job health checks (O13) ----------------------------------------------
