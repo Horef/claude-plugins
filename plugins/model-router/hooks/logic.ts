@@ -413,6 +413,10 @@ const kindTagsOf = (v: unknown): Record<string, ModelTag[]> => {
   )
 }
 
+/** `{ [key]: obj }` when obj has entries, else nothing: for optional settings maps kept out of the file while empty. */
+const nonEmpty = <K extends string, V>(key: K, obj: Record<string, V>): Partial<Record<K, Record<string, V>>> =>
+  Object.keys(obj).length ? ({ [key]: obj } as Record<K, Record<string, V>>) : {}
+
 /** Settings as stored, which may be missing parts that older versions did not have, filled from the defaults. */
 export const mergeSettings = (stored: (Partial<Settings> & { compact?: boolean }) | undefined): Settings => ({
   tiers: { ...DEFAULT_SETTINGS.tiers, ...(stored?.tiers ?? {}) },
@@ -447,6 +451,15 @@ export const mergeSettings = (stored: (Partial<Settings> & { compact?: boolean }
     timeoutMs: wholeIn(stored?.jobCheck?.timeoutMs, 1000, 120_000) ?? DEFAULT_SETTINGS.jobCheck!.timeoutMs,
   },
   jobWake: stored?.jobWake !== false,
+  // Kept out while empty, so settings written before 0.45 read back the same.
+  ...nonEmpty('jobPending', Object.fromEntries(
+    Object.entries(stored?.jobPending && typeof stored.jobPending === 'object' ? stored.jobPending : {}).flatMap(([k, v]) =>
+      v && typeof v === 'object' && typeof v.command === 'string' && v.command.trim() ? [[k, { command: v.command.trim(), ...(typeof v.at === 'string' ? { at: v.at } : {}) }]] : [],
+    ),
+  )),
+  ...nonEmpty('jobApprovedBy', Object.fromEntries(
+    Object.entries(stored?.jobApprovedBy && typeof stored.jobApprovedBy === 'object' ? stored.jobApprovedBy : {}).filter(([, v]) => typeof v === 'string' && v.trim()),
+  )),
   jobCheckByProject:
     stored?.jobCheckByProject && typeof stored.jobCheckByProject === 'object'
       ? Object.fromEntries(

@@ -143,7 +143,7 @@ import {
 import { CHECK_TIMEOUT_MS, UPDATING_URL, afterCheck, changelogUrl, dueForCheck, guideUrl, isDevInstall, isNewer, manifestUrl, updateRequest, versionOfManifest } from './update'
 import type { UpdateState } from './update'
 import { TAGS, checkNote, findNote, mergeNotes, normId, parseNotesFile } from './notes'
-import { activeJobIds, asDeps, jobConfigText, parseJobsRequest, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, gateStateText, isLeadGate, AUTO_APPROVER, isBlocked, backoffMin, endedSteps, capturedFields, isGated, isRouteError, linkSource, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
+import { activeJobIds, asDeps, jobConfigText, parseJobsRequest, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, gateStateText, isLeadGate, AUTO_APPROVER, isBlocked, backoffMin, endedSteps, capturedFields, isGated, isRouteError, linkSource, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, approvalText, everyText, jobScopeKey, pendingInForce, pendingJobs, withJobApprovedBy, withJobPending, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
 import type { JobScope, LinkField } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
@@ -1335,12 +1335,10 @@ async function runJobCheck($: EngineInterface, force = false): Promise<{ ran: bo
   const now = await nowMs($)
   if (!force) {
     if (cfg.intervalSec <= 0) return { ran: false, text: '' }
-    if (prev.routeDown) {
-      if (now < Date.parse(prev.routeDown.nextAt)) return { ran: false, text: '' }
-    } else {
-      const last = prev.checkedAt ? Date.parse(prev.checkedAt) : 0
-      if (last && now - last < cfg.intervalSec * 1000) return { ran: false, text: '' }
-    }
+    // The interval holds while the route is down too: a back-off shorter than it never checks more often (0.45).
+    const last = prev.checkedAt ? Date.parse(prev.checkedAt) : 0
+    if (last && now - last < cfg.intervalSec * 1000) return { ran: false, text: '' }
+    if (prev.routeDown && now < Date.parse(prev.routeDown.nextAt)) return { ran: false, text: '' }
   }
   if (jobCheckBusy) return { ran: false, text: 'Job health check already running.' }
   jobCheckBusy = true
@@ -1350,7 +1348,9 @@ async function runJobCheck($: EngineInterface, force = false): Promise<{ ran: bo
     if (!r.ok) {
       const route = isRouteError(r.error, r.exitCode)
       const fails = route ? (prev.routeDown?.fails ?? 0) + 1 : 0
-      const next = { ...prev, checkedAt, stale: true, error: r.error, routeDown: route ? { fails, nextAt: new Date(now + backoffMin(fails) * 60_000).toISOString() } : undefined }
+      // The next periodic try: after the back-off, or the interval when that is longer, so the line says when it really is.
+      const wait = Math.max(backoffMin(fails) * 60_000, cfg.intervalSec * 1000)
+      const next = { ...prev, checkedAt, stale: true, error: r.error, routeDown: route ? { fails, nextAt: new Date(now + wait).toISOString() } : undefined }
       await update($, jobHealth, () => next)
       await logEvent($, 'job-check-error', { ids: ids.length, error: r.error, ...(route ? { routeDown: fails } : {}) })
       const down = route ? ` · ${routeDownText(next, now)}` : ''
@@ -1424,59 +1424,144 @@ async function openJobSettings($: EngineInterface) {
   })()
 }
 
-/** Settings → Cluster jobs → Test (O15): runs the command in force on the plan's job ids or ids typed, and shows what came back. */
-async function testJobCheck($: EngineInterface, typed?: string, via?: string): Promise<{ route: boolean } | undefined> {
-  const cfg = effectiveJobCheck(await read($, settings), projectInfo.key)
+/**
+ * Settings → Cluster jobs → Test (O15): runs the command in force on the plan's job ids or ids typed, and shows what came
+ * back. Never while another check runs (one at a time, with the periodic one), and never a command that waits for the
+ * person's OK (0.45). A test leaves periodic checks and their back-off as they are.
+ */
+async function testJobCheck($: EngineInterface, typed?: string, via?: string): Promise<{ route: boolean; text: string; ran: string; raw: string }> {
+  const set = await read($, settings)
+  const cfg = effectiveJobCheck(set, projectInfo.key)
+  const say = async (text: string, ok = false, ran = '', raw = '') => {
+    await update($, jobTest, () => ({ running: false, ok, text, ran, raw }))
+    return { route: false, text, ran, raw }
+  }
+  if ((await read($, jobTest)).running) return { route: false, text: 'A test is already running: try again in a moment.', ran: '', raw: '' }
+  if (jobCheckBusy) return say('A check is running: try again in a moment.')
   const ids = typed !== undefined ? parseJobIds(typed) : activeJobIds(await read($, steps))
-  if (!cfg.command.trim()) return void (await update($, jobTest, () => ({ running: false, ok: false, text: 'No command set yet: type one above and Save.', ran: '', raw: '' })))
-  if (ids.length === 0) return void (await update($, jobTest, () => ({ running: false, ok: false, text: 'No job ids to test: type one or more (e.g. 482910).', ran: '', raw: '' })))
-  await update($, jobTest, () => ({ running: true, ok: false, text: `Testing ${ids.length} job${ids.length === 1 ? '' : 's'}…`, ran: '', raw: '' }))
-  const r = await execJobCommand($, cfg.command, ids, cfg.timeoutMs)
-  const text = r.ok
-    ? `✓ ${ids.map(id => { const j = r.jobs![id]!; return `${id} ${j.state}${j.elapsed ? ` ${j.elapsed}` : ''}` }).join(' · ')}`
-    : `✗ ${r.error}`
-  await update($, jobTest, () => ({ running: false, ok: r.ok, text, ran: r.cmd, raw: r.raw ?? '' }))
-  await logEvent($, 'job-check-test', { ids: ids.length, ok: r.ok, ...(via ? { via } : {}) })
-  return { route: !r.ok && isRouteError(r.error, r.exitCode) }
+  if (pendingInForce(set, projectInfo.key)) return say("✗ Not run: the command waits for the person's OK.")
+  if (!cfg.command.trim()) return say('No command set yet: type one above and Save.')
+  if (ids.length === 0) return say('No job ids to test: type one or more (e.g. 482910).')
+  jobCheckBusy = true
+  try {
+    await update($, jobTest, () => ({ running: true, ok: false, text: `Testing ${ids.length} job${ids.length === 1 ? '' : 's'}…`, ran: '', raw: '' }))
+    const r = await execJobCommand($, cfg.command, ids, cfg.timeoutMs)
+    const text = r.ok
+      ? `✓ ${ids.map(id => { const j = r.jobs![id]!; return `${id} ${j.state}${j.elapsed ? ` ${j.elapsed}` : ''}` }).join(' · ')}`
+      : `✗ ${r.error}`
+    await update($, jobTest, () => ({ running: false, ok: r.ok, text, ran: r.cmd, raw: r.raw ?? '' }))
+    await logEvent($, 'job-check-test', { ids: ids.length, ok: r.ok, ...(via ? { via } : {}) })
+    return { route: !r.ok && isRouteError(r.error, r.exitCode), text, ran: r.cmd, raw: r.raw ?? '' }
+  } catch (err) {
+    return say(`✗ ${firstLine(String(err))}`)
+  } finally {
+    jobCheckBusy = false
+  }
+}
+
+/**
+ * Moves a scope's waiting command into force (0.45): the person allowed it in the pane (`by` undefined), or the lead
+ * quoted their approval, or auto-approve is on. The approver is kept with the scope and said in the pane. Never throws.
+ */
+async function approvePendingJob($: EngineInterface, sk: string, by?: string): Promise<string | undefined> {
+  let cmd: string | undefined
+  try {
+    await editSettings($, s => {
+      cmd = s.jobPending?.[sk]?.command
+      if (!cmd) return s
+
+      return withJobApprovedBy(withJobCheck(s, sk === '*' ? 'all' : 'project', sk === '*' ? '' : sk, { command: cmd }), sk, by)
+    })
+    if (!cmd) return undefined
+    await update($, jobsLead, () => '')
+    await logEvent($, 'jobs-approved', { scope: sk === '*' ? 'all' : 'project', by: by === AUTO_APPROVER ? 'auto' : by ? 'chat' : 'person' })
+    await watchJobs($)
+  } catch {
+    // Settings could not be written: the command still waits.
+  }
+
+  return cmd
+}
+
+/** Settings → Cluster jobs → Discard: a command the lead set that the person does not want; it never ran. */
+async function discardPendingJob($: EngineInterface, sk: string) {
+  await editSettings($, s => withJobPending(s, sk, undefined))
+  await update($, jobsLead, () => '')
+  await logEvent($, 'jobs-discarded', { scope: sk === '*' ? 'all' : 'project' })
 }
 
 /**
  * The plan tool's `jobs` (0.43): what Settings → Cluster jobs sets, set by the lead. It writes the same settings (this
  * project's or all projects', through editSettings, so a hand edit of settings.json is read first), says in Settings that
  * the lead did, and answers with the check in force and, with `test`, what the Test button shows. Nothing changes if any
- * value is refused.
+ * value is refused. A command the lead sets runs outside Claude Code's Bash permissions, so a new or changed one waits
+ * for the person's OK (0.45) unless the lead quotes it (approvedBy) or auto-approve is on; interval, time limit, wake
+ * and clearing the command need none.
  */
 async function applyJobsRequest($: EngineInterface, raw: unknown): Promise<string> {
   const req = parseJobsRequest(raw)
   if (req.errors.length) return `Job checks not changed: ${req.errors.join(' ')}`
   const key = projectInfo.key
   const scope = req.scope === 'project' && !key ? 'all' : req.scope
+  const sk = jobScopeKey(scope, key)
+  const where = scope === 'project' ? 'this project' : 'all projects'
+  const auto = await read($, autoApprove)
+  // What happened to a command the lead sent (or the waiting one it approves with approvedBy alone).
+  const res = { outcome: 'none' as 'none' | 'same' | 'waits' | 'approved' | 'cleared' | 'nothing-waits', by: undefined as string | undefined }
   const fields = [
     ...(req.patch.command !== undefined ? ['command'] : []),
     ...(req.patch.intervalSec !== undefined ? ['interval'] : []),
     ...(req.patch.timeoutMs !== undefined ? ['time limit'] : []),
     ...(req.wake !== undefined ? ['wake switch'] : []),
   ]
-  if (fields.length) {
+  if (fields.length || req.approvedBy) {
+    const at = new Date(await nowMs($)).toISOString()
     await editSettings($, s => {
-      const next = Object.keys(req.patch).length ? withJobCheck(s, scope, key, req.patch) : s
+      const patch = { ...req.patch }
+      let next = s
+      const stored = (scope === 'all' ? s.jobCheck?.command : s.jobCheckByProject?.[key]?.command) ?? ''
+      const waiting = s.jobPending?.[sk]?.command
+      const cmd = typeof patch.command === 'string' ? patch.command : req.approvedBy ? waiting : undefined
+      if (cmd === '') res.outcome = 'cleared'
+      else if (cmd === undefined) res.outcome = req.approvedBy ? 'nothing-waits' : 'none'
+      else if (cmd === stored) {
+        // The command in force, sent again: nothing to approve, and a different one that waited is dropped.
+        delete patch.command
+        next = withJobPending(next, sk, undefined)
+        res.outcome = 'same'
+      } else if (req.approvedBy || auto) {
+        patch.command = cmd
+        res.by = req.approvedBy ?? AUTO_APPROVER
+        res.outcome = 'approved'
+      } else {
+        delete patch.command
+        next = withJobPending(next, sk, cmd, at)
+        res.outcome = 'waits'
+      }
+      next = Object.keys(patch).length ? withJobCheck(next, scope, key, patch) : next
+      if (res.outcome === 'approved') next = withJobApprovedBy(next, sk, res.by)
 
       return req.wake !== undefined ? { ...next, jobWake: req.wake } : next
     })
-    const where = scope === 'project' ? 'this project' : 'all projects'
-    await update($, jobsLead, () => `The lead ${req.patch.command === '' ? 'cleared' : 'set'} job checks for ${where} (${fields.join(', ')}). Change or clear them below.`)
-    await logEvent($, 'jobs-set', { scope, fields, via: 'lead' })
+    if (fields.length) {
+      const what = res.outcome === 'waits' ? `asked to set the command for ${where}; it waits for your OK below (${fields.join(', ')})` : `${req.patch.command === '' ? 'cleared' : 'set'} job checks for ${where} (${fields.join(', ')})`
+      await update($, jobsLead, () => `The lead ${what}. Change or clear them below.`)
+      await logEvent($, 'jobs-set', { scope, fields, via: 'lead', ...(res.outcome === 'waits' ? { waits: true } : {}) })
+    }
+    if (res.outcome === 'waits') await logEvent($, 'jobs-pending', { scope })
+    if (res.outcome === 'approved') await logEvent($, 'jobs-approved', { scope, by: res.by === AUTO_APPROVER ? 'auto' : 'chat' })
     await watchJobs($)
   }
   const lines = [jobConfigText(await read($, settings), key)]
   if (scope !== req.scope) lines.push('(This chat has no project, so this is the setting for all projects.)')
+  if (res.outcome === 'approved') lines.push(`Command for ${where} ${approvalText(res.by)}.`)
+  if (res.outcome === 'nothing-waits') lines.push(`No command waits for approval for ${where}.`)
   if (req.test !== undefined) {
-    const route = await testJobCheck($, req.test === true ? undefined : req.test.join(' '), 'lead')
-    const t = await read($, jobTest)
+    const t = await testJobCheck($, req.test === true ? undefined : req.test.join(' '), 'lead')
     lines.push(`Test: ${t.text}`)
     if (t.ran) lines.push(`Ran: ${t.ran}`)
     if (t.raw) lines.push(`First line: ${t.raw}`)
-    if (route?.route) lines.push('This counts as the route being down: periodic checks back off 5-120 min until it works.')
+    if (t.route) lines.push('The way to the cluster looks down (VPN or network). This test leaves periodic checks as they are; they back off 5-120 min on their own when they fail this way.')
   }
 
   return lines.join('\n')
@@ -2592,7 +2677,7 @@ async function registerPlanTool($: EngineInterface) {
         jobs: {
           type: 'object',
           description:
-            'Cluster job checks, as in Settings → Cluster jobs (the person sees and can undo it there). {} reads them. command: shell command, {ids} = job ids, "" = off; intervalSec: 0 = only checkJobs; timeoutMs; wake: wake the chat when a step\'s jobs end; scope: "project" (default) or "all"; test: true (the plan\'s jobs) or job ids, runs the check and returns the parsed states',
+            'Cluster job checks, as in Settings → Cluster jobs. {} reads them. command: shell command, {ids} = job ids, "" = off; a new one waits for the person\'s OK unless approvedBy quotes it; intervalSec: 0 = only checkJobs, else 60+; timeoutMs; wake: wake the chat when a step\'s jobs end; scope: "project" (default) or "all"; test: true (the plan\'s jobs) or job ids, runs the check and returns the parsed states',
           properties: {
             scope: { type: 'string', enum: ['project', 'all'] },
             command: { type: 'string' },
@@ -2600,6 +2685,7 @@ async function registerPlanTool($: EngineInterface) {
             timeoutMs: { type: 'integer', minimum: 1000, maximum: 120_000 },
             wake: { type: 'boolean' },
             test: { anyOf: [{ type: 'boolean' }, { type: 'array', items: { type: 'string' } }] },
+            approvedBy: { type: 'string', description: "Short quote of the person's approval of the command in this chat" },
           },
         },
         steps: { type: 'array', items: stepSchema(wheres, PARTS_DEPTH) },
@@ -3113,6 +3199,9 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const jobSource = jobCheckSource(set, projectInfo.key)
   const jobTestState = await read($, jobTest)
   const jobsLeadText = await read($, jobsLead)
+  // A command the lead set that waits for the person (0.45): the one that would be in force here, and all that wait.
+  const jobWaiting = pendingInForce(set, projectInfo.key)
+  const jobsWaiting = pendingJobs(set, projectInfo.key)
   const mirrorSaid = await read($, mirrorNote)
   const shareOn = await read($, shareSettings)
   const nowT = await nowMs($)
@@ -3123,7 +3212,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const scope: JobScope = pickedScope === 'all' || pickedScope === 'project' ? pickedScope : jobSource === 'all' ? 'all' : 'project'
   // Cluster jobs shows in Settings once it can matter: a plan with job ids, something set, or /router jobs asked for it.
   const jobsGroupShown =
-    jobIds.length > 0 || jobSource !== 'off' || !!set.jobCheck?.command?.trim() || Object.keys(set.jobCheckByProject ?? {}).length > 0 || !!jobsLeadText || (await read($, jobsAsked))
+    jobIds.length > 0 || jobSource !== 'off' || !!set.jobCheck?.command?.trim() || Object.keys(set.jobCheckByProject ?? {}).length > 0 || !!jobsLeadText || jobsWaiting.length > 0 || (await read($, jobsAsked))
 
   // Groups are the sum of their parts: counted once, through the parts.
   const work = leavesOf(list)
@@ -3943,6 +4032,16 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                     </Text>
                   )
                 })}
+                {jobWaiting ? (
+                  <Box key={`ljwait:${s.id}`} flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
+                    <Text key={`ljwait-text:${s.id}`} color="warning" size="footnote" wrap="wrap">
+                      {`Job check waits for your OK: ${jobWaiting.command}`}
+                    </Text>
+                    <Button key={`jobs-allow:${s.id}`} plain onPress={() => void approvePendingJob($, jobWaiting.sk)}>
+                      Allow
+                    </Button>
+                  </Box>
+                ) : null}
                 <Box flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
                   <Text key={`ljchk:${s.id}`} color={jobsState.stale ? 'warning' : undefined} dimColor={!jobsState.stale} size="footnote" wrap="wrap">
                     {jobCheckCfg.command.trim() ? jobsCheckedText(jobsState, nowT) : 'Job checks are off.'}
@@ -5143,7 +5242,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
           settingsGroup(
             'jobs',
             'Cluster jobs',
-            `${jobSource === 'off' ? 'checks off' : `${jobSource === 'project' ? 'this project' : 'all projects'} · ${jobCheckCfg.intervalSec > 0 ? `every ${Math.round(jobCheckCfg.intervalSec / 60)} min` : 'on demand'}`}${jobsLeadText ? ' · set by the lead' : ''}`,
+            `${jobSource === 'off' ? 'checks off' : `${jobSource === 'project' ? 'this project' : 'all projects'} · ${everyText(jobCheckCfg.intervalSec)}`}${jobsWaiting.length ? ' · a command waits for your OK' : ''}${jobsLeadText ? ' · set by the lead' : ''}`,
             { custom: groupDiffers.jobs },
             () => {
               const own = scope === 'project' ? set.jobCheckByProject?.[projectInfo.key] : set.jobCheck
@@ -5169,6 +5268,23 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                     {jobsLeadText}
                   </Text>
                 ) : null,
+                // 0.45: what the lead set waits here, shown in full, until the person allows or discards it; it never runs before.
+                ...jobsWaiting.map(w => (
+                  <Box key={`jobs-wait:${w.sk}`} flexDirection="column">
+                    <Text key={`jobs-wait-head:${w.sk}`} color="warning" size="footnote" wrap="wrap">
+                      {`Waits for your OK (${w.scope === 'project' ? 'this project' : 'all projects'}): the lead set this command; it has not run.`}
+                    </Text>
+                    <Text key={`jobs-wait-cmd:${w.sk}`} mono size="footnote" wrap="wrap">{w.command}</Text>
+                    <Box flexDirection="row" columnGap="sm">
+                      <Button key={`jobs-allow:${w.sk}`} onPress={() => void approvePendingJob($, w.sk)}>
+                        Allow
+                      </Button>
+                      <Button key={`jobs-discard:${w.sk}`} plain onPress={() => void discardPendingJob($, w.sk)}>
+                        Discard
+                      </Button>
+                    </Box>
+                  </Box>
+                )),
                 settingRow(
                   'jobs-scope',
                   'Applies to',
@@ -5201,6 +5317,11 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                     ? 'Now: off for this project.'
                     : `Now: ${jobCheckCfg.command} (${jobSource === 'project' ? 'this project' : 'all projects'})`}
                 </Text>,
+                jobSource !== 'off' && set.jobApprovedBy?.[jobScopeKey(jobSource, projectInfo.key)] ? (
+                  <Text key="jobs-approved-by" dimColor size="footnote" wrap="wrap">
+                    {`The command was ${approvalText(set.jobApprovedBy[jobScopeKey(jobSource, projectInfo.key)])}.`}
+                  </Text>
+                ) : null,
                 settingRow(
                   'jobs-every',
                   'Check every',
@@ -5208,7 +5329,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                   pick(
                     'jobs-every',
                     String(every),
-                    [...new Set([...everyOpts, every])].sort((a, b) => a - b).map(n => ({ value: String(n), label: n === 0 ? 'off' : n % 60 ? `${n} s` : `${n / 60} min` })),
+                    [...new Set([...everyOpts, every])].sort((a, b) => a - b).map(n => ({ value: String(n), label: n === 0 ? 'off' : everyText(n).replace(/^every /, '') })),
                     v => edit({ intervalSec: Number(v) }),
                   ),
                 ),
@@ -5625,6 +5746,8 @@ export const register: Register = (on, options) => {
     await loadHelperConfig($)
     await modelsStartup($)
     await registerPlanTool($)
+    // The plan and settings are loaded: watch its jobs again while the chat is idle (the timer was cancelled above).
+    await watchJobs($).catch(() => undefined)
     await refreshStatus($)
     if ((await read($, settings)).openPane) void $.ui.open({ id: PANE, title: 'Model router' })
     await startUpdates($)
@@ -5651,9 +5774,11 @@ export const register: Register = (on, options) => {
       const now =
         src === 'off'
           ? 'Cluster job checks are off for this project.'
-          : `Cluster job checks (${src === 'project' ? 'this project' : 'all projects'}): ${cfg.command} · ${cfg.intervalSec > 0 ? `every ${Math.round(cfg.intervalSec / 60)} min` : 'on demand only'}.`
+          : `Cluster job checks (${src === 'project' ? 'this project' : 'all projects'}): ${cfg.command} · ${everyText(cfg.intervalSec)}.`
 
-      return { text: `${now}\nChange and test it in the pane: Settings → Cluster jobs (opened).` }
+      const waits = pendingJobs(set, projectInfo.key).map(w => `A command the lead set waits for your OK (${w.scope === 'project' ? 'this project' : 'all projects'}): ${w.command}`)
+
+      return { text: [now, ...waits, `Change and test it in the pane: Settings → Cluster jobs (opened).`].join('\n') }
     }
     const plansCmd = /^plans\s+(open|close|save)(?:\s+(\S+))?$/.exec(arg)
     if (plansCmd) {
@@ -6148,7 +6273,7 @@ export const register: Register = (on, options) => {
       }
     }
     // Optional periodic cluster job health check (fire-and-forget, never blocks the turn).
-    void runJobCheck($, false)
+    void runJobCheck($, false).catch(() => undefined)
     const extra: string[] = []
     // Rules the chat no longer holds go out again. A compaction is told by session.compact, but on a Team or
     // Enterprise account Claude Code's sec-default sends that event past every person's mod: the row that
