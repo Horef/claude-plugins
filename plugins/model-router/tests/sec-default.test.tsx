@@ -66,3 +66,59 @@ test('with session.compact and prompt.compose kept from the router, the rules re
   expect(reads.length).toBe(seen)
   expect(rows.appended().length).toBe(after)
 })
+
+/** The engine around the router with neither prompt.compose nor session.compact raised, as under sec-default. */
+const world = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1]) => {
+  const store = new Map<string, unknown>([['autoApprove', true]])
+  const sets: { key: string; value: unknown }[] = []
+  on('command.register', () => ({ value: { command: 'router' } }))
+  on('tool.register', () => ({ value: { tool: PLAN } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.get', (_, e) => ({ value: store.get((e as { key: string }).key) }))
+  on('store.set', (_, e) => {
+    store.set((e as { key: string }).key, (e as { value: unknown }).value)
+    return { value: undefined }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.model', () => ({ value: 'claude-opus-5-5[1m]' }))
+  on('session.messages', () => ({ value: [] }))
+  on('ui.status', () => ({ value: undefined }))
+  on('config.set', (_, e) => {
+    sets.push(e as { key: string; value: unknown })
+    return { value: (e as { value: unknown }).value }
+  })
+  mock.session(on)
+  on('turn.start', (_, e) => ({ turnId: (e as { turnId: string }).turnId }))
+  on('turn.complete', (_, e) => ({ text: (e as { answer: string }).answer }))
+  on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'base', scope: 'shared' as const }] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  return { sets }
+}
+
+test('0.45 when prompt.compose never reaches the router in a chat\'s first turn, it switches its composeHooks option off (no notice in later chats)', async ($, on) => {
+  const { sets } = await world($, on)
+  await $.turn.start({ text: 'hello', turnId: 't1' })
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+  expect(sets).toEqual([{ key: 'model-router.composeHooks', value: false }])
+  // Once: a second turn asks nothing more.
+  await $.turn.start({ text: 'again', turnId: 't2' })
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' } as never)
+  expect(sets.length).toBe(1)
+})
+
+test('0.45 where prompt.compose does reach the router the option stays on', async ($, on) => {
+  const { sets } = await world($, on)
+  await $.turn.start({ text: 'hello', turnId: 't1' })
+  await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [PLAN, 'Agent'], outputStyle: null, traits: [] } as never)
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+  expect(sets).toEqual([])
+})
+
+test('0.45 with composeHooks off the router registers no prompt.compose hook: the system prompt is left as it is', { options: { composeHooks: false } }, async ($, on) => {
+  const { sets } = await world($, on)
+  const prompt = await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [PLAN, 'Agent'], outputStyle: null, traits: [] } as never)
+  expect(JSON.stringify(prompt)).not.toContain('model-router')
+  await $.turn.start({ text: 'hello', turnId: 't1' })
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+  expect(sets).toEqual([])
+})

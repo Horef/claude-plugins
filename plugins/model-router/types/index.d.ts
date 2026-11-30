@@ -452,6 +452,8 @@ declare module 'claude-code' {
       planStatus: PlanStatus
       autoApprove: boolean
       alwaysPlan: boolean
+      /** Whether this Claude account shares its settings with the machine's other accounts (0.45). */
+      shareSettings: boolean
       settings: Settings
       history: HistoryEntry[]
       seenSkills: string[]
@@ -547,6 +549,25 @@ declare module 'claude-code' {
       showPlans: boolean
       /** Last cluster job health check result (O13). */
       jobHealth: JobHealthState
+      /** Closed plans of this project, listed when the Plans drawer shows them (0.40). */
+      closedPlans: PlanSummary[]
+      showClosed: boolean
+      /** What the Plans drawer last did (saved, reopened, closed), said once (0.40). */
+      plansNote: string
+      /** The step whose waits or links are being edited in its details ('' none) (0.41). */
+      editingDeps: string
+      editingLinks: string
+      /** What the last change in a step's details did, for that step (0.41). */
+      stepNote: { id: string; text: string; bad: boolean }
+      /** Settings > Cluster jobs: the scope being edited ('' this project when there is one) (0.36). */
+      jobScope: string
+      /** The last Test of the job check: running, its outcome and what ran (0.36). */
+      jobTest: { running: boolean; ok: boolean; text: string; ran: string; raw: string }
+      /** What the lead changed in Cluster jobs through the plan tool (0.43), and whether the setup offer was made. */
+      jobsLead: string
+      jobsAsked: boolean
+      /** What happened to an edit of the settings file by hand, or another account's change (O15, 0.45). */
+      mirrorNote: string
     }
   }
 }
