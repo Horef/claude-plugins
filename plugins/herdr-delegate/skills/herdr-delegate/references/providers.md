@@ -29,6 +29,8 @@ Each provider has an optional `headless` command (same placeholders as `command`
 | agy | `agy --model {model_id} --mode accept-edits --settings {settings} --output-format json -p={prompt}` | accept edits; shell commands outside the settings allowlist are not approved. Attach the prompt to `-p=`: `-p` takes the next word as its prompt |
 | claude kind | `CLAUDE_CONFIG_DIR={config_dir} claude -p ... --permission-mode auto --permission-prompts none --output-format json {prompt}` | Claude's classifier decides; a prompt nobody can answer is denied. The default account runs with `CLAUDE_CONFIG_DIR` unset |
 
+Every Claude Code helper (a terminal template's `command:` and a direct-mode run alike) starts with `MODEL_ROUTER_HELPER=1` (0.16.0): model-router 0.45 and later then keeps no plan in that chat, loads none of the project's saved plans and sends no planning rules, so a helper in the lead's repo never touches the lead's plan. Templates rendered before 0.16 lack it: run `helpers.py render`.
+
 Checked 2026-11-19 with one trivial call each: Copilot (answer on stdout, stats incl. `AI Credits` on stderr) and agy (JSON with `response`). Codex and Claude were not called; Kiro could not be.
 
 ## Checked offline 2026-11-15 (this machine)
