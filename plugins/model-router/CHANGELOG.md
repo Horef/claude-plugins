@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.47.0 (2026-11-30)
+- Saved plans shared by several chats or accounts merge per step (changedAt, newest wins; removed steps remembered; each write re-reads and redoes its change on top of another chat's), so another chat's save no longer resets running or done steps, a closed plan stays closed, and a replan's removal sticks; an unrelated new plan that reuses ids s1, s2 no longer takes over the loaded plan's file (revision only when ids and titles largely match, or the plan is named); the lead cannot remove a person's gate without approvedBy; auto-approve approves a lead gate only once its Agent call went through; link capture reads every <hc> block, needs a plausible branch name, prefers the helper's unfinished step and never adds jobs to a done one; Open saves or refuses instead of dropping the plan in force; plan-file I/O never throws out of a hook; a pending plan loads pending; a part cannot wait on its own group.
+
 ## 0.46.0 (2026-11-30)
 - A job check command the lead sets (plan tool jobs) waits for the person's Allow in Settings > Cluster jobs before it ever runs (the router runs it with sh, outside Claude Code's permissions), unless auto-approve is on or the lead passes approvedBy with the person's words; job arrays and hetjobs (123_4, 123_[5-10], 777+0) read as their parent instead of gone; route-down back-off never tries sooner than the interval; idle checks resume after a chat restart; intervals 0 or 60 s and up, one formatter in pane and tool; Test no longer claims to start the back-off and waits for a running check; job ids starting with - refused.
 
