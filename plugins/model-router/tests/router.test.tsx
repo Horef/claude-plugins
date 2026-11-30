@@ -4385,7 +4385,7 @@ test('review fix 7: a started try still says so in the plan; n counts voiced tri
 })
 
 test('review fix 8: VERSION is the plugin version', () => {
-  expect(VERSION).toBe('0.45.0')
+  expect(VERSION).toBe('0.46.0')
 })
 
 // --- Verdicts asked for at the next turn (0.29.5) ---------------------------------------
