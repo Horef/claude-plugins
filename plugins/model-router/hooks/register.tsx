@@ -147,6 +147,8 @@ import { activeJobIds, asDeps, jobConfigText, parseJobsRequest, asGate, cleanLin
 import type { JobScope, LinkField } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
+import { accountTagOf, settingsFileOf, settingsFromFile } from './logic'
+import type { SettingsFile } from './logic'
 import type { Check, HelperAdvice, HelperMode, Learned, Suggestion } from './logic'
 import { buildSnapshot, chatKeyOf, newsLines, oldStateFiles, snapshotKey } from './snapshot'
 import type { RouterState } from './snapshot'
@@ -232,6 +234,8 @@ const jobsLead = atom({ plugin: 'model-router', key: 'jobsLead' } as const, '')
 const jobsAsked = atom({ plugin: 'model-router', key: 'jobsAsked' } as const, false)
 // What happened to a hand edit of settings.json (O15), said once in Settings.
 const mirrorNote = atom({ plugin: 'model-router', key: 'mirrorNote' } as const, '')
+// Whether this account shares its settings with the machine's other Claude accounts (0.45; kept in its store).
+const shareSettings = atom({ plugin: 'model-router', key: 'shareSettings' } as const, true)
 const projectInfo = { key: '', root: '' }
 let jobCheckBusy = false
 // The periodic job check's timer (O14), and whether the main chat is in a turn (a wake then waits as a note).
@@ -239,7 +243,7 @@ let jobTimer: { cancel: () => void } | undefined
 const JOB_TICK_MS = 60_000
 let leadBusy = false
 
-const STORE = { mirrorAt: 'mirrorAt', auto: 'autoApprove', always: 'alwaysPlan', settings: 'settings', history: 'history', lifetime: 'lifetime', effortLog: 'effortLog', genome: 'genomeNoted', modelNews: 'modelNews', welcome: 'welcomeSeen', update: 'update' }
+const STORE = { mirrorAt: 'mirrorAt', auto: 'autoApprove', always: 'alwaysPlan', settings: 'settings', history: 'history', lifetime: 'lifetime', effortLog: 'effortLog', genome: 'genomeNoted', modelNews: 'modelNews', welcome: 'welcomeSeen', update: 'update', share: 'shareSettings' }
 const EFFORT_LOG_CAP = 200
 const HISTORY_CAP = 500
 
@@ -257,8 +261,23 @@ const LOG_DAYS = 14
 
 async function logDir($: EngineInterface) {
   const base = await configBase($)
+  const tag = await accountTag($)
 
-  return base ? `${base}/model-router/log` : undefined
+  // Another Claude account on this machine logs into its own folder (log/<tag>), so a report reads one account.
+  return base ? `${base}/model-router/log${tag ? `/${tag}` : ''}` : undefined
+}
+
+/**
+ * This Claude account's tag for the router's own files (accountTagOf): '' for the default account, so its files keep
+ * their names. Found once per module load.
+ */
+let accountTagCache: string | undefined
+async function accountTag($: EngineInterface): Promise<string> {
+  if (accountTagCache !== undefined) return accountTagCache
+  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
+  accountTagCache = accountTagOf(await $.env.get('CLAUDE_CONFIG_DIR'), home?.replace(/[\\/]+$/, ''))
+
+  return accountTagCache
 }
 
 /** Appends one event to today's log file. Never throws: a failure is kept in the status check only. */
@@ -450,25 +469,53 @@ function locked<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return run
 }
 
-// Settings, auto-approve and always-plan are also kept in a file outside the store, which a
-// new store file (re-adding the marketplace) would otherwise lose.
-const MIRROR = '.config/model-router/settings.json'
+// Settings, auto-approve and always-plan are also kept in a file outside the store, which a new store file (re-adding
+// the marketplace) would otherwise lose, and through which the Claude accounts of one machine share them (0.45).
+// Shared (the default): ~/.config/model-router/settings.json holds the shared settings and, under `accounts`, each
+// account's own part (helper orders, per-kind helpers, helpers.py's path: AccountSettings); another account's write is
+// read like a hand edit, but only the shared part and this account's own entry are taken. Not shared: the account's
+// own file settings-<key>.json, read whole. Before 0.45 every account wrote the whole settings to settings.json and,
+// since 0.37, read the others' writes as its own hand edits, so each took the other's helper order too.
+const MIRROR_DIR = '.config/model-router'
 
-async function mirrorPath($: EngineInterface) {
-  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
+/** This account's key in the settings file: `default` (~/.claude) or its tag (accountTag). */
+const accountKey = async ($: EngineInterface) => (await accountTag($)) || 'default'
 
-  return home ? `${home.replace(/[\\/]+$/, '')}/${MIRROR}` : undefined
+/** Whether this account shares its settings with the machine's other Claude accounts (on unless switched off here). */
+const sharing = async ($: EngineInterface) => (await $.store.get(STORE.share)) !== false
+
+/** The settings file's name for this account: settings.json while shared, else settings-<key>.json. */
+async function mirrorName($: EngineInterface, shared?: boolean) {
+  return (shared ?? (await sharing($))) ? 'settings.json' : `settings-${await accountKey($)}.json`
 }
 
-type Mirror = { settings?: Partial<Settings>; autoApprove?: boolean; alwaysPlan?: boolean }
+async function mirrorPath($: EngineInterface, shared?: boolean) {
+  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
 
-async function readMirror($: EngineInterface): Promise<Mirror | undefined> {
+  return home ? `${home.replace(/[\\/]+$/, '')}/${MIRROR_DIR}/${await mirrorName($, shared)}` : undefined
+}
+
+/** The settings file as Settings name it: ~/.config/model-router/<name>. */
+const mirrorShown = async ($: EngineInterface) => `~/${MIRROR_DIR}/${await mirrorName($)}`
+
+type Mirror = SettingsFile
+
+/** The file's text and what it says: `bad` when there is text that is not a JSON object. */
+async function readMirrorRaw($: EngineInterface, shared?: boolean): Promise<{ raw?: string; file?: Mirror; bad: boolean }> {
+  const path = await mirrorPath($, shared)
+  const raw = path ? await readText($, path) : undefined
+  if (raw === undefined) return { bad: false }
   try {
-    const path = await mirrorPath($)
-    if (!path) return undefined
-    const parsed = JSON.parse(String(await $.fs.read(path))) as Mirror
+    const parsed = JSON.parse(raw) as Mirror
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { raw, file: parsed, bad: false } : { raw, bad: true }
+  } catch {
+    return { raw, bad: true }
+  }
+}
 
-    return parsed && typeof parsed === 'object' ? parsed : undefined
+async function readMirror($: EngineInterface, shared?: boolean): Promise<Mirror | undefined> {
+  try {
+    return (await readMirrorRaw($, shared)).file
   } catch {
     return undefined
   }
@@ -481,9 +528,23 @@ async function writeMirror($: EngineInterface) {
     await locked('mirror', async () => {
       // Another session may have changed them since this one last looked: the file follows the store.
       await syncShared($)
-      const body = { settings: await read($, settings), autoApprove: await read($, autoApprove), alwaysPlan: await read($, alwaysPlan) }
-      await $.fs.write(path, `${JSON.stringify(body, null, 2)}\n`)
-      // The file's time after the router's own write: a later time means it was edited by hand (O15).
+      const shared = await sharing($)
+      const key = await accountKey($)
+      const { raw, file, bad } = await readMirrorRaw($, shared)
+      const body = settingsFileOf(await read($, settings), { autoApprove: await read($, autoApprove), alwaysPlan: await read($, alwaysPlan) }, key, shared, file)
+      // A hand edit that is not valid JSON is kept beside the file before the router's form replaces it.
+      if (bad && raw !== undefined) {
+        await $.fs.write(`${path}.unreadable`, raw)
+        const name = await mirrorName($, shared)
+        await update($, mirrorNote, () => `${name} was not valid JSON, so it was not read; your text is kept in ${name}.unreadable and the file holds these settings again.`)
+        await logEvent($, 'mirror-unreadable', { kept: true })
+      }
+      // Nothing to change, nothing written: when the file already says this in the router's form (whoever wrote it), it
+      // stays, so two accounts that agree do not rewrite it for each other at every turn.
+      const unchanged = !bad && raw === `${JSON.stringify({ ...body, by: file?.by }, null, 2)}\n`
+      if (!unchanged) await $.fs.write(path, `${JSON.stringify(body, null, 2)}\n`)
+      // The file's time as this account last saw it: a later time is someone else's change (a hand edit or another
+      // account's write).
       await $.store.set(STORE.mirrorAt, (await mirrorTime($)) ?? Date.now())
     })
   } catch (err) {
@@ -506,15 +567,19 @@ async function mirrorTime($: EngineInterface): Promise<number | undefined> {
 }
 
 /**
- * O15: settings.json edited by hand, that is newer than the router's own last write of it, is read into the store (the
- * whole file, as a settings change) and then written back in the router's form. Checked when a chat starts, at each turn
- * and when Settings open. A file that is not valid JSON is left alone and said so in Settings. Never throws.
+ * O15: the settings file changed since this account last wrote or read it (more than a second later: an edit by hand,
+ * or another Claude account's write while shared) is read into the store and then written back in the router's form
+ * when that changes anything. Only the shared part and this account's own entry are taken (settingsFromFile). Checked
+ * when a chat starts, at each turn and when Settings open. A file that is not valid JSON is not read (said in Settings)
+ * and kept as <name>.unreadable when the router next writes. Never throws.
  */
 async function adoptNewerMirror($: EngineInterface): Promise<boolean> {
   try {
     const t = await mirrorTime($)
     if (t === undefined) return false
     const at = await $.store.get(STORE.mirrorAt)
+    const shared = await sharing($)
+    const key = await accountKey($)
     // No time kept yet (an older version wrote the file): this file is the baseline, not an edit. Versions before 0.37
     // never wrote a project's job check there (no way to set one), so one the store lacks is a hand edit (O15): read it.
     if (typeof at !== 'number') {
@@ -531,42 +596,94 @@ async function adoptNewerMirror($: EngineInterface): Promise<boolean> {
         await $.store.set(STORE.settings, next)
         await update($, settings, () => next)
       })
-      await update($, mirrorNote, () => 'Read the cluster job settings from your edit of ~/.config/model-router/settings.json.')
+      const shown = await mirrorShown($)
+      await update($, mirrorNote, () => `Read the cluster job settings from your edit of ${shown}.`)
       await logEvent($, 'mirror-read', { jobsOnly: true })
       await writeMirror($)
       return true
     }
     if (t <= at + 1000) return false
     await $.store.set(STORE.mirrorAt, t)
-    const m = await readMirror($)
+    const { file: m, bad } = await readMirrorRaw($, shared)
     if (!m) {
-      await update($, mirrorNote, () => 'settings.json was edited but is not valid JSON, so it was not read; Settings here are unchanged.')
-      await logEvent($, 'mirror-unreadable')
+      if (bad) {
+        const name = await mirrorName($, shared)
+        await update($, mirrorNote, () => `${name} was edited but is not valid JSON, so it was not read; Settings here are unchanged.`)
+        await logEvent($, 'mirror-unreadable')
+      }
       return false
     }
+    let changed = false
     await locked('settings', async () => {
       if (!m.settings || typeof m.settings !== 'object') return
-      const next = mergeSettings(m.settings)
+      const cur = mergeSettings(((await $.store.get(STORE.settings)) as Partial<Settings> | undefined) ?? (await read($, settings)))
+      const next = settingsFromFile(m, key, shared, cur)
+      if (JSON.stringify(next) === JSON.stringify(cur)) return
+      changed = true
       await $.store.set(STORE.settings, next)
       await update($, settings, () => next)
     })
-    if (typeof m.autoApprove === 'boolean') {
-      await $.store.set(STORE.auto, m.autoApprove)
-      await update($, autoApprove, () => m.autoApprove === true)
+    if (await takeSwitches($, m)) changed = true
+    // Another account's write while shared is no edit of the person's: taken quietly (the log says so).
+    const fromOther = shared && typeof m.by === 'string' && m.by !== key
+    if (changed && !fromOther) {
+      const shown = await mirrorShown($)
+      await update($, mirrorNote, () => `Read your edit of ${shown}.`)
     }
-    if (typeof m.alwaysPlan === 'boolean') {
-      await $.store.set(STORE.always, m.alwaysPlan)
-      await update($, alwaysPlan, () => m.alwaysPlan === true)
-    }
-    await update($, mirrorNote, () => 'Read your edit of ~/.config/model-router/settings.json.')
-    await logEvent($, 'mirror-read')
+    await logEvent($, fromOther ? 'mirror-sync' : 'mirror-read', changed ? {} : { same: true })
     await writeMirror($)
 
-    return true
+    return changed
   } catch (err) {
     await fault($, 'mirror', err)
     return false
   }
+}
+
+/** Auto-approve and always-plan from a settings file, where it says them and they differ: whether either changed. */
+async function takeSwitches($: EngineInterface, m: Mirror) {
+  let changed = false
+  const auto = m.autoApprove
+  if (typeof auto === 'boolean' && auto !== (await read($, autoApprove))) {
+    changed = true
+    await $.store.set(STORE.auto, auto)
+    await update($, autoApprove, () => auto)
+  }
+  const always = m.alwaysPlan
+  if (typeof always === 'boolean' && always !== (await read($, alwaysPlan))) {
+    changed = true
+    await $.store.set(STORE.always, always)
+    await update($, alwaysPlan, () => always)
+  }
+
+  return changed
+}
+
+/**
+ * The share switch (Settings > Diagnostics). Off: this account's settings move to settings-<key>.json and stop following
+ * the others. On: the shared settings are taken (this account keeps its own part) and the account writes settings.json
+ * again. The switch itself is this account's (kept in its store, not in a file).
+ */
+async function setSharing($: EngineInterface, on: boolean) {
+  if (!(await ready($))) return
+  if ((await sharing($)) === on) return
+  await adoptNewerMirror($)
+  await $.store.set(STORE.share, on)
+  await update($, shareSettings, () => on)
+  if (on) {
+    const m = await readMirror($, true)
+    if (m?.settings && typeof m.settings === 'object') {
+      await locked('settings', async () => {
+        const cur = mergeSettings(((await $.store.get(STORE.settings)) as Partial<Settings> | undefined) ?? (await read($, settings)))
+        const next = settingsFromFile(m, await accountKey($), true, cur)
+        await $.store.set(STORE.settings, next)
+        await update($, settings, () => next)
+      })
+      await takeSwitches($, m)
+    }
+  }
+  await writeMirror($)
+  await logEvent($, 'share', { on })
 }
 
 /** The user's config directory: $XDG_CONFIG_HOME, else ~/.config. */
@@ -632,10 +749,15 @@ async function loadRemembered($: EngineInterface) {
   const stored = (await $.store.get(STORE.settings)) as Partial<Settings> | undefined
   const storedAuto = await $.store.get(STORE.auto)
   const storedAlways = await $.store.get(STORE.always)
-  // The store wins; the mirror fills what a fresh store lacks.
+  // The store wins; the mirror fills what a fresh store lacks: this account's own file if it kept one (sharing off),
+  // else the shared file, of which it takes the shared part and its own entry only (never another account's helpers).
   const needsMirror = stored === undefined || storedAuto === undefined || storedAlways === undefined
+  if (needsMirror && (await $.store.get(STORE.share)) === undefined && (await readMirror($, false))) await $.store.set(STORE.share, false)
+  const shared = await sharing($)
+  await update($, shareSettings, () => shared)
   const mirror = needsMirror ? await readMirror($) : undefined
-  const restored = stored ?? (mirror?.settings && typeof mirror.settings === 'object' ? mirror.settings : undefined)
+  const restored =
+    stored ?? (mirror?.settings && typeof mirror.settings === 'object' ? settingsFromFile(mirror, await accountKey($), shared, mergeSettings(undefined)) : undefined)
   const auto = storedAuto ?? (typeof mirror?.autoApprove === 'boolean' ? mirror.autoApprove : undefined)
   const always = storedAlways ?? (typeof mirror?.alwaysPlan === 'boolean' ? mirror.alwaysPlan : undefined)
   if (stored === undefined && restored) await $.store.set(STORE.settings, mergeSettings(restored))
@@ -2944,6 +3066,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const jobTestState = await read($, jobTest)
   const jobsLeadText = await read($, jobsLead)
   const mirrorSaid = await read($, mirrorNote)
+  const shareOn = await read($, shareSettings)
   const nowT = await nowMs($)
   const depsEdit = await read($, editingDeps)
   const linksEdit = await read($, editingLinks)
@@ -5084,6 +5207,14 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
 
         {settingsGroup('diagnostics', 'Diagnostics', `log ${set.log ? 'on' : 'off'} · Herdr view ${set.herdrView ? 'on' : 'off'}`, { custom: groupDiffers.diagnostics }, () => [
           switchRow('log', 'Keep a log', 'One file a day in ~/.config/model-router/log/, kept 14 days; no prompts or contents.', set.log, () => void editSettings($, s => ({ ...s, log: !s.log })), differs.log),
+          switchRow(
+            'share-settings',
+            'Same settings in all Claude accounts',
+            'Shared through ~/.config/model-router/settings.json with the other Claude accounts on this computer; helper orders, per-kind helpers and helpers.py\'s path stay this account\'s own. Off: this account keeps its own file.',
+            shareOn,
+            () => void setSharing($, !shareOn),
+            !shareOn,
+          ),
           reportRow('settings-report'),
           switchRow(
             'update-check',
@@ -5405,6 +5536,7 @@ export const register: Register = on => {
     leadBusy = false
     loading = undefined
     loggedHealth = ''
+    accountTagCache = undefined
     surfaceNow = e.surface ?? undefined
     await ready($)
     await logEvent($, 'start', { version: VERSION, surface: surfaceNow, model: (await read($, main)).model })

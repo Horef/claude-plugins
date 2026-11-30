@@ -1502,6 +1502,96 @@ export const historyLine = (h: readonly HistoryEntry[]) =>
     ? `History: no runs yet; advice starts after ${LEARN.minRuns} runs of a kind.`
     : `History: ${h.length} run${h.length === 1 ? '' : 's'}; advice needs ${LEARN.minRuns} on one rung.`
 
+/**
+ * This Claude account's tag in the router's own file names under ~/.config/model-router: '' for the default account
+ * (CLAUDE_CONFIG_DIR unset, or ~/.claude), else `<name>-<hash>`: the config dir's last part without its `.claude-`
+ * (`.claude-uni` -> `uni`), and 8 hex characters of an FNV-1a hash of the dir as written, so two accounts whose dirs
+ * end alike still get two files. Two accounts on one machine (one the other's helper) keep their settings apart.
+ */
+export function accountTagOf(configDir: string | undefined, home: string | undefined): string {
+  const trim = (p: string) => p.trim().replace(/(.)[\\/]+$/, '$1')
+  const dir = trim(configDir ?? '')
+  if (!dir) return ''
+  if (dir === '~/.claude' || (home && dir === trim(`${home}/.claude`))) return ''
+  const last = dir.split(/[\\/]/).pop() ?? ''
+  const name = last
+    .replace(/^\.?claude[-_.]?/i, '')
+    .replace(/^\.+/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24)
+  let h = 0x811c9dc5
+  for (const ch of new TextEncoder().encode(dir)) h = Math.imul(h ^ ch, 0x01000193) >>> 0
+  const hash = h.toString(16).padStart(8, '0')
+
+  return name ? `${name}-${hash}` : hash
+}
+
+/**
+ * The settings that stay one Claude account's own even while the accounts share the rest (0.45): the helper orders,
+ * the per-kind helper choices and helpers.py's path. They name helpers, and each account's helpers are the others
+ * (the university account's helper is the personal account, and the other way round).
+ */
+export type AccountSettings = { helpers: Pick<Settings['helpers'], 'tiers' | 'kinds' | 'script'> }
+
+/** The settings file: the shared settings, the two switches, and each account's own part by its key (`default` or a tag). */
+export type SettingsFile = {
+  settings?: Partial<Settings>
+  autoApprove?: boolean
+  alwaysPlan?: boolean
+  accounts?: Record<string, Partial<AccountSettings>>
+  /** The account whose router wrote the file last (an edit by hand leaves it as it was). */
+  by?: string
+}
+
+export const accountPartOf = (s: Settings): AccountSettings => ({
+  helpers: { tiers: { ...s.helpers.tiers }, kinds: { ...s.helpers.kinds }, script: s.helpers.script },
+})
+
+/** The settings without one account's own part. */
+export const sharedPartOf = (s: Settings): Partial<Settings> => {
+  const { tiers: _t, kinds: _k, script: _s, ...rest } = s.helpers
+  void _t
+  void _k
+  void _s
+
+  return { ...s, helpers: rest as Settings['helpers'] }
+}
+
+/** Shared settings with one account's own part on top (a part not given keeps what the shared settings hold). */
+export const joinSettings = (shared: Partial<Settings> | undefined, own: Partial<AccountSettings> | undefined): Settings => {
+  const base = shared && typeof shared === 'object' ? shared : {}
+  const h = own?.helpers && typeof own.helpers === 'object' ? own.helpers : {}
+
+  return mergeSettings({ ...base, helpers: { ...(base.helpers ?? {}), ...h } as Settings['helpers'] })
+}
+
+/**
+ * The settings a file gives this account. Shared: the file's shared settings with this account's own part: its entry
+ * under `accounts`, else, in a file from before 0.45 (no `accounts`), the default account's part from the settings
+ * themselves (that file was the default account's), else what this account holds now: another account's helper order
+ * is never taken. Not shared: the file is this account's alone and read whole.
+ */
+export function settingsFromFile(file: SettingsFile, key: string, shared: boolean, current: Settings): Settings {
+  const set = file.settings && typeof file.settings === 'object' ? file.settings : undefined
+  if (!shared) return mergeSettings(set)
+  const accounts = file.accounts && typeof file.accounts === 'object' ? file.accounts : undefined
+  const own = accounts?.[key] ?? (!accounts && key === 'default' && set ? accountPartOf(mergeSettings(set)) : accountPartOf(current))
+
+  return joinSettings(set ?? sharedPartOf(current), own)
+}
+
+/** What the router writes: the whole settings when not shared, else the shared part and every account's own part, this one's updated. */
+export function settingsFileOf(s: Settings, switches: { autoApprove: boolean; alwaysPlan: boolean }, key: string, shared: boolean, was: SettingsFile | undefined): SettingsFile {
+  if (!shared) return { settings: s, ...switches, by: key }
+  const kept = was?.accounts && typeof was.accounts === 'object' ? { ...was.accounts } : {}
+  // A file from before 0.45 was the default account's: its helper part is kept as that account's.
+  if (was && !was.accounts && key !== 'default' && was.settings && typeof was.settings === 'object') kept.default = accountPartOf(mergeSettings(was.settings))
+
+  return { settings: sharedPartOf(s), ...switches, accounts: { ...kept, [key]: accountPartOf(s) }, by: key }
+}
+
 /** The log file of a day: YYYY-MM-DD.jsonl (local date). */
 export const logFileName = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}.jsonl`
 

@@ -4,6 +4,7 @@ import type { TestBody } from 'claude-code/testing'
 
 import { EMPTY_HELPER, EMPTY_USAGE, applyDraft, applyPreset, presetOf, asHelperEffort, asHelperUsage, baseModelId, compareVersions, customTemplate, depthOf, helperTierDefault, helperTierDiffers, draftCount, effortOfTemplate, fitEffort, modelEfforts, fmtCost, fmtMin, genomeNote, helperFacts, helperLadder, helperLine, helperPickFor, helperStep, helperSuggestions, helperTotalsOf, ladderOf, learnedHelpers, learnedRungs, mergeSettings, modelOf, modelWarnings, modelsChecked, newStep, nextRung, offeredModels, parsePrice, rollupOf, settleGroups, suggestions, templateOfRung, templateRung, trimDraft } from '../hooks/logic'
 import { helperList, helperOrder, helpersAvailable, helpersOff, noHelperCli, setHelperConfig } from '../hooks/logic'
+import { accountPartOf, accountTagOf, mergeSettings as mergeSet, settingsFileOf, settingsFromFile } from '../hooks/logic'
 import { asVerdict, healthChecks, healthLine, helperModeOf, historyLine, learnedRungs as learned2, logFileName, oldLogFiles, reportFileName, reportMarkdown, verdictLine } from '../hooks/logic'
 import { asModelNews, cardModelLine, checkProposals, dayOf, hasModelsJson, modelsAskNote, newModelsCard, notedNew, parseModelsReport, staleProviders, toAsk } from '../hooks/logic'
 import { SEED_NOTES, checkNote, findNote, mergeNotes, parseNotesFile } from '../hooks/notes'
@@ -2331,7 +2332,7 @@ test('without helpers.py there are no helpers: the pane explains how to get them
   expect(await pane.find({ type: 'Select', key: 'helper-model:kiro:light' } as never)).toBeTruthy()
   await pressPick(pane, 'order-edit:light')
   expect(await pane.find({ type: 'Button', key: 'helper-off:light:kiro-light' } as never)).toBeTruthy()
-  expect(JSON.parse(files.get(MIRROR) ?? '{}').settings.helpers.script).toBe(own)
+  expect(JSON.parse(files.get(MIRROR) ?? '{}').accounts.default.helpers.script).toBe(own)
   // Helpers can run now: the plan tool offers helper steps again.
   expect(wheres(registered.at(-1))).toEqual(['agent', 'here', 'helper'])
   // A path that is not a helpers.py is not taken.
@@ -2403,7 +2404,7 @@ test('advice for a kind on a helper is stored as that kind\'s helper choice: mir
   await pressPick(pane, 'apply-helper-kind:research')
   const choice = { provider: 'kiro', model: 'claude-haiku-5.5', effort: 'medium' }
   expect((store.get('settings') as { helpers: { kinds: unknown } }).helpers.kinds).toEqual({ research: choice })
-  expect(JSON.parse(files.get(MIRROR) ?? '{}').settings.helpers.kinds).toEqual({ research: choice })
+  expect(JSON.parse(files.get(MIRROR) ?? '{}').accounts.default.helpers.kinds).toEqual({ research: choice })
   // Nothing in helpers.py changed: a kind's choice is the router's.
   expect(world.argsOf('set')).toEqual([])
   expect(await pane.find({ type: 'Button', key: 'apply-helper-kind:research' } as never)).toBeFalsy()
@@ -6210,4 +6211,157 @@ test('0.43 parity: every pane control of 0.31-0.42 has a plan tool path (gates a
   expect(await call({ plan: { action: 'close' } })).toMatch(/closed/i)
   expect(await call({ plan: { action: 'list' } })).toMatch(/v2-sweep \(closed\)/)
   expect(await call({ plan: { action: 'open', name: 'v2-sweep' } })).toContain('Sweep')
+})
+
+// --- One settings file per Claude account (0.45) ---
+
+test('0.45 accountTagOf: the default account keeps settings.json; another account gets its own readable, distinct tag', () => {
+  expect(accountTagOf(undefined, HOME)).toBe('')
+  expect(accountTagOf('', HOME)).toBe('')
+  expect(accountTagOf(`${HOME}/.claude`, HOME)).toBe('')
+  expect(accountTagOf(`${HOME}/.claude/`, HOME)).toBe('')
+  const uni = accountTagOf(`${HOME}/.claude-uni`, HOME)
+  expect(uni).toMatch(/^uni-[0-9a-f]{8}$/)
+  expect(accountTagOf(`${HOME}/.claude-uni/`, HOME)).toBe(uni)
+  // Two dirs that end alike still differ; a dir with no name left is its hash alone.
+  expect(accountTagOf('/other/.claude-uni', HOME)).toMatch(/^uni-[0-9a-f]{8}$/)
+  expect(accountTagOf('/other/.claude-uni', HOME)).not.toBe(uni)
+  expect(accountTagOf('/work/.claude', HOME)).toMatch(/^[0-9a-f]{8}$/)
+  expect(accountTagOf('/x/My Account!', HOME)).toMatch(/^my-account-[0-9a-f]{8}$/)
+})
+
+test('0.45 settingsFromFile / settingsFileOf: accounts share settings but keep their own helper part; an old file was the default account\'s', () => {
+  const personal = mergeSet({ ...DEFAULT_SETTINGS, openPane: true, helpers: { ...DEFAULT_SETTINGS.helpers, tiers: { light: 'uni-light', standard: 'uni-standard', deep: 'uni-deep' } } })
+  const uni = mergeSet({ ...DEFAULT_SETTINGS, helpers: { ...DEFAULT_SETTINGS.helpers, tiers: { light: 'personal-light', standard: 'personal-standard', deep: 'personal-deep' } } })
+  const sw = { autoApprove: true, alwaysPlan: false }
+  // A file from before 0.45 (the whole settings, no accounts): the default account reads all of it, another account
+  // the shared part only.
+  const old = { settings: personal, ...sw }
+  expect(settingsFromFile(old, 'default', true, uni).helpers.tiers.light).toBe('uni-light')
+  const uniReads = settingsFromFile(old, 'uni-1', true, uni)
+  expect(uniReads.helpers.tiers.light).toBe('personal-light')
+  expect(uniReads.openPane).toBe(true)
+  // Written by the second account: the default account's part is kept from the old file, its own added.
+  const written = settingsFileOf(uniReads, sw, 'uni-1', true, old)
+  expect(written.accounts?.default).toEqual(accountPartOf(personal))
+  expect(written.accounts?.['uni-1']).toEqual(accountPartOf(uni))
+  expect(written.by).toBe('uni-1')
+  expect((written.settings?.helpers as unknown as Record<string, unknown>).tiers).toBeUndefined()
+  // Each reads its own part back; a shared change made by one reaches the other.
+  expect(settingsFromFile(written, 'default', true, uni).helpers.tiers.light).toBe('uni-light')
+  const changed = settingsFileOf({ ...settingsFromFile(written, 'default', true, personal), autoRoute: true }, sw, 'default', true, written)
+  const back = settingsFromFile(changed, 'uni-1', true, uniReads)
+  expect(back.autoRoute).toBe(true)
+  expect(back.helpers.tiers.light).toBe('personal-light')
+  // An account not in a new-form file keeps what it holds; a private file is read whole.
+  expect(settingsFromFile(changed, 'other-2', true, uni).helpers.tiers.light).toBe('personal-light')
+  expect(settingsFromFile({ settings: personal }, 'uni-1', false, uni).helpers.tiers.light).toBe('uni-light')
+  expect(settingsFileOf(uni, sw, 'uni-1', false, undefined)).toEqual({ settings: uni, ...sw, by: 'uni-1' })
+})
+
+/** fs.list over the settings folder: each file's time moves on whenever its text changes, as a disk's does. */
+const listWithTimes = (on: Parameters<TestBody>[1], files: Map<string, string>, start = 1_000_000) => {
+  const dir = MIRROR.slice(0, MIRROR.lastIndexOf('/'))
+  const seen = new Map<string, { text?: string; t: number }>()
+  let clock = start
+  on('fs.list', (_, e) => {
+    if ((e as { path: string }).path !== dir) return { value: [] }
+    return {
+      value: [...files.keys()]
+        .filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/'))
+        .map(p => {
+          const was = seen.get(p)
+          if (!was || was.text !== files.get(p)) seen.set(p, { text: files.get(p), t: (clock += 10_000) })
+          return { name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, mtimeMs: seen.get(p)!.t, isLink: false }
+        }),
+    }
+  })
+}
+
+const UNI = { HC_TERMINAL_ID: 'w1:t1', CLAUDE_CONFIG_DIR: `${HOME}/.claude-uni` }
+
+test('0.45 a second Claude account shares settings.json but never takes the default account\'s helper order; its log is its own', async ($, on) => {
+  const tag = accountTagOf(`${HOME}/.claude-uni`, HOME)
+  const dir = MIRROR.slice(0, MIRROR.lastIndexOf('/'))
+  const mine = { ...DEFAULT_SETTINGS, log: true, helpers: { ...DEFAULT_SETTINGS.helpers, tiers: { light: 'personal-light', standard: 'personal-standard', deep: 'personal-deep' } } }
+  const files = new Map<string, string>()
+  const { store } = await boot($, on, [['settings', mine], ['mirrorAt', 1_000]], [], files, () => listWithTimes(on, files), UNI)
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  const after = () => JSON.parse(files.get(MIRROR)!) as { accounts: Record<string, { helpers: { tiers: { light: string } } }>; by: string; settings: { openPane: boolean } }
+  expect(after().accounts[tag]!.helpers.tiers.light).toBe('personal-light')
+  expect(after().by).toBe(tag)
+
+  // The default account writes (as 0.44 did: the whole settings, its own order uni-*, no accounts): shared values come
+  // over, the order does not.
+  files.set(MIRROR, JSON.stringify({ settings: { ...DEFAULT_SETTINGS, openPane: true, helpers: { ...DEFAULT_SETTINGS.helpers, tiers: { light: 'uni-light', standard: 'uni-standard', deep: 'uni-deep' } } }, autoApprove: false, alwaysPlan: true }))
+  await $.turn.start({ text: 'second', turnId: 't1' })
+  const s = store.get('settings') as typeof mine & { openPane: boolean }
+  expect(s.openPane).toBe(true)
+  expect(s.helpers.tiers.light).toBe('personal-light')
+  expect(store.get('autoApprove')).toBe(false)
+  expect(store.get('alwaysPlan')).toBe(true)
+  // Written back with both accounts' parts.
+  expect(after().accounts.default!.helpers.tiers.light).toBe('uni-light')
+  expect(after().accounts[tag]!.helpers.tiers.light).toBe('personal-light')
+
+  // No ping-pong: a file another account wrote in the router's form with the same settings is not rewritten.
+  const same = { ...after(), by: 'default' }
+  files.set(MIRROR, `${JSON.stringify(same, null, 2)}\n`)
+  await $.turn.start({ text: 'third', turnId: 't2' })
+  await $.turn.start({ text: 'fourth', turnId: 't3' })
+  expect(after().by).toBe('default')
+
+  // Its log is its own folder's.
+  expect([...files.keys()].some(p => p.startsWith(`${dir}/log/${tag}/`) && p.endsWith('.jsonl'))).toBe(true)
+  expect([...files.keys()].some(p => /\/log\/\d{4}-\d{2}-\d{2}\.jsonl$/.test(p))).toBe(false)
+})
+
+test('0.45 sharing off: the account keeps settings-<key>.json, stops following settings.json, and takes the shared settings again when switched back on', async ($, on) => {
+  const tag = accountTagOf(`${HOME}/.claude-uni`, HOME)
+  const own = `${HOME}/.config/model-router/settings-${tag}.json`
+  const files = new Map<string, string>()
+  const { store } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS }]], [], files, () => listWithTimes(on, files), UNI)
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  await pressPick(pane, 'group:diagnostics')
+  await pane.press({ key: 'share-settings' })
+  expect(store.get('shareSettings')).toBe(false)
+  expect(files.has(own)).toBe(true)
+
+  // The other account turns on always-plan: not followed here.
+  const shared = JSON.parse(files.get(MIRROR)!) as Record<string, unknown>
+  files.set(MIRROR, JSON.stringify({ ...shared, alwaysPlan: true, by: 'default' }))
+  await $.turn.start({ text: 'second', turnId: 't1' })
+  expect(store.get('alwaysPlan')).not.toBe(true)
+  // A hand edit of its own file is read, and Settings name that file.
+  files.set(own, JSON.stringify({ ...(JSON.parse(files.get(own)!) as object), autoApprove: false }))
+  await $.turn.start({ text: 'third', turnId: 't2' })
+  expect(store.get('autoApprove')).toBe(false)
+  expect(await pane.find({ type: 'Text', text: new RegExp(`^Read your edit of ~/\\.config/model-router/settings-${tag}\\.json\\.$`) } as never)).toBeTruthy()
+
+  // Back on: the shared settings come in (always-plan on), and settings.json is written again.
+  await pane.press({ key: 'share-settings' })
+  expect(store.get('shareSettings')).toBe(true)
+  expect(store.get('alwaysPlan')).toBe(true)
+  expect((JSON.parse(files.get(MIRROR)!) as { by: string }).by).toBe(tag)
+  await pane.unmount()
+})
+
+test('0.45 a hand edit that is not valid JSON is kept as .unreadable before the router writes the file again', async ($, on) => {
+  const files = new Map<string, string>()
+  const { store } = await boot($, on, [['settings', { ...DEFAULT_SETTINGS }]], [], files, () => listWithTimes(on, files))
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  files.set(MIRROR, '{ "settings": { oops')
+  await $.turn.start({ text: 'second', turnId: 't1' })
+  expect(files.get(MIRROR)).toBe('{ "settings": { oops')
+  // The next write (a switch in the pane) keeps the text beside the file and says so.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  await pane.press({ key: 'open-pane' })
+  expect(files.get(`${MIRROR}.unreadable`)).toBe('{ "settings": { oops')
+  expect((JSON.parse(files.get(MIRROR)!) as { settings: { openPane: boolean } }).settings.openPane).toBe(true)
+  expect(await pane.find({ type: 'Text', text: /kept in settings\.json\.unreadable/ } as never)).toBeTruthy()
+  expect((store.get('settings') as { openPane: boolean }).openPane).toBe(true)
+  await pane.unmount()
 })

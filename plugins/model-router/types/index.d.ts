@@ -452,6 +452,8 @@ declare module 'claude-code' {
       planStatus: PlanStatus
       autoApprove: boolean
       alwaysPlan: boolean
+      /** Whether this Claude account shares its settings with the machine's other accounts (0.45). */
+      shareSettings: boolean
       settings: Settings
       history: HistoryEntry[]
       seenSkills: string[]
