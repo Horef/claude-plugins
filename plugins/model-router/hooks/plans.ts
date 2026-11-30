@@ -384,9 +384,46 @@ export const extractHcLinks = (
 
 // --- Cluster job health checks (O13) ----------------------------------------------
 
-const JOB_ID_RE = /^[A-Za-z0-9._-]{1,32}$/
+// A job id goes into a shell command, so only plain characters, and never a leading `-` (squeue and sacct would read it as
+// an option). `+` is a hetjob component (`777+0`), `_` an array element (`123_4`).
+const JOB_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/
 
 export const validJobId = (id: string): boolean => JOB_ID_RE.test(id)
+
+/** An id as squeue and sacct print it, which may be an array range (`123_[5-10%2]`); only read, never sent to a shell. */
+const LINE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._+\-[\],%:]{0,79}$/
+
+/** The job an array element (`123_4`, `123_[5-10]`) or a hetjob component (`777+0`) belongs to; any other id is its own. */
+export const parentJobId = (id: string): string => id.replace(/(?:_(?:\d+|\[[^\]]*\])|\+\d+)$/, '')
+
+/** Whether array index `n` is in a range squeue prints, `[5-10,12%2]` (the `%2` throttle is not part of the range). */
+const inArrayRange = (range: string, n: number): boolean =>
+  range
+    .replace(/%\d+$/, '')
+    .split(',')
+    .some(part => {
+      const [a, b] = part.split('-').map(Number)
+      return Number.isInteger(a) && (b === undefined ? n === a : Number.isInteger(b) && n >= a! && n <= b)
+    })
+
+// Which element of an array or hetjob stands for it: running before the rest while one is active; once all have ended,
+// the worst way one ended.
+const ACTIVE_FIRST = ['R', 'CG', 'CF', 'PD']
+const WORST_FIRST = ['FAIL', 'OOM', 'NF', 'TO', 'CA', 'PR', 'gone', 'CD']
+
+/** An array's or hetjob's state from its elements: active while any is, else the worst end; the reason counts them. */
+const aggregateJob = (id: string, parts: readonly JobStatus[]): JobStatus => {
+  const active = parts.filter(p => !jobEnded(p))
+  const rank = (order: readonly string[], p: JobStatus) => (order.includes(p.badge) ? order.indexOf(p.badge) : order.length)
+  const pick = active.length
+    ? [...active].sort((a, b) => rank(ACTIVE_FIRST, a) - rank(ACTIVE_FIRST, b))[0]!
+    : [...parts].sort((a, b) => rank(WORST_FIRST, a) - rank(WORST_FIRST, b))[0]!
+  const counts = new Map<string, number>()
+  for (const p of parts) counts.set(p.badge, (counts.get(p.badge) ?? 0) + 1)
+  const reason = `${parts.length} parts: ${[...counts].map(([b, n]) => `${n} ${b}`).join(', ')}`
+
+  return { id, state: pick.state, badge: pick.badge, ...(pick.elapsed ? { elapsed: pick.elapsed } : {}), reason, ...(pick.bad && !active.length ? { bad: true } : {}) }
+}
 
 /** Effective jobCheck config: per-project override over global default; command '' means off. */
 export const effectiveJobCheck = (set: Settings, projectKey: string): JobCheckConfig => {
@@ -444,13 +481,14 @@ const SLURM_BADGE: Record<string, { badge: string; bad?: boolean }> = {
  */
 export const parseJobOutput = (stdout: string, queried: readonly string[]): Record<string, JobStatus> => {
   const out: Record<string, JobStatus> = {}
+  const lines: JobStatus[] = []
   for (const raw of stdout.split('\n')) {
     const line = raw.trim()
     if (!line) continue
     const cols = line.split(/\s+/)
     const id = cols[0]
     const st = cols[1]?.toUpperCase().replace(/\+$/, '')
-    if (!id || !st || !validJobId(id)) continue
+    if (!id || !st || !LINE_ID_RE.test(id)) continue
     const mapped = SLURM_BADGE[st] ?? { badge: st.slice(0, 6) }
     let rest = cols.slice(2)
     let by = ''
@@ -461,10 +499,18 @@ export const parseJobOutput = (stdout: string, queried: readonly string[]): Reco
     const elapsed = rest[0]
     const said = rest.slice(1).join(' ')
     const reason = [by, /^none$/i.test(said) ? '' : said].filter(Boolean).join(' ') || undefined
-    out[id] = { id, state: st, badge: mapped.badge, ...(elapsed ? { elapsed } : {}), ...(reason ? { reason } : {}), ...(mapped.bad ? { bad: true } : {}) }
+    const job: JobStatus = { id, state: st, badge: mapped.badge, ...(elapsed ? { elapsed } : {}), ...(reason ? { reason } : {}), ...(mapped.bad ? { bad: true } : {}) }
+    lines.push(job)
+    if (validJobId(id)) out[id] = job
   }
+  // A job asked about by its own id: its line; else, for an array or hetjob, its elements' lines together (squeue and
+  // sacct print `123_4`, `123_[5-10]`, `777+0`, never `123`); an element asked about may still sit in a pending range.
   for (const id of queried) {
-    if (!out[id]) out[id] = { id, state: 'GONE', badge: 'gone' }
+    if (lines.some(l => l.id === id)) continue
+    const parts = lines.filter(l => parentJobId(l.id) === id)
+    const el = /^(.+)_(\d+)$/.exec(id)
+    const range = el ? lines.find(l => l.id.startsWith(`${el[1]}_[`) && inArrayRange(l.id.slice(el[1]!.length + 2, -1), Number(el[2]))) : undefined
+    out[id] = parts.length ? aggregateJob(id, parts) : range ? { ...range, id } : { id, state: 'GONE', badge: 'gone' }
   }
 
   return out
@@ -502,7 +548,9 @@ export type JobScope = 'project' | 'all'
  * Settings with one scope's job check changed (O15): 'all' edits the default for every project, 'project' this project's
  * override, where a field set to undefined goes back to the default (an override left empty is removed).
  */
-export const withJobCheck = (set: Settings, scope: JobScope, key: string, patch: Partial<Record<keyof JobCheckConfig, string | number | undefined>>): Settings => {
+export const withJobCheck = (set0: Settings, scope: JobScope, key: string, patch: Partial<Record<keyof JobCheckConfig, string | number | undefined>>): Settings => {
+  // A command set or cleared here is the one in force for the scope: what waited there, and who approved the one before, go.
+  const set = typeof patch.command === 'string' ? withJobApprovedBy(withJobPending(set0, jobScopeKey(scope, key), undefined), jobScopeKey(scope, key), undefined) : set0
   if (scope === 'all' || !key) {
     const base: JobCheckConfig = set.jobCheck ?? { command: '', intervalSec: 0, timeoutMs: 15_000 }
     const next = { ...base }
@@ -541,8 +589,13 @@ export type JobsRequest = {
   patch: Partial<Record<keyof JobCheckConfig, string | number | undefined>>
   wake?: boolean
   test?: true | string[]
+  /** The person's words of approval, quoted by the lead, for a command it sets or one that waits (0.45). */
+  approvedBy?: string
   errors: string[]
 }
+
+/** The shortest interval a periodic check takes, in seconds: its timer looks once a minute. */
+export const MIN_INTERVAL_SEC = 60
 
 /** Checks the plan tool's `jobs` object (scope, command, intervalSec, timeoutMs, wake, test) against what the Settings group accepts. */
 export const parseJobsRequest = (raw: unknown): JobsRequest => {
@@ -558,8 +611,9 @@ export const parseJobsRequest = (raw: unknown): JobsRequest => {
     else out.errors.push('command must be text ("" turns checks off).')
   }
   if (r.intervalSec !== undefined) {
-    if (Number.isInteger(r.intervalSec) && (r.intervalSec as number) >= 0 && (r.intervalSec as number) <= 86_400) out.patch.intervalSec = r.intervalSec as number
-    else out.errors.push('intervalSec must be a whole number from 0 to 86400 (0 = only when asked).')
+    const n = r.intervalSec as number
+    if (Number.isInteger(n) && (n === 0 || (n >= MIN_INTERVAL_SEC && n <= 86_400))) out.patch.intervalSec = n
+    else out.errors.push(`intervalSec must be 0 (only when asked) or a whole number of seconds from ${MIN_INTERVAL_SEC} to 86400: periodic checks look once a minute.`)
   }
   if (r.timeoutMs !== undefined) {
     if (Number.isInteger(r.timeoutMs) && (r.timeoutMs as number) >= 1000 && (r.timeoutMs as number) <= 120_000) out.patch.timeoutMs = r.timeoutMs as number
@@ -568,6 +622,11 @@ export const parseJobsRequest = (raw: unknown): JobsRequest => {
   if (r.wake !== undefined) {
     if (typeof r.wake === 'boolean') out.wake = r.wake
     else out.errors.push('wake must be true or false.')
+  }
+  if (r.approvedBy !== undefined) {
+    const quote = typeof r.approvedBy === 'string' ? r.approvedBy.trim().slice(0, 120) : ''
+    if (quote) out.approvedBy = quote
+    else out.errors.push('approvedBy must be a short quote of the person\'s approval in this chat.')
   }
   if (r.test !== undefined && r.test !== false) {
     if (r.test === true) out.test = true
@@ -585,11 +644,58 @@ export const everyText = (sec: number): string => (sec <= 0 ? 'on demand' : sec 
 export const jobConfigText = (set: Settings, key: string): string => {
   const src = jobCheckSource(set, key)
   const wake = `wake ${set.jobWake === false ? 'off' : 'on'}`
-  if (src === 'off') return `Job checks are off for this project (no command set); ${wake}.`
+  const waiting = pendingJobs(set, key).map(
+    p => `Waits for the person's OK, not run until then (${p.scope === 'project' ? 'this project' : 'all projects'}): ${p.command}\nThey Allow it in Settings → Cluster jobs, or you pass jobs.approvedBy with their words of approval in this chat.`,
+  )
+  if (src === 'off') return [`Job checks are off for this project (no command set); ${wake}.`, ...waiting].join('\n')
   const cfg = effectiveJobCheck(set, key)
+  const by = approvalText(set.jobApprovedBy?.[jobScopeKey(src, key)])
 
-  return `Job checks (${src === 'project' ? 'this project' : 'all projects'}): ${cfg.command}\n${everyText(cfg.intervalSec)}, gives up after ${Math.round(cfg.timeoutMs / 1000)} s, ${wake}.`
+  return [`Job checks (${src === 'project' ? 'this project' : 'all projects'}): ${cfg.command}${by ? ` (${by})` : ''}`, `${everyText(cfg.intervalSec)}, gives up after ${Math.round(cfg.timeoutMs / 1000)} s, ${wake}.`, ...waiting].join('\n')
 }
+
+// --- Approving a job check command the lead set (0.45) -------------------------------------------------------------
+// A command the lead sets through the plan tool runs outside Claude Code's own Bash permissions, so it is kept apart, in
+// jobPending, and never runs until the person allows it in the pane, the lead quotes their approval (approvedBy), or
+// auto-approve is on. Commands in jobCheck and jobCheckByProject are approved: the person typed them, allowed them, or they
+// were stored before 0.45.
+
+/** Where a scope's approval lives: '*' for all projects, else the project's key. */
+export const jobScopeKey = (scope: JobScope, key: string): string => (scope === 'all' || !key ? '*' : key)
+
+/** Commands the lead set that wait for the person, for this project and for all projects, this project's first. */
+export const pendingJobs = (set: Settings, key: string): { scope: JobScope; sk: string; command: string; at?: string }[] =>
+  (key ? [key, '*'] : ['*']).flatMap(sk => {
+    const p = set.jobPending?.[sk]
+    return p?.command ? [{ scope: (sk === '*' ? 'all' : 'project') as JobScope, sk, command: p.command, ...(p.at ? { at: p.at } : {}) }] : []
+  })
+
+/** The waiting command that would be in force here once allowed: this project's, or all projects' when this project has none of its own. */
+export const pendingInForce = (set: Settings, key: string) =>
+  pendingJobs(set, key).find(p => p.scope === 'project' || set.jobCheckByProject?.[key]?.command === undefined)
+
+/** Settings with a scope's waiting command set, or removed (undefined). */
+export const withJobPending = (set: Settings, sk: string, command: string | undefined, at?: string): Settings => {
+  const all = { ...(set.jobPending ?? {}) }
+  if (command) all[sk] = { command, ...(at ? { at } : {}) }
+  else delete all[sk]
+  const { jobPending: _, ...rest } = set
+
+  return Object.keys(all).length ? { ...rest, jobPending: all } : rest
+}
+
+/** Settings with who approved a scope's command (AUTO_APPROVER or the person's quoted words), or nobody named (undefined). */
+export const withJobApprovedBy = (set: Settings, sk: string, by: string | undefined): Settings => {
+  const all = { ...(set.jobApprovedBy ?? {}) }
+  if (by) all[sk] = by
+  else delete all[sk]
+  const { jobApprovedBy: _, ...rest } = set
+
+  return Object.keys(all).length ? { ...rest, jobApprovedBy: all } : rest
+}
+
+/** "approved by auto-approve", "approved from chat: "yes"", or '' for a command the person typed or allowed. */
+export const approvalText = (by: string | undefined): string => (!by ? '' : by === AUTO_APPROVER ? `approved by ${AUTO_APPROVER}` : `approved from chat: "${by}"`)
 
 /** How long ago, in a few words: "just now", "4 min ago", "2 h ago", "3 d ago". */
 export const agoText = (iso: string | undefined, now: number): string => {

@@ -215,6 +215,13 @@ export type Settings = {
   jobCheckByProject?: Record<string, Partial<JobCheckConfig>>
   /** When every job of a step has ended, start a turn telling the chat (a note at its next turn while it is busy) (O14). */
   jobWake?: boolean
+  /**
+   * Job check commands the lead set through the plan tool that wait for the person's OK (0.45), keyed by scope ('*' = all
+   * projects, else the projectKey): never run until approved, when they move into jobCheck / jobCheckByProject.
+   */
+  jobPending?: Record<string, { command: string; at?: string }>
+  /** Who approved the command in force for a scope, when not the person in the pane: 'auto-approve', or their words the lead quoted (0.45). */
+  jobApprovedBy?: Record<string, string>
 }
 
 export type JobCheckConfig = {

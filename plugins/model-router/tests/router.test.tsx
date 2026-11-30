@@ -4385,7 +4385,7 @@ test('review fix 7: a started try still says so in the plan; n counts voiced tri
 })
 
 test('review fix 8: VERSION is the plugin version', () => {
-  expect(VERSION).toBe('0.45.0')
+  expect(VERSION).toBe('0.46.0')
 })
 
 // --- Verdicts asked for at the next turn (0.29.5) ---------------------------------------
@@ -5695,13 +5695,16 @@ test('O14 jobs are checked on a timer; all jobs of a step ended wakes an idle ch
   expect(ran.length).toBe(3)
   expect(ran.at(-1)).toContain('sq 482912')
   expect(ran.at(-1)).not.toContain('482910')
-  // Route down: no try for 5 min, then one; then 10 min.
+  // Route down: the back-off (5 min) is shorter than the interval (10 min), so the next try waits for the interval (0.45;
+  // before, it tried at 5 min); then 10 min.
   for (let i = 0; i < 4; i++) await clock.advance(60_000)
   expect(ran.length).toBe(3)
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
   await pane.press({ key: 'open:s2' })
-  expect(await pane.find({ type: 'Text', text: /^route down, next try in 1 min \(failed 4 min ago: ssh: connect to host cluster port 22: Network is unreachable\)$/ } as never)).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /^route down, next try in 6 min \(failed 4 min ago: ssh: connect to host cluster port 22: Network is unreachable\)$/ } as never)).toBeTruthy()
   await clock.advance(60_000)
+  expect(ran.length).toBe(3)
+  for (let i = 0; i < 5; i++) await clock.advance(60_000)
   expect(ran.length).toBe(4)
   for (let i = 0; i < 9; i++) await clock.advance(60_000)
   expect(ran.length).toBe(4)
@@ -6171,7 +6174,7 @@ test('0.43 the rules say in one short sentence that the plan tool also sets job 
 test('0.43 the plan tool schema offers jobs with the one-field shape, and the tool description stays short', async ($, on) => {
   const { registered } = await boot($, on, [])
   const schema = (registered.at(-1) as unknown as { inputSchema: { properties: Record<string, { properties?: Record<string, unknown> }> } }).inputSchema
-  expect(Object.keys(schema.properties.jobs!.properties!).sort()).toEqual(['command', 'intervalSec', 'scope', 'test', 'timeoutMs', 'wake'])
+  expect(Object.keys(schema.properties.jobs!.properties!).sort()).toEqual(['approvedBy', 'command', 'intervalSec', 'scope', 'test', 'timeoutMs', 'wake'])
   expect(((schema.properties.jobs as unknown) as { description: string }).description.length).toBeLessThan(450)
 })
 
@@ -6405,4 +6408,325 @@ test('0.45 without MODEL_ROUTER_HELPER a chat still loads the project\'s single 
   await $.turn.start({ text: 'continue', turnId: 't0' })
   expect(lastRow(rows)).toContain('Loaded open plan')
   expect(lastRow(rows)).toContain('# Model routing')
+})
+
+// --- 0.46: a job check command the lead sets waits for the person; job arrays; back-off, idle timer, interval, test ---
+
+type JobSx = {
+  jobCheck: { command: string; intervalSec: number; timeoutMs: number }
+  jobCheckByProject: Record<string, { command?: string; intervalSec?: number; timeoutMs?: number }>
+  jobPending?: Record<string, { command: string; at?: string }>
+  jobApprovedBy?: Record<string, string>
+}
+const runPlan = () => {
+  asker = async e => ({ result: { answers: { [e.questions[0]!.question]: 'Run it' } } }) as never
+}
+const logText = (files: Map<string, string>) => [...files].filter(([k]) => k.includes('/model-router/log/')).map(([, v]) => v).join('')
+
+test('0.45 a job check command the lead sets waits for the person: not run by test, timer or turn until Allow; the wait is stored and shown', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const ran: string[] = []
+  let clock!: ReturnType<typeof mock.clock>
+  const files = new Map<string, string>()
+  const { store } = await boot($, on, [['autoApprove', false]], [], files, () => {
+    clock = mock.clock(on, { now: Date.parse('2026-11-30T10:00:00Z') })
+    on('process.run', (_, e) => {
+      const cmd = (e as { argv: string[] }).argv.join(' ')
+      if (cmd.startsWith('sh -c')) ran.push(cmd)
+      return { value: { exitCode: 0, stdout: '482910 RUNNING 1:00\n', stderr: '' } }
+    })
+  })
+  runPlan()
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  const call = async (jobs: unknown) => String(((await $.tool.call({ tool: PLAN, jobs } as never)) as { result: string }).result)
+
+  // Set with an interval and a test in one call: nothing runs; the answer says it waits and how it is approved.
+  const said = await call({ command: 'lead-sq {ids}', intervalSec: 600, test: true })
+  expect(ran).toEqual([])
+  expect(said).toContain("Waits for the person's OK, not run until then (this project): lead-sq {ids}")
+  expect(said).toContain('jobs.approvedBy')
+  expect(said).toContain("Test: ✗ Not run: the command waits for the person's OK.")
+  let set = store.get('settings') as JobSx
+  expect(set.jobCheckByProject[projKey]?.command).toBeUndefined()
+  // The interval needs no approval and is set at once.
+  expect(set.jobCheckByProject[projKey]?.intervalSec).toBe(600)
+  expect(set.jobPending?.[projKey]?.command).toBe('lead-sq {ids}')
+
+  // Not by a turn, the idle timer, checkJobs or the pane's Test either.
+  await $.turn.start({ text: 'go', turnId: 't0' })
+  await clock.advance(20 * 60_000)
+  expect(String(((await $.tool.call({ tool: PLAN, checkJobs: true } as never)) as { result: string }).result)).toContain('not configured')
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  if (!(await pane.find({ type: 'Button', key: 'settings-done' } as never))) await pressPick(pane, 'settings')
+  expect(await pane.find({ type: 'Text', text: /a command waits for your OK/ } as never)).toBeTruthy()
+  if (!(await pane.find({ key: 'group-body:jobs' } as never))) await pane.press({ key: 'group:jobs' })
+  await pane.press({ key: 'jobs-test' })
+  expect(ran).toEqual([])
+  expect(await pane.find({ type: 'Text', text: /^Waits for your OK \(this project\): the lead set this command; it has not run\.$/ } as never)).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /^lead-sq \{ids\}$/ } as never)).toBeTruthy()
+  // The step's details say so too, with Allow beside it.
+  await pane.press({ key: 'settings-done' })
+  await pane.press({ key: 'open:s1' })
+  expect(await pane.find({ type: 'Text', text: /^Job check waits for your OK: lead-sq \{ids\}$/ } as never)).toBeTruthy()
+  expect(await pane.find({ type: 'Button', key: 'jobs-allow:s1' } as never)).toBeTruthy()
+  // /router jobs says it waits.
+  expect(String(((await $.command.run({ command: 'router', args: 'jobs' } as never)) as { text: string }).text)).toContain('A command the lead set waits for your OK (this project): lead-sq {ids}')
+
+  // The person allows it: in force, the wait gone, and it runs.
+  await pane.press({ key: `jobs-allow:${projKey}` })
+  set = store.get('settings') as JobSx
+  expect(set.jobCheckByProject[projKey]?.command).toBe('lead-sq {ids}')
+  expect(set.jobPending?.[projKey]).toBeUndefined()
+  await $.tool.call({ tool: PLAN, checkJobs: true } as never)
+  expect(ran.length).toBe(1)
+  expect(logText(files)).toContain('"jobs-approved"')
+
+  // A later change by the lead waits again; the approved one keeps running meanwhile; Discard drops it unrun.
+  expect(await call({ command: 'other {ids}' })).toContain('Waits for the person')
+  set = store.get('settings') as JobSx
+  expect(set.jobCheckByProject[projKey]?.command).toBe('lead-sq {ids}')
+  expect(set.jobPending?.[projKey]?.command).toBe('other {ids}')
+  if (!(await pane.find({ type: 'Button', key: 'settings-done' } as never))) await pressPick(pane, 'settings')
+  if (!(await pane.find({ key: 'group-body:jobs' } as never))) await pane.press({ key: 'group:jobs' })
+  await pane.press({ key: `jobs-discard:${projKey}` })
+  expect((store.get('settings') as JobSx).jobPending?.[projKey]).toBeUndefined()
+  expect(ran.some(r => r.includes('other'))).toBe(false)
+  await pane.unmount()
+})
+
+test('0.45 the lead approves a waiting command with approvedBy (refused without a quote), auto-approve approves at once; both said in the pane and logged', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const files = new Map<string, string>()
+  const { store } = await boot($, on, [['autoApprove', false]], [], files)
+  runPlan()
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  const call = async (jobs: unknown) => String(((await $.tool.call({ tool: PLAN, jobs } as never)) as { result: string }).result)
+
+  await call({ command: 'sq {ids}' })
+  expect(await call({ approvedBy: '  ' })).toContain('approvedBy must be a short quote')
+  expect((store.get('settings') as JobSx).jobPending?.[projKey]?.command).toBe('sq {ids}')
+  // approvedBy alone approves what waits.
+  const ok = await call({ approvedBy: 'yes, run sq' })
+  let set = store.get('settings') as JobSx
+  expect(set.jobCheckByProject[projKey]?.command).toBe('sq {ids}')
+  expect(set.jobPending?.[projKey]).toBeUndefined()
+  expect(set.jobApprovedBy?.[projKey]).toBe('yes, run sq')
+  expect(ok).toContain('Job checks (this project): sq {ids} (approved from chat: "yes, run sq")')
+  expect(logText(files)).toMatch(/"jobs-approved".*"chat"/)
+  // With a new command in the same call.
+  expect(await call({ command: 'sq2 {ids}', approvedBy: 'ok, sq2' })).toContain('approved from chat: "ok, sq2"')
+  expect((store.get('settings') as JobSx).jobCheckByProject[projKey]?.command).toBe('sq2 {ids}')
+  // Nothing waits: said so.
+  expect(await call({ approvedBy: 'sure' })).toContain('No command waits for approval')
+
+  // Auto-approve on: approved at once, said as such in the pane and the log.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  await pane.press({ key: 'auto' })
+  expect(await call({ command: 'auto {ids}' })).toContain('Command for this project approved by auto-approve.')
+  set = store.get('settings') as JobSx
+  expect(set.jobCheckByProject[projKey]?.command).toBe('auto {ids}')
+  expect(set.jobApprovedBy?.[projKey]).toBe('auto-approve')
+  if (!(await pane.find({ key: 'group-body:jobs' } as never))) await pane.press({ key: 'group:jobs' })
+  expect(await pane.find({ type: 'Text', text: /^The command was approved by auto-approve\.$/ } as never)).toBeTruthy()
+  expect(logText(files)).toMatch(/"jobs-approved".*"auto"/)
+  // A command the person types in the pane is theirs: no approver named.
+  await pane.input({ key: 'jobs-command', text: 'mine {ids}' })
+  set = store.get('settings') as JobSx
+  expect(set.jobCheckByProject[projKey]?.command).toBe('mine {ids}')
+  expect(set.jobApprovedBy?.[projKey]).toBeUndefined()
+  await pane.unmount()
+})
+
+test('0.45 commands stored before 0.45 count as approved; interval, time limit, wake and clearing need no approval', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const ran: string[] = []
+  const { store } = await boot($, on, [['autoApprove', false], ['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'old-sq {ids}', intervalSec: 600 } } }]], [], new Map(), () => {
+    on('process.run', (_, e) => {
+      const cmd = (e as { argv: string[] }).argv.join(' ')
+      if (cmd.startsWith('sh -c')) ran.push(cmd)
+      return { value: { exitCode: 0, stdout: '482910 RUNNING 1:00\n', stderr: '' } }
+    })
+  })
+  runPlan()
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  await $.tool.call({ tool: PLAN, checkJobs: true } as never)
+  expect(ran.length).toBe(1)
+  const call = async (jobs: unknown) => String(((await $.tool.call({ tool: PLAN, jobs } as never)) as { result: string }).result)
+  const r = await call({ intervalSec: 1800, timeoutMs: 30_000, wake: false })
+  expect(r).not.toContain('Waits for')
+  let set = store.get('settings') as JobSx & { jobWake: boolean }
+  expect(set.jobCheckByProject[projKey]).toEqual({ command: 'old-sq {ids}', intervalSec: 1800, timeoutMs: 30_000 })
+  expect(set.jobWake).toBe(false)
+  // The command in force sent again is not a change.
+  expect(await call({ command: 'old-sq {ids}' })).not.toContain('Waits for')
+  await call({ command: '' })
+  set = store.get('settings') as JobSx & { jobWake: boolean }
+  expect(set.jobCheckByProject[projKey]?.command).toBeUndefined()
+  expect(set.jobPending).toBeUndefined()
+})
+
+test('0.45 a job id starting with - is not a job id (it would be an option to squeue or sacct); +, _ and digits are', async ($, on) => {
+  const ran: string[] = []
+  const projKey = projectKeyOf('default')
+  await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}' } } }]], [], new Map(), () => {
+    on('process.run', (_, e) => {
+      ran.push((e as { argv: string[] }).argv.join(' '))
+      return { value: { exitCode: 0, stdout: '', stderr: '' } }
+    })
+  })
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910', '--help', '-u', '777+0', '123_4'] } }] } as never)
+  await $.tool.call({ tool: PLAN, checkJobs: true } as never)
+  const cmd = ran.find(r => r.startsWith('sh -c sq'))!
+  expect(cmd).toContain('482910,777+0,123_4')
+  expect(cmd).not.toContain('-u')
+  expect(cmd).not.toContain('--help')
+})
+
+test('0.45 job arrays and hetjobs: element lines count for their job; active while any element is, else the worst end', () => {
+  // squeue: one element runs, a range waits.
+  let out = parseJobOutput('123_4 RUNNING 1:00 node1\n123_[5-10%2] PENDING 0:00 (JobArrayTaskLimit)\n', ['123'])
+  expect(out['123']!.badge).toBe('R')
+  expect(out['123']!.reason).toBe('2 parts: 1 R, 1 PD')
+  out = parseJobOutput('123_[1-10] PENDING\n', ['123'])
+  expect(out['123']!.badge).toBe('PD')
+  // sacct: all ended, one failed: the job failed.
+  out = parseJobOutput('123_1 COMPLETED 1:00\n123_2 FAILED 0:10\n123_3 COMPLETED 1:00\n', ['123'])
+  expect(out['123']).toMatchObject({ badge: 'FAIL', bad: true, reason: '3 parts: 2 CD, 1 FAIL' })
+  out = parseJobOutput('123_1 COMPLETED 1:00\n123_2 COMPLETED 1:00\n', ['123'])
+  expect(out['123']!.badge).toBe('CD')
+  // Hetjob components.
+  out = parseJobOutput('777+0 RUNNING 2:00\n777+1 PENDING\n', ['777'])
+  expect(out['777']!.badge).toBe('R')
+  out = parseJobOutput('777+0 COMPLETED 2:00\n777+1 OUT_OF_MEMORY 1:00\n', ['777'])
+  expect(out['777']!.badge).toBe('OOM')
+  // An element asked about by itself: its own line, or the pending range it sits in; outside every range it is gone.
+  out = parseJobOutput('123_4 RUNNING 1:00\n123_[5-10] PENDING\n', ['123_4', '123_7', '123_11', '777+0'])
+  expect(out['123_4']!.badge).toBe('R')
+  expect(out['123_7']!.badge).toBe('PD')
+  expect(out['123_11']!.badge).toBe('gone')
+  // A plain job keeps its own line; sacct's steps (123.batch) do not change it.
+  out = parseJobOutput('482910 RUNNING 1:00\n482910.batch RUNNING 1:00\n', ['482910'])
+  expect(out['482910']!.badge).toBe('R')
+  expect(out['482910']!.reason).toBeUndefined()
+})
+
+test('0.45 an array job running is not told as ended; its elements all ended are', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const prompts: string[] = []
+  let stdout = '4829100_1 RUNNING 1:00\n4829100_[2-4] PENDING\n'
+  await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}' } } }]], [], new Map(), () => {
+    on('process.run', () => ({ value: { exitCode: 0, stdout, stderr: '' } }))
+    on('prompt.submit', (_, e) => {
+      prompts.push((e as { text: string }).text)
+      return { text: (e as { text: string }).text }
+    })
+  })
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['4829100'] } }] } as never)
+  const r = String(((await $.tool.call({ tool: PLAN, checkJobs: true } as never)) as { result: string }).result)
+  expect(r).toContain('4829100 R')
+  expect(r).not.toContain('ended')
+  stdout = '4829100_1 COMPLETED 1:00\n4829100_2 COMPLETED 1:00\n4829100_3 TIMEOUT 1:00\n4829100_4 COMPLETED 1:00\n'
+  const r2 = String(((await $.tool.call({ tool: PLAN, checkJobs: true } as never)) as { result: string }).result)
+  expect(r2).toContain('All jobs of [s1] ended: 1 TO.')
+  void prompts
+})
+
+test('0.45 while the route is down, a periodic check waits for the interval when it is longer than the back-off', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const ran: string[] = []
+  let clock!: ReturnType<typeof mock.clock>
+  await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}', intervalSec: 1800 } } }]], [], new Map(), () => {
+    clock = mock.clock(on, { now: Date.parse('2026-11-30T10:00:00Z') })
+    on('process.run', (_, e) => {
+      const cmd = (e as { argv: string[] }).argv.join(' ')
+      if (cmd.startsWith('sh -c sq')) ran.push(cmd)
+      return { value: { exitCode: 255, stdout: '', stderr: 'ssh: connect to host cluster port 22: Network is unreachable' } }
+    })
+  })
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  await $.turn.start({ text: 'go', turnId: 't0' })
+  await clock.settle()
+  expect(ran.length).toBe(1)
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't0', reason: 'answer' } as never)
+  // The back-off after one failure is 5 min; the interval is 30: no try before 30 min.
+  for (let i = 0; i < 29; i++) await clock.advance(60_000)
+  expect(ran.length).toBe(1)
+  await clock.advance(60_000)
+  expect(ran.length).toBe(2)
+})
+
+test('0.45 after session.start (a reload) the idle job timer runs again, with no turn or plan call', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const ran: string[] = []
+  let clock!: ReturnType<typeof mock.clock>
+  await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}', intervalSec: 600 } } }]], [], new Map(), () => {
+    clock = mock.clock(on, { now: Date.parse('2026-11-30T10:00:00Z') })
+    on('process.run', (_, e) => {
+      const cmd = (e as { argv: string[] }).argv.join(' ')
+      if (cmd.startsWith('sh -c sq')) ran.push(cmd)
+      return { value: { exitCode: 0, stdout: '482910 RUNNING 1:00\n', stderr: '' } }
+    })
+  })
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  await $.tool.call({ tool: PLAN, checkJobs: true } as never)
+  expect(ran.length).toBe(1)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(11 * 60_000)
+  expect(ran.length).toBe(2)
+})
+
+test('0.45 the tool takes the intervals the pane offers (0, or 60 s and more) and both say them alike (90 s)', async ($, on) => {
+  const { store } = await boot($, on, [])
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  const call = async (jobs: unknown) => String(((await $.tool.call({ tool: PLAN, jobs } as never)) as { result: string }).result)
+  await call({ command: 'sq {ids}' })
+  const before = JSON.stringify(store.get('settings'))
+  const low = await call({ intervalSec: 20 })
+  expect(low).toContain('Job checks not changed')
+  expect(low).toMatch(/intervalSec must be 0.*60 to 86400/)
+  expect(JSON.stringify(store.get('settings'))).toBe(before)
+  expect(await call({ intervalSec: 90 })).toContain('every 90 s')
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pressPick(pane, 'settings')
+  expect(await pane.find({ type: 'Text', text: /this project · every 90 s/ } as never)).toBeTruthy()
+  expect(String(((await $.command.run({ command: 'router', args: 'jobs' } as never)) as { text: string }).text)).toContain('every 90 s')
+  await pane.unmount()
+})
+
+test('0.45 jobs.test leaves the back-off alone and says so; it never runs while another check runs', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  const ran: string[] = []
+  let release: (() => void) | undefined
+  let hang = false
+  await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}', intervalSec: 600 } } }]], [], new Map(), () => {
+    mock.clock(on, { now: Date.parse('2026-11-30T10:00:00Z') })
+    on('process.run', async (_, e) => {
+      const cmd = (e as { argv: string[] }).argv.join(' ')
+      if (!cmd.startsWith('sh -c sq')) return { value: { exitCode: 1, stdout: '', stderr: '' } }
+      ran.push(cmd)
+      if (hang) await new Promise<void>(r => (release = r))
+      return { value: { exitCode: 255, stdout: '', stderr: 'ssh: connect to host cluster port 22: Network is unreachable' } }
+    })
+  })
+  await $.tool.call({ tool: PLAN, steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'here', links: { jobs: ['482910'] } }] } as never)
+  const call = async (jobs: unknown) => String(((await $.tool.call({ tool: PLAN, jobs } as never)) as { result: string }).result)
+  const t = await call({ test: true })
+  expect(t).not.toContain('This counts as the route being down')
+  expect(t).toContain('This test leaves periodic checks as they are')
+  // No back-off started: the pane's ↻ Jobs shows no route-down window.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  expect(((await pane.find({ type: 'Button', key: 'check-jobs' } as never)) as { text?: string }).text).toBe('↻ Jobs')
+  await pane.unmount()
+  // A check that is still running: the test waits its turn instead of running beside it.
+  hang = true
+  const n = ran.length
+  const checking = $.tool.call({ tool: PLAN, checkJobs: true } as never)
+  for (let i = 0; i < 200 && !release; i++) await new Promise(r => setTimeout(r, 1))
+  expect(ran.length).toBe(n + 1)
+  expect(await call({ test: true })).toContain('A check is running')
+  expect(ran.length).toBe(n + 1)
+  hang = false
+  release?.()
+  await checking
 })
