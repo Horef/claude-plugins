@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.45.0 (2026-11-30)
+- Claude accounts on one computer share settings.json but keep their own helper orders, per-kind helpers and helpers.py path (accounts.<key>); before, each account read the other's writes as hand edits and took its helper order. Switch: Diagnostics > Same settings in all Claude accounts. Helper chats (MODEL_ROUTER_HELPER, set by herdr-delegate 0.16) keep no plan and get no planning rules. composeHooks option, turned off by the router where sec-default sends prompt.compose past it (no notice in later chats). Unchanged-file writes skipped; invalid hand edits kept as .unreadable; per-account log folder; 11 undeclared state values declared (validate passed again). VERSION in logic.ts follows the manifest again (stuck at 0.30.0 since 0.31: the log and Herdr snapshot said 0.30.0). Readers of the new MODEL_ROUTER_HELPER contract: herdr-delegate is its owner (D11).
+
 ## 0.44.0 (2026-11-28)
 - auto-approve also approves gates the lead set (owner's request 2026-11-28): approved when the step starts, by auto-approve; gates the person adds in the pane still wait
 
