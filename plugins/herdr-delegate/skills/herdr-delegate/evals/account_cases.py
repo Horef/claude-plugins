@@ -68,12 +68,19 @@ code, out, _ = run("account", "add", "claudeuni", "~/.claude-uni")
 tpl = tmp / "cfg" / "herdr-core" / "templates" / "claudeuni-deep.md"
 check(code == 0 and "wrote  claudeuni-deep" in out and tpl.exists(), "account add renders the three tiers", out)
 cmd = next(l for l in tpl.read_text().splitlines() if l.startswith("command: "))
-check(cmd == f"command: CLAUDE_CONFIG_DIR={home}/.claude-uni claude --model opus --effort high --permission-mode auto", "account template command", cmd)
+check(cmd == f"command: MODEL_ROUTER_HELPER=1 CLAUDE_CONFIG_DIR={home}/.claude-uni claude --model opus --effort high --permission-mode auto", "account template command (marked as a helper for model-router)", cmd)
 check(helpers.command_of("claudeuni-deep") == "claude", "command_of skips the CLAUDE_CONFIG_DIR assignment")
 _claude_cmd = "CLAUDE_CONFIG_DIR={config_dir} claude --model {model} --effort {effort} --permission-mode auto"
 main_cmd = helpers.command_for("claudemain", {"kind": "claude", "config_dir": "~/.claude", "command": _claude_cmd}, "sonnet", "high")
-check(main_cmd == "env -u CLAUDE_CONFIG_DIR claude --model sonnet --effort high --permission-mode auto",
+check(main_cmd == "MODEL_ROUTER_HELPER=1 env -u CLAUDE_CONFIG_DIR claude --model sonnet --effort high --permission-mode auto",
       "the default account (~/.claude) runs with CLAUDE_CONFIG_DIR unset, not set to ~/.claude (O23)", main_cmd)
+# model-router 0.45 reads MODEL_ROUTER_HELPER in a Claude helper's chat: no plan of the lead's is loaded or written there.
+marked = helpers.command_for("claudex", {"kind": "claude", "config_dir": "~/.claude-uni", "command": "MODEL_ROUTER_HELPER=1 " + _claude_cmd}, "opus", "high")
+check(marked.count("MODEL_ROUTER_HELPER") == 1, "a command that already sets the helper mark is not marked twice", marked)
+other = helpers.command_for("kiroz", {"kind": "kiro", "command": "kiro-cli chat --model {model}"}, "m", "high")
+check("MODEL_ROUTER_HELPER" not in other, "only Claude Code helpers are marked", other)
+argv, env_add, unset = helpers.headless_argv("claudex", {"kind": "claude", "config_dir": "~/.claude-uni", "headless": "CLAUDE_CONFIG_DIR={config_dir} claude -p {prompt}"}, None, "opus", "high", "hi")
+check(env_add.get("MODEL_ROUTER_HELPER") == "1" and argv[:2] == ["claude", "-p"], "a direct-mode Claude helper is marked too", str((argv, env_add)))
 _tpl = tmp / "cfg" / "herdr-core" / "templates" / "zz-envtest.md"
 _tpl.write_text("---\nname: zz-envtest\ncommand: env -u CLAUDE_CONFIG_DIR claude --model sonnet\n---\n")
 check(helpers.command_of("zz-envtest") == "claude", "command_of skips a leading env -u NAME")

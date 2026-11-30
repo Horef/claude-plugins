@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.16.0 (2026-11-30)
+- Claude Code helpers start with MODEL_ROUTER_HELPER=1 (terminal templates and direct mode), so model-router 0.45 keeps no plan in a helper chat and never loads or writes the lead's saved plan; re-render templates with helpers.py render. Reader: model-router (register.tsx isHelperChat).
+
 ## 0.15.0 (2026-11-19)
 - models reports NEW and GONE ids (any name), --json and --cached; the argon tier is now 'second' (alias kept); agy deep and second default to Gemini 4 Neon high; direct mode: helpers.py run runs a helper headless without Herdr, config shows direct per provider (contract read by model-router) (O33)
 
