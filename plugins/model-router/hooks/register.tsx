@@ -248,7 +248,11 @@ const EFFORT_LOG_CAP = 200
 const HISTORY_CAP = 500
 
 // What the router saw in this load, for the plan tool's status check.
-const diag = { turns: 0, appends: 0, composes: 0, lastError: '' }
+const diag = { turns: 0, appends: 0, composes: 0, composeSeen: 0, lastError: '' }
+// Whether this module registered its prompt.compose and session.compact hooks (the composeHooks option), and whether
+// this load already looked for them being sent past it (0.45).
+let composeHooksOn = true
+let composeLooked = false
 
 // The surface the chat started on, for the log and the report.
 let surfaceNow: string | undefined
@@ -2897,6 +2901,25 @@ ${tiers}
 5. Mark "here" steps done through ${PLAN_TOOL} (done: [ids]) as you finish them. A group is done when all its parts are; naming it in done marks its unfinished parts done. Every delegated step (a subagent${live ? ' or helper' : ''} step, parts included) needs a verdict once you have checked its result: call ${PLAN_TOOL} with done: [{id, verdict, why}] (a subagent step is marked done when its agent ends; still give it one). The verdict says what happened, not how it felt: "ok" = you used the result as returned or with small edits; "weak" = it needed a rerun, you redid part of it, or review found a substantive error; "overkill" = plainly mechanical work (finding, listing, extracting, short output, no judgment) that ran above the light tier; "cut-short" = the run was stopped by something outside the model (lost connection, quota or rate limit, a crash, the person stopping it): it says nothing about the model. why: a few words. ${PLAN_TOOL} also sets job checks (jobs) and a step's links, gates and waits (update).${helperText}${skillRule}${
     set.hereEffort.enabled ? `\n\nHere-step effort (an experiment the user turned on): ${hereEffortRule(set)}` : ''
   }`
+}
+
+/**
+ * After the main chat's first finished turn: when prompt.compose never reached this module, something above it (on a
+ * Team account, Claude Code's sec-default) sends it past every person's mod, and Claude Code says so in each new chat.
+ * The router then switches its composeHooks option off, so later chats register neither hook (session.compact is kept
+ * from mods by the same plugin); it needs neither. Once per load; never throws.
+ */
+async function composeBypassed($: EngineInterface) {
+  if (!composeHooksOn || composeLooked) return
+  composeLooked = true
+  if (diag.composeSeen > 0) return
+  try {
+    const r = await $.config.set({ key: 'model-router.composeHooks', value: false })
+    const deny = r && typeof r === 'object' && 'deny' in r ? String((r as { deny: unknown }).deny) : ''
+    await logEvent($, 'compose-bypassed', deny ? { set: false, deny: deny.slice(0, 120) } : { set: true })
+  } catch (err) {
+    await fault($, 'compose-option', err)
+  }
 }
 
 /** What a helper chat is told in place of the rules (0.45). */
@@ -5554,7 +5577,9 @@ async function updateCommand($: EngineInterface, sub: string): Promise<string> {
   ].join('\n')
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  composeHooksOn = options?.composeHooks !== false
+  composeLooked = false
   on('session.start', async ($, e, next) => {
     jobTimer?.cancel()
     jobTimer = undefined
@@ -6034,6 +6059,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const ran = await next(e)
     if (!e.agentId) leadBusy = false
+    if (!e.agentId) await composeBypassed($)
     if (!e.agentId) return ran
     const step = await stepOfAgent($, e.agentId)
     if (!step) return ran
@@ -6180,7 +6206,9 @@ export const register: Register = on => {
 
   // A summarization of the main chat drops the rules and the plan from the
   // history: the next typed message brings them back.
-  on('session.compact', async ($, e, next) => {
+  // Not registered when switched off: on a Team account sec-default sends both events past every person's mod and
+  // Claude Code shows a notice for each skipped hook; the router does without them (0.29.3).
+  if (composeHooksOn) on('session.compact', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId || 'skip' in done) return done
     await update($, delivery, d => ({ ...d, inChat: false, planDue: true }))
@@ -6189,7 +6217,8 @@ export const register: Register = on => {
     return done
   })
 
-  on('prompt.compose', async ($, e, next) => {
+  if (composeHooksOn) on('prompt.compose', async ($, e, next) => {
+    diag.composeSeen += 1
     const composed = await next(e)
     if (!e.tools.includes(PLAN_TOOL) || !e.tools.includes('Agent')) return composed
     diag.composes += 1
