@@ -143,7 +143,7 @@ import {
 import { CHECK_TIMEOUT_MS, UPDATING_URL, afterCheck, changelogUrl, dueForCheck, guideUrl, isDevInstall, isNewer, manifestUrl, updateRequest, versionOfManifest } from './update'
 import type { UpdateState } from './update'
 import { TAGS, checkNote, findNote, mergeNotes, normId, parseNotesFile } from './notes'
-import { activeJobIds, asDeps, jobConfigText, parseJobsRequest, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, gateStateText, isLeadGate, AUTO_APPROVER, isBlocked, backoffMin, endedSteps, capturedFields, isGated, isRouteError, linkSource, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, approvalText, everyText, jobScopeKey, pendingInForce, pendingJobs, withJobApprovedBy, withJobPending, mergeLinks, mergePersistedSteps, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck } from './plans'
+import { activeJobIds, asDeps, jobConfigText, parseJobsRequest, asGate, cleanLinks, effectiveJobCheck, extractHcLinks, formatJobSummary, gatePrompt, gateStateText, isLeadGate, AUTO_APPROVER, isBlocked, backoffMin, endedSteps, capturedFields, isGated, isRouteError, linkSource, toggleDep, withLinkField, jobCheckSource, jobCommandFor, jobsBadge, jobsCheckedText, jobsToWatch, routeDownText, approvalText, everyText, jobScopeKey, pendingInForce, pendingJobs, withJobApprovedBy, withJobPending, mergeLinks, normPlanName, parseJobIds, parseJobOutput, parsePersistedPlan, planSummaryOf, projectKeyOf, unmetDeps, validateDeps, withJobCheck, isPlanRevision, mergePlanSteps, newestStamp, stampChanged } from './plans'
 import type { JobScope, LinkField } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
@@ -214,6 +214,9 @@ const welcomeSeen = atom({ plugin: 'model-router', key: 'welcomeSeen' } as const
 // Active named persistent plan ('' = ephemeral) and per-project plan switcher state (O13).
 const planName = atom({ plugin: 'model-router', key: 'planName' } as const, '')
 const planRevision = atom({ plugin: 'model-router', key: 'planRevision' } as const, 0)
+// The named plan's tombstones (step ids a replan removed, and when) and when its open/closed status last changed (0.45).
+const planRemoved = atom({ plugin: 'model-router', key: 'planRemoved' } as const, {})
+const planStatusAt = atom({ plugin: 'model-router', key: 'planStatusAt' } as const, 0)
 const openPlans = atom({ plugin: 'model-router', key: 'openPlans' } as const, [])
 const showPlans = atom({ plugin: 'model-router', key: 'showPlans' } as const, false)
 // Closed saved plans of this project (the drawer's Closed list), whether it is open, and why a pane action was refused.
@@ -1053,9 +1056,17 @@ async function refreshStatus($: EngineInterface) {
   await publishState($)
 }
 
-/** Changes the plan's steps; a group's status follows its parts. */
+// A hybrid clock for step change stamps (0.45): milliseconds, never back, always past every stamp read from a saved plan,
+// so a change made here after reading another chat's change is the newer one even when that chat's clock runs ahead.
+let clockFloor = 0
+const stampNow = (): number => (clockFloor = Math.max(Date.now(), clockFloor + 1))
+const observeStamp = (at: number) => {
+  if (at > clockFloor) clockFloor = at
+}
+
+/** Changes the plan's steps; a group's status follows its parts, and a step that changed is stamped (`changedAt`). */
 async function setSteps($: EngineInterface, fn: (list: Step[]) => Step[]) {
-  await update($, steps, list => settleGroups(fn(list)))
+  await update($, steps, list => stampChanged(list, settleGroups(fn(list)), stampNow))
 }
 
 async function editStep($: EngineInterface, id: string, fn: (s: Step) => Step) {
@@ -1071,6 +1082,8 @@ async function clearPlan($: EngineInterface) {
   await update($, planStatus, () => 'none')
   await update($, planName, () => '')
   await update($, planRevision, () => 0)
+  await update($, planRemoved, () => ({}))
+  await update($, planStatusAt, () => 0)
   await refreshStatus($)
 }
 
@@ -1137,71 +1150,200 @@ async function refreshOpenPlans($: EngineInterface) {
   return all
 }
 
-async function saveActivePlan($: EngineInterface, overrideStatus?: 'open' | 'closed') {
-  const name = await read($, planName)
-  if (!name) return
+/** A saved plan of this project, or undefined (none, unreadable, or no plans folder). */
+async function readPlanDoc($: EngineInterface, name: string): Promise<PersistedPlan | undefined> {
   const dir = await plansDir($)
-  if (!dir) return
-  const path = `${dir}/${name}.json`
-  await locked(`plan:${name}`, async () => {
-    const raw = await readText($, path)
-    const disk = raw ? parsePersistedPlan(raw) : undefined
-    const localRev = await read($, planRevision)
-    let current = await read($, steps)
-    if (disk && disk.revision > localRev && overrideStatus !== 'closed') {
-      current = settleGroups(mergePersistedSteps(disk.steps, current))
-      await update($, steps, () => current)
-    }
-    const now = new Date().toISOString()
-    const nextRev = Math.max(disk?.revision ?? 0, localRev) + 1
-    const doc: PersistedPlan = {
-      version: 1,
-      name,
-      project: projectInfo.root || disk?.project || '',
-      status: overrideStatus ?? (disk?.status === 'closed' ? 'open' : 'open'),
-      createdAt: disk?.createdAt ?? now,
-      updatedAt: now,
-      revision: nextRev,
-      planStatus: await read($, planStatus),
-      steps: current,
-    }
-    await $.fs.write(path, `${JSON.stringify(doc, null, 2)}\n`)
-    await update($, planRevision, () => nextRev)
-  })
-  await refreshOpenPlans($)
+  if (!dir) return undefined
+  const raw = await readText($, `${dir}/${name}.json`)
+
+  return raw ? parsePersistedPlan(raw) : undefined
 }
 
-async function syncActivePlan($: EngineInterface) {
-  const name = await read($, planName)
-  if (!name) return
+/**
+ * Read-modify-write of one plan file (0.45). Chats in other processes write the same file and the fs API has neither a
+ * lock nor a rename, so the file is read immediately before each write (`make` builds the new doc from what it holds,
+ * synchronously) and read back after it: if another chat wrote in between, the change is made again on top of what that
+ * chat wrote, up to three times. Within this process `locked` serialises the writes. `make` returning undefined writes nothing.
+ */
+async function writePlanDoc($: EngineInterface, name: string, make: (disk: PersistedPlan | undefined) => PersistedPlan | undefined): Promise<PersistedPlan | undefined> {
   const dir = await plansDir($)
-  if (!dir) return
-  const raw = await readText($, `${dir}/${name}.json`)
-  const disk = raw ? parsePersistedPlan(raw) : undefined
-  if (!disk) return
-  const localRev = await read($, planRevision)
-  if (disk.revision <= localRev) return
-  await update($, steps, () => settleGroups(disk.steps))
-  await update($, planStatus, () => disk.planStatus)
-  await update($, planRevision, () => disk.revision)
+  if (!dir) throw new Error('no plans folder (HOME not set)')
+  const path = `${dir}/${name}.json`
+
+  return locked(`plan:${name}`, async () => {
+    let written: PersistedPlan | undefined
+    for (let i = 0; i < 3; i += 1) {
+      const raw = await readText($, path)
+      const doc = make(raw ? parsePersistedPlan(raw) : undefined)
+      if (!doc) return written
+      const text = `${JSON.stringify(doc, null, 2)}\n`
+      await $.fs.write(path, text)
+      written = doc
+      if ((await readText($, path)) === text) break
+    }
+
+    return written
+  })
+}
+
+/** The saved plan was closed after this chat last read or wrote it: a close made elsewhere sticks (0.45). */
+const closedSince = (disk: PersistedPlan, rev: number, statusAt: number) => disk.status === 'closed' && (disk.revision > rev || (disk.statusAt ?? 0) > statusAt)
+
+/** This chat's copy takes in a saved doc: per step the newer copy, tombstones from both, and the doc's revision and status time. */
+async function takeDoc($: EngineInterface, doc: PersistedPlan) {
+  observeStamp(newestStamp(doc.steps, doc.removed, doc.statusAt))
+  const removed = await read($, planRemoved)
+  let left: Record<string, number> = {}
+  await update($, steps, cur => {
+    const m = mergePlanSteps(doc, { steps: cur, removed })
+    left = m.removed
+
+    return settleGroups(m.steps)
+  })
+  await update($, planRemoved, () => left)
+  await update($, planRevision, r => Math.max(r, doc.revision))
+  await update($, planStatusAt, at => Math.max(at, doc.statusAt ?? 0))
+}
+
+/** The plan in force was closed in another chat: this chat keeps its steps, stops saving them, and the lead is told. */
+async function detachClosed($: EngineInterface, name: string) {
+  await update($, planName, () => '')
+  await update($, planRevision, () => 0)
+  await update($, planRemoved, () => ({}))
+  await update($, planStatusAt, () => 0)
+  await update($, notes, n => [
+    ...n,
+    `The plan "${name}" was closed in another chat: this chat keeps its steps but no longer saves them. To work on the saved plan again, open it (${PLAN_TOOL} with plan: {action: "open", name: "${name}", discard: true}).`,
+  ])
+  await refreshOpenPlans($).catch(() => undefined)
   await refreshStatus($)
 }
 
-async function openNamedPlan($: EngineInterface, rawName: string): Promise<{ ok: boolean; text: string }> {
+/**
+ * Saves the plan in force to its file, merged with what the file holds (`mergePlanSteps`): never throws. `status` sets the
+ * plan open or closed (stamped, so the newest open or close wins); without it a plan closed elsewhere since this chat last
+ * looked is not reopened: this chat lets go of it instead. `fresh` writes the plan anew over a closed plan of the same
+ * name: the old steps are not merged in, and tombstones keep other chats' copies of them out. False when the write failed
+ * (the lead is told by a router note).
+ */
+async function saveActivePlan($: EngineInterface, opts: { status?: 'open' | 'closed'; fresh?: boolean } = {}): Promise<boolean> {
+  const name = await read($, planName)
+  // No name, or no plans folder (no HOME): nothing to save, as before.
+  if (!name || !(await plansDir($))) return true
+  try {
+    const local = await read($, steps)
+    const removed = await read($, planRemoved)
+    const rev = await read($, planRevision)
+    const statusAt = await read($, planStatusAt)
+    const pStatus = await read($, planStatus)
+    let closed = false
+    const doc = await writePlanDoc($, name, disk => {
+      if (!opts.status && disk && closedSince(disk, rev, statusAt)) {
+        closed = true
+        return undefined
+      }
+      let merged: { steps: Step[]; removed: Record<string, number> }
+      if (disk && !opts.fresh) {
+        merged = mergePlanSteps(disk, { steps: local, removed })
+      } else if (disk) {
+        observeStamp(newestStamp(disk.steps, disk.removed, disk.statusAt))
+        const ids = new Set(local.map(s => s.id))
+        const gone: Record<string, number> = {}
+        for (const s of disk.steps) if (!ids.has(s.id)) gone[s.id] = stampNow()
+        merged = { steps: local.map(s => ({ ...s, changedAt: stampNow() })), removed: gone }
+      } else {
+        merged = { steps: [...local], removed: { ...removed } }
+      }
+      const now = new Date().toISOString()
+      const at = opts.status ? stampNow() : Math.max(statusAt, disk?.statusAt ?? 0)
+
+      return {
+        version: 1,
+        name,
+        project: projectInfo.root || disk?.project || '',
+        status: opts.status ?? 'open',
+        createdAt: disk && !opts.fresh ? disk.createdAt : now,
+        updatedAt: now,
+        revision: Math.max(disk?.revision ?? 0, rev) + 1,
+        planStatus: pStatus,
+        steps: settleGroups(merged.steps),
+        ...(Object.keys(merged.removed).length ? { removed: merged.removed } : {}),
+        ...(at ? { statusAt: at } : {}),
+      }
+    })
+    if (closed) {
+      await detachClosed($, name)
+      return true
+    }
+    if (doc) {
+      if (opts.fresh) await update($, planRemoved, () => ({}))
+      await takeDoc($, doc)
+      await update($, planRevision, () => doc.revision)
+      await update($, planStatusAt, () => doc.statusAt ?? 0)
+    }
+    await refreshOpenPlans($)
+
+    return true
+  } catch (err) {
+    await fault($, 'plan-save', err)
+    await update($, notes, n => [...n, `Could not save the plan "${name}" (${String(err).slice(0, 120)}): the change holds in this chat; the next save tries again.`])
+
+    return false
+  }
+}
+
+/** Takes in what other chats saved of the plan in force since this chat last looked (a merge, never a replacement); never throws. */
+async function syncActivePlan($: EngineInterface) {
+  const name = await read($, planName)
+  if (!name) return
+  try {
+    const disk = await readPlanDoc($, name)
+    if (!disk) return
+    const rev = await read($, planRevision)
+    if (disk.revision <= rev) return
+    if (closedSince(disk, rev, await read($, planStatusAt))) return void (await detachClosed($, name))
+    await takeDoc($, disk)
+    // An approval in another chat counts here; a plan whose question is open in this chat keeps waiting for it.
+    if ((await read($, planStatus)) !== 'pending') await update($, planStatus, () => disk.planStatus)
+    await refreshStatus($)
+  } catch (err) {
+    await fault($, 'plan-sync', err)
+  }
+}
+
+/** Makes a saved plan the one in force: its steps, name, revision, tombstones, status time and approval as saved. */
+async function loadPlanDoc($: EngineInterface, disk: PersistedPlan) {
+  observeStamp(newestStamp(disk.steps, disk.removed, disk.statusAt))
+  await update($, steps, () => settleGroups(disk.steps))
+  await update($, planName, () => disk.name)
+  await update($, planRevision, () => disk.revision)
+  await update($, planRemoved, () => ({ ...(disk.removed ?? {}) }))
+  await update($, planStatusAt, () => disk.statusAt ?? 0)
+  // A plan saved while it waited for approval still waits (0.45: it was always loaded as approved).
+  await update($, planStatus, () => disk.planStatus)
+}
+
+/**
+ * Opens a saved plan. The plan in force is not dropped silently: a named one is saved first; an unnamed one with
+ * unfinished steps is refused unless `discard` (the person's own open from the pane or /router passes it).
+ */
+async function openNamedPlan($: EngineInterface, rawName: string, discard = false): Promise<{ ok: boolean; text: string }> {
   const name = normPlanName(rawName)
   if (!name) return { ok: false, text: `Invalid plan name "${rawName}". Use lowercase letters, digits, dots, underscores or hyphens.` }
   const dir = await plansDir($)
   if (!dir) return { ok: false, text: 'Cannot resolve plans directory (HOME not set).' }
-  const raw = await readText($, `${dir}/${name}.json`)
-  const disk = raw ? parsePersistedPlan(raw) : undefined
+  const active = await read($, planName)
+  if (active) {
+    if (!(await saveActivePlan($))) return { ok: false, text: `Could not save the plan in force ("${active}") first, so nothing was opened.` }
+  } else if (!discard && (await read($, steps)).some(s => !s.group && s.status !== 'done')) {
+    return { ok: false, text: `The plan in force has unfinished steps and no name: save it first (plan: {action: "save", name}), or open with discard: true to drop it.` }
+  }
+  const disk = await readPlanDoc($, name)
   if (!disk) return { ok: false, text: `No saved plan named "${name}" in this project.` }
-  await update($, steps, () => settleGroups(disk.steps))
-  await update($, planName, () => disk.name)
-  await update($, planRevision, () => disk.revision)
-  await update($, planStatus, () => 'approved')
+  await loadPlanDoc($, disk)
   await update($, draft, () => ({}))
   await update($, showPlans, () => false)
-  if (disk.status === 'closed') await saveActivePlan($, 'open')
+  if (disk.status === 'closed') await saveActivePlan($, { status: 'open' })
   else await refreshOpenPlans($)
   await refreshStatus($)
   const s = planSummaryOf(disk)
@@ -1211,27 +1353,31 @@ async function openNamedPlan($: EngineInterface, rawName: string): Promise<{ ok:
 
 /**
  * Saves the plan in force under a name (the plan tool's save, the pane's Save as, /router plans save). From the pane and
- * the slash command (`fresh`), a name another saved plan already has is refused rather than merged into it.
+ * the slash command (`fresh`), a name another saved plan already has is refused rather than merged into it. A closed
+ * plan of that name is written over, never merged in (0.45).
  */
 async function saveNamedPlan($: EngineInterface, rawName: unknown, fresh = false): Promise<{ ok: boolean; text: string }> {
   const slug = normPlanName(rawName)
   if (!slug) return { ok: false, text: fresh ? 'Use lowercase letters, digits, dots, underscores or hyphens (e.g. v1-sweep).' : 'Invalid plan name for save.' }
   if ((await read($, steps)).length === 0) return { ok: false, text: 'No active plan steps to save.' }
-  if (fresh && slug !== (await read($, planName))) {
-    const dir = await plansDir($)
-    if (dir && (await readText($, `${dir}/${slug}.json`))) return { ok: false, text: `A saved plan is already called "${slug}": open it from Plans, or pick another name.` }
+  const active = await read($, planName)
+  const other = slug !== active ? await readPlanDoc($, slug) : undefined
+  if (fresh && other) return { ok: false, text: `A saved plan is already called "${slug}": open it from Plans, or pick another name.` }
+  if (slug !== active) {
+    await update($, planName, () => slug)
+    await update($, planRevision, () => 0)
+    await update($, planRemoved, () => ({}))
+    await update($, planStatusAt, () => 0)
   }
-  await update($, planName, () => slug)
-  await update($, planRevision, () => 0)
-  await saveActivePlan($, 'open')
+  const ok = await saveActivePlan($, { status: 'open', fresh: other?.status === 'closed' })
   await refreshStatus($)
 
-  return { ok: true, text: `Saved plan as "${slug}".` }
+  return ok ? { ok: true, text: `Saved plan as "${slug}".` } : { ok: false, text: `Could not save the plan as "${slug}".` }
 }
 
 /** The pane's or /router's plan actions: done, and the lead told, since the plan it works from may have changed. */
 async function planActionFromPerson($: EngineInterface, act: 'save' | 'open' | 'close', name: string): Promise<{ ok: boolean; text: string }> {
-  const res = act === 'save' ? await saveNamedPlan($, name, true) : act === 'open' ? await openNamedPlan($, name) : await closeNamedPlan($, name)
+  const res = act === 'save' ? await saveNamedPlan($, name, true) : act === 'open' ? await openNamedPlan($, name, true) : await closeNamedPlan($, name)
   if (res.ok) {
     const after = await read($, steps)
     const note =
@@ -1248,23 +1394,29 @@ async function planActionFromPerson($: EngineInterface, act: 'save' | 'open' | '
   return res
 }
 
+/** Closes a saved plan: the one in force (saved closed, then cleared here) or another (read, set closed and written back, merged as any save is). */
 async function closeNamedPlan($: EngineInterface, rawName?: string): Promise<{ ok: boolean; text: string }> {
   const active = await read($, planName)
   const target = rawName ? normPlanName(rawName) : active
   if (!target) return { ok: false, text: 'No active named plan to close.' }
   const dir = await plansDir($)
   if (!dir) return { ok: false, text: 'Cannot resolve plans directory (HOME not set).' }
-  const path = `${dir}/${target}.json`
   if (target === active) {
-    await saveActivePlan($, 'closed')
+    if (!(await saveActivePlan($, { status: 'closed' }))) return { ok: false, text: `Could not close plan "${target}": its file could not be written.` }
     await clearPlan($)
   } else {
-    const raw = await readText($, path)
-    const disk = raw ? parsePersistedPlan(raw) : undefined
-    if (!disk) return { ok: false, text: `No saved plan named "${target}" in this project.` }
-    const doc: PersistedPlan = { ...disk, status: 'closed', updatedAt: new Date().toISOString(), revision: disk.revision + 1 }
-    await $.fs.write(path, `${JSON.stringify(doc, null, 2)}\n`)
-    await refreshOpenPlans($)
+    try {
+      let found = false
+      await writePlanDoc($, target, disk => {
+        found = !!disk
+        return disk ? { ...disk, status: 'closed', statusAt: stampNow(), updatedAt: new Date().toISOString(), revision: disk.revision + 1 } : undefined
+      })
+      if (!found) return { ok: false, text: `No saved plan named "${target}" in this project.` }
+      await refreshOpenPlans($)
+    } catch (err) {
+      await fault($, 'plan-close', err)
+      return { ok: false, text: `Could not close plan "${target}": its file could not be written.` }
+    }
   }
 
   return { ok: true, text: `Closed plan "${target}".` }
@@ -1278,10 +1430,7 @@ async function discoverProjectPlans($: EngineInterface) {
     if (open.length === 1) {
       const p = open[0]!
       const s = planSummaryOf(p)
-      await update($, steps, () => settleGroups(p.steps))
-      await update($, planName, () => p.name)
-      await update($, planRevision, () => p.revision)
-      await update($, planStatus, () => 'approved')
+      await loadPlanDoc($, p)
       await update($, notes, n => [...n, `Loaded open plan "${p.name}" (${s.done}/${s.total} done).`])
       return
     }
@@ -1595,6 +1744,7 @@ async function sendDraft($: EngineInterface) {
   if (draftCount(held) === 0) return
   await setSteps($, list => list.map(s => applyDraft(s, held[s.id])))
   await update($, draft, () => ({}))
+  await saveActivePlan($)
   await refreshStatus($)
   await resolveHelperPicks($)
 }
@@ -1718,7 +1868,7 @@ async function markDone($: EngineInterface, named: { id: string; ref: DoneRef }[
       at: now,
     })
   }
-  if (keyOf.size) await update($, steps, list => list.map(s => (keyOf.has(s.id) ? { ...s, historyKey: keyOf.get(s.id) } : s)))
+  if (keyOf.size) await setSteps($, list => list.map(s => (keyOf.has(s.id) ? { ...s, historyKey: keyOf.get(s.id) } : s)))
   const judged = after.filter(s => verdicts.has(s.id) && isDelegated(s) && s.historyKey && !keyOf.has(s.id))
   if (added.length || judged.length) {
     await editHistory($, h => [
@@ -1869,17 +2019,25 @@ async function applyUpdates($: EngineInterface, items: UpdateRef[]) {
       if (typeof u.title === 'string' && u.title.trim()) next.title = u.title.trim()
       if (u.links !== undefined) next.links = mergeLinks(s.links, u.links)
       if (u.dependsOn !== undefined) next.dependsOn = asDeps(u.dependsOn)
+      const quoted = typeof u.approvedBy === 'string' ? u.approvedBy.trim().slice(0, 120) : ''
       if (u.gate !== undefined) {
-        next.gate = asGate(u.gate)
-        // A gate the person put on stays theirs when the lead sets it again.
-        next.gateBy = next.gate ? (s.gate && s.gateBy === 'person' ? 'person' : 'lead') : undefined
-        if (!next.gate) {
-          next.gateApproved = undefined
-          next.gateApprovedBy = undefined
+        const gate = asGate(u.gate)
+        if (!gate && s.gate && s.gateBy === 'person' && !quoted) {
+          // The person's gate is theirs: the lead removes it only with their words, as for approving (0.45).
+          extraNotes.push(`Refused removing the gate on [${s.id}]: the person put it on. Pass approvedBy with a short quote of them asking for it in this chat, or have them remove it in the pane.`)
+        } else {
+          if (!gate && s.gate && s.gateBy === 'person') extraNotes.push(`Gate [${s.id}] removed at the person's word: ${quoted}`)
+          next.gate = gate
+          // A gate the person put on stays theirs when the lead sets it again.
+          next.gateBy = next.gate ? (s.gate && s.gateBy === 'person' ? 'person' : 'lead') : undefined
+          if (!next.gate) {
+            next.gateApproved = undefined
+            next.gateApprovedBy = undefined
+          }
         }
       }
       if (u.gateApproved === true) {
-        const quote = typeof u.approvedBy === 'string' ? u.approvedBy.trim().slice(0, 120) : ''
+        const quote = quoted
         if (!quote) {
           extraNotes.push(
             `Refused gateApproved for [${s.id}]: gates are the person's — pass approvedBy with a short quote of their approval in this chat, or have them click Approve in the pane.`,
@@ -1965,6 +2123,16 @@ async function approveGate($: EngineInterface, id: string) {
   await saveActivePlan($)
   await update($, notes, n => [...n, `Gate approved for step [${id}] ("${step.title}"): you may proceed.`])
   await logEvent($, 'gate-approved', { id, via: 'pane' })
+}
+
+/** Steps whose lead gate auto-approve let an Agent call through, not yet approved: approved once the call went through (0.45). */
+const pendingAutoGates = new Set<string>()
+
+/** Approves the auto-approved gate of step `id` once its Agent call went through, if it still waits and is the lead's. */
+async function settleAutoGate($: EngineInterface, id: string) {
+  if (!pendingAutoGates.delete(id)) return
+  const step = (await read($, steps)).find(s => s.id === id)
+  if (step && isLeadGate(step)) await autoApproveGate($, id)
 }
 
 /** Approves a gate the lead set when its step is about to start with auto-approve on, and queues one note. */
@@ -2650,7 +2818,7 @@ async function registerPlanTool($: EngineInterface) {
         },
         approvedBy: {
           type: 'string',
-          description: 'Short quote of the person\'s approval in this chat (required when setting gateApproved: true)',
+          description: 'Short quote of the person\'s approval in this chat (required when setting gateApproved: true, or removing a gate the person set)',
         },
       },
       required: ['id'],
@@ -2670,6 +2838,7 @@ async function registerPlanTool($: EngineInterface) {
           properties: {
             action: { type: 'string', enum: ['list', 'open', 'close', 'save'] },
             name: { type: 'string', description: 'Plan name (required for open and save; optional for close)' },
+            discard: { type: 'boolean', description: 'open: drop the unsaved plan in force even though it has unfinished steps' },
           },
           required: ['action'],
         },
@@ -3022,7 +3191,7 @@ const usageOf = (u: ModelUsage): Usage => ({
 type StartRef = string | { id?: string; helper?: string; model?: string; effort?: string; fallback?: string; links?: unknown }
 type DoneRef = string | { id?: string; usage?: unknown; verdict?: unknown; why?: unknown; links?: unknown }
 type UpdateRef = { id?: string; title?: string; links?: unknown; dependsOn?: unknown; gate?: unknown; gateApproved?: boolean; approvedBy?: unknown }
-type PlanAction = { action: 'list' | 'open' | 'close' | 'save'; name?: string }
+type PlanAction = { action: 'list' | 'open' | 'close' | 'save'; name?: string; discard?: boolean }
 type PlanInput = {
   status?: boolean
   models?: unknown
@@ -5876,7 +6045,7 @@ export const register: Register = (on, options) => {
         return withNotes(`Saved plans:\n${lines.join('\n')}`)
       }
       if (act === 'open') {
-        const res = await openNamedPlan($, input.plan.name ?? '')
+        const res = await openNamedPlan($, input.plan.name ?? '', input.plan.discard === true)
         return withNotes(res.ok ? `${res.text}\n${await shown()}` : res.text)
       }
       if (act === 'close') {
@@ -5903,32 +6072,51 @@ export const register: Register = (on, options) => {
     const flat = flattenPlan(input.steps)
     // A plan posted anew: edits not yet sent were made to the old one.
     await update($, draft, () => ({}))
-    // A plan that shares no step with the last one, or follows a finished one (ids may
-    // repeat), starts its own cost count and its own steps.
-    const isNewPlan = (old.length > 0 && old.every(o => o.status === 'done')) || !old.some(o => flat.steps.some(s => s.id === o.id))
+    // Which plan these steps revise, if any (0.45). A call that names the plan in force revises it; one that names another
+    // OPEN saved plan revises that plan (its saved steps keep their state); otherwise `isPlanRevision` decides between a
+    // revision of the plan in force and a new plan: shared ids alone are not enough once the plan has a name or progress
+    // (ids AND titles must largely match). A new plan inherits no status and never writes into the old plan's file; a
+    // closed saved plan of the name given is written over, never merged in (`fresh`).
+    const activeName = await read($, planName)
+    const namedSlug = input.name !== undefined ? normPlanName(input.name) : undefined
+    const other = namedSlug && namedSlug !== activeName ? await readPlanDoc($, namedSlug) : undefined
+    const intoOther = other?.status === 'open'
+    const fresh = other?.status === 'closed'
+    const base: Step[] = intoOther ? settleGroups(other!.steps) : old
+    const revision = intoOther || (namedSlug && namedSlug === activeName ? old.length > 0 : isPlanRevision(old, flat.steps, !!activeName))
+    // A new plan (or a switch to another saved plan) starts its own cost count and its own steps.
+    const isNewPlan = !revision || intoOther
     if (isNewPlan) {
       const mainCost = (await read($, main)).cost
       await update($, planBase, () => ({ mainCost, at: new Date().toISOString() }))
       // Ids repeat across plans: steps opened one by one in the last plan close again.
       await update($, paneView, v => ({ ...v, toggled: {} }))
     }
+    if (intoOther) observeStamp(newestStamp(other!.steps, other!.removed, other!.statusAt))
     let depWarnings: string[] = []
-    await setSteps($, () => {
+    const keptGates: string[] = []
+    await update($, steps, list => {
+      keptGates.length = 0
       const built = flat.steps.map(s => {
-        const was = isNewPlan ? undefined : old.find(o => o.id === s.id)
+        const was = revision ? base.find(o => o.id === s.id) : undefined
         // With Helpers off, a helper step is a normal subagent step.
         const where: Where = s.where === 'helper' && !helpersLive(set) ? 'agent' : s.where
+        // A gate the person put on is not removed by a plan posted without it (0.45): only an update with their words removes it.
+        const keep = !s.gate && !!was?.gate && was.gateBy === 'person'
+        if (keep) keptGates.push(s.id)
+        const gate = keep ? was!.gate : s.gate
+        const sameGate = !!gate && was?.gate === gate
         const shape = {
           parent: s.parent,
           group: s.group || undefined,
           count: s.count,
           kind: s.kind,
           dependsOn: s.dependsOn,
-          gate: s.gate,
-          gateApproved: s.gate && was?.gate === s.gate ? was.gateApproved : undefined,
-          gateApprovedBy: s.gate && was?.gate === s.gate ? was.gateApprovedBy : undefined,
+          gate,
+          gateApproved: sameGate ? was!.gateApproved : undefined,
+          gateApprovedBy: sameGate ? was!.gateApprovedBy : undefined,
           // A gate the person put on stays theirs when the lead posts the plan again.
-          gateBy: s.gate ? (was?.gate && was.gateBy === 'person' ? ('person' as const) : ('lead' as const)) : undefined,
+          gateBy: gate ? (was?.gate && was.gateBy === 'person' ? ('person' as const) : ('lead' as const)) : undefined,
           links: s.links ?? was?.links,
         }
 
@@ -5937,16 +6125,31 @@ export const register: Register = (on, options) => {
       const checked = validateDeps(built)
       depWarnings = checked.warnings
 
-      return checked.steps
+      // Stamped against the steps they revise, so a step posted again unchanged keeps its stamp.
+      return stampChanged(revision ? base : list, settleGroups(checked.steps), stampNow)
     })
     if (depWarnings.length) await update($, notes, n => [...n, ...depWarnings])
-    const namedSlug = input.name !== undefined ? normPlanName(input.name) : undefined
-    if (namedSlug) {
-      if ((await read($, planName)) !== namedSlug) await update($, planRevision, () => 0)
+    if (keptGates.length) {
+      await update($, notes, n => [
+        ...n,
+        `Kept the gate${keptGates.length > 1 ? 's' : ''} the person put on ${keptGates.map(id => `[${id}]`).join(', ')}: a plan posted without a gate does not remove theirs. Remove one only when they ask: update {id, gate: false, approvedBy: "<their words>"}.`,
+      ])
+    }
+    // Steps the revision dropped get tombstones, so a copy of them in another chat or in the file does not bring them back.
+    const posted = new Set(flat.steps.map(s => s.id))
+    const now = revision ? Object.fromEntries(base.filter(s => !posted.has(s.id)).map(s => [s.id, stampNow()] as const)) : {}
+    if (namedSlug && namedSlug !== activeName) {
+      await update($, planRevision, () => (intoOther ? other!.revision : 0))
+      await update($, planStatusAt, () => (intoOther ? (other!.statusAt ?? 0) : 0))
+      await update($, planRemoved, () => ({ ...(intoOther ? (other!.removed ?? {}) : {}), ...now }))
       await update($, planName, () => namedSlug)
-    } else if (isNewPlan && input.name === undefined) {
+    } else if (!revision && !namedSlug) {
       await update($, planName, () => '')
       await update($, planRevision, () => 0)
+      await update($, planRemoved, () => ({}))
+      await update($, planStatusAt, () => 0)
+    } else {
+      await update($, planRemoved, r => ({ ...r, ...now }))
     }
     await logEvent($, 'plan', { new: isNewPlan, steps: flat.steps.map(x => ({ id: x.id, tier: x.tier, where: x.where, ...(x.kind ? { kind: x.kind } : {}), ...(x.group ? { group: true } : {}) })) })
     if (flat.dropped.length) {
@@ -5958,7 +6161,7 @@ export const register: Register = (on, options) => {
     if (await read($, autoApprove)) {
       if (isNewPlan) await editLifetime($, l => ({ ...l, plans: l.plans + 1 }))
       await update($, planStatus, () => 'approved')
-      await saveActivePlan($, 'open')
+      await saveActivePlan($, { status: 'open', fresh })
       await refreshStatus($)
       return withNotes(`Plan auto-approved:\n${await shown()}`)
     }
@@ -5984,7 +6187,7 @@ export const register: Register = (on, options) => {
       if (answer === APPROVE_AUTO) await setAuto($, true)
       if (isNewPlan) await editLifetime($, l => ({ ...l, plans: l.plans + 1 }))
       await update($, planStatus, () => 'approved')
-      await saveActivePlan($, 'open')
+      await saveActivePlan($, { status: 'open', fresh })
       await refreshStatus($)
       return withNotes(
         `Plan approved by the user (follow these tiers and places; they may differ from what you proposed. A "here" step's tier is a rating: do it in this chat as usual):\n${await shown()}`,
@@ -6048,8 +6251,12 @@ export const register: Register = (on, options) => {
         const parts = allSteps.filter(s => s.parent === step!.id).map(s => `[${s.id}]`)
         return { deny: `model-router: step [${step.id}] has parts. Delegate each part under its own id (${parts.join(', ')}), not the group.` }
       }
+      // Auto-approve lets a lead's gate through, but the approval is recorded only once the call went through
+      // (its subagent starts, or the call returns unrefused): a refused call leaves the gate waiting (0.45).
+      let autoGate = false
       if (isLeadGate(step) && (await read($, autoApprove))) {
-        await autoApproveGate($, step.id)
+        autoGate = true
+        pendingAutoGates.add(step.id)
         step = { ...step, gateApproved: true, gateApprovedBy: AUTO_APPROVER }
       }
       if (step.gate && !step.gateApproved) {
@@ -6098,17 +6305,30 @@ export const register: Register = (on, options) => {
       await logEvent($, 'route', { id: step.id, model, effort, source: exploring ? 'explore' : step.model || step.effort ? 'step' : base.source })
       if (exploring || moved) await tellSteps($, [step.id])
 
-      return { step, model, effort }
+      return { step, model, effort, autoGate }
     })
     if (!routed) return next(e)
     if (routed.deny !== undefined) return { deny: routed.deny }
-    const { step, model, effort } = routed
+    const { step, model, effort, autoGate } = routed
     // The call goes on exactly as the model wrote it: auto mode judged that call, and refuses one a hook changed after
     // its review (O8). The rung reaches the subagent at agent.spawn (model, scope note) and at its turn.step (effort).
     routedRung.set(step.id, { model, effort })
-    const ran = await next(e)
-    const resolved = ran.deny === undefined ? (ran.result as { resolvedModel?: string } | undefined)?.resolvedModel : undefined
+    let ran: Awaited<ReturnType<typeof next>>
+    try {
+      ran = await next(e)
+    } catch (err) {
+      if (autoGate) pendingAutoGates.delete(step.id)
+      throw err
+    }
+    if (ran.deny !== undefined) {
+      if (autoGate) pendingAutoGates.delete(step.id)
+      return ran
+    }
+    if (autoGate) await settleAutoGate($, step.id)
+    const resolved = (ran.result as { resolvedModel?: string } | undefined)?.resolvedModel
     if (resolved) await editStep($, step.id, s => ({ ...s, resolvedModel: resolved }))
+    // The step runs now (and may be on a rung tried below): other chats with this plan see it (0.45).
+    await saveActivePlan($)
 
     return ran
   }).catch(async ($, e, next) => {
@@ -6122,6 +6342,8 @@ export const register: Register = (on, options) => {
   on('agent.spawn', async ($, e, next) => {
     const tag = STEP_TAG.exec(e.description)?.[1]
     if (!tag || e.fork || e.resume || e.workflow || e.isTeammate) return next(e)
+    // The Agent call went through: a lead's gate auto-approve let pass is approved now.
+    await settleAutoGate($, tag)
     const step = (await read($, steps)).find(s => s.id === tag)
     if (!step || step.group || step.where !== 'agent' || step.status !== 'running') return next(e)
     const set = await read($, settings)
@@ -6129,6 +6351,8 @@ export const register: Register = (on, options) => {
     const prompt = set.tiers[step.tier].scopeNote ? `${e.prompt}\n\n${SCOPE_NOTE}` : e.prompt
     const ran = await next({ ...e, model, prompt })
     if (ran.deny === undefined && ran.agentId) stepByAgent.set(ran.agentId, step.id)
+    // The step's subagent runs: other chats with this plan see it running (0.45).
+    if (ran.deny === undefined) await saveActivePlan($)
 
     return ran
   }).catch(async ($, e, next) => {
@@ -6197,6 +6421,7 @@ export const register: Register = (on, options) => {
     const runs = (step.runs ?? 0) + (again ? 0 : 1)
     if (runs < total) {
       await editStep($, step.id, s => ({ ...s, runs, status: s.status === 'done' ? 'done' : 'running', resolvedModel: s.resolvedModel ?? e.usage?.model }))
+      await saveActivePlan($)
       return ran
     }
     const learned = await learnedOf($)
@@ -6239,6 +6464,8 @@ export const register: Register = (on, options) => {
         at,
       },
     ])
+    // Done, with its history entry: other chats with this plan see it, and do not set it back (0.45).
+    await saveActivePlan($)
     if (heavy) {
       await update($, notes, n => [
         ...n,
@@ -6262,14 +6489,19 @@ export const register: Register = (on, options) => {
     // Settings another session changed since this one last looked.
     await refreshShared($)
     await syncActivePlan($)
-    // Passive link capture from Herdr <hc from="tXX"> helper messages (O13).
+    // Passive link capture from Herdr <hc from="tXX"> helper messages (O13), every block of the message. Plan-file I/O
+    // never throws out of this hook: the rules and notes below must still go out.
     const turnText = (e as { text?: unknown }).text
     if (!helperChat && typeof turnText === 'string' && turnText.includes('<hc ')) {
-      const hit = extractHcLinks(turnText, await read($, steps))
-      if (hit?.changed) {
-        await editStep($, hit.stepId, s => ({ ...s, links: hit.links, linkFrom: capturedFields(s.links, hit.links, hit.from, s.linkFrom) }))
-        await saveActivePlan($)
-        await logEvent($, 'link-from-hc', { id: hit.stepId, from: hit.from })
+      try {
+        const hits = extractHcLinks(turnText, await read($, steps)).filter(h => h.changed)
+        for (const hit of hits) {
+          await editStep($, hit.stepId, s => ({ ...s, links: hit.links, linkFrom: capturedFields(s.links, hit.links, hit.from, s.linkFrom) }))
+          await logEvent($, 'link-from-hc', { id: hit.stepId, from: hit.from })
+        }
+        if (hits.length) await saveActivePlan($)
+      } catch (err) {
+        await fault($, 'hc-capture', err)
       }
     }
     // Optional periodic cluster job health check (fire-and-forget, never blocks the turn).
@@ -6325,6 +6557,11 @@ export const register: Register = (on, options) => {
     // Which model has the rules, for the status line: prompt.compose says so where it runs; where sec-default
     // sends it past the mods, the turn says it.
     await noteRulesModel($)
+
+    return next(e)
+  }).catch(async ($, e, next) => {
+    // Nothing the router does at a turn's start may stop the turn (0.45: plan-file I/O threw out of this hook).
+    await fault($, 'turn-start', next.error)
 
     return next(e)
   })

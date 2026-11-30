@@ -4385,7 +4385,7 @@ test('review fix 7: a started try still says so in the plan; n counts voiced tri
 })
 
 test('review fix 8: VERSION is the plugin version', () => {
-  expect(VERSION).toBe('0.46.0')
+  expect(VERSION).toBe('0.47.0')
 })
 
 // --- Verdicts asked for at the next turn (0.29.5) ---------------------------------------
@@ -6729,4 +6729,259 @@ test('0.45 jobs.test leaves the back-off alone and says so; it never runs while 
   hang = false
   release?.()
   await checking
+})
+
+// --- 0.45: saved plans shared by several chats (merge per step, closes stick, replans, races), gates, capture, I/O ------
+
+const PLANS_DIR = `${HOME}/.config/model-router/plans/${projectKeyOf('default')}`
+type Doc = { revision: number; status: string; statusAt?: number; planStatus: string; removed?: Record<string, number>; steps: (Step & Record<string, unknown>)[] }
+/** A chat whose plans folder is a map of paths to text (as the settings mirror's), with fs.list over it. */
+const bootPlans = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], o: { init?: [string, unknown][]; files?: Map<string, string>; agents?: { id: string; description: string }[] } = {}) => {
+  const files = o.files ?? new Map<string, string>()
+  const b = await boot($, on, o.init ?? [], o.agents ?? [], files, () => {
+    on('fs.list', (_, e) => {
+      const dir = (e as { path: string }).path.replace(/\/?$/, '/')
+      return { value: [...files.keys()].filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map(k => ({ name: k.slice(dir.length), kind: 'file' as const })) }
+    })
+  })
+  const doc = (name: string) => JSON.parse(files.get(`${PLANS_DIR}/${name}.json`) ?? 'null') as Doc
+  const put = (name: string, d: unknown) => files.set(`${PLANS_DIR}/${name}.json`, JSON.stringify(d))
+  const plan = async (input: Record<string, unknown> = {}) => String(((await $.tool.call({ tool: PLAN, ...input } as never)) as { result?: string; deny?: string }).result ?? '')
+
+  return { ...b, files, doc, put, plan }
+}
+const savedStep = (id: string, title: string, status: Step['status'], extra: Partial<Step> = {}) => ({ id, title, tier: 'light', where: 'here', status, usage: EMPTY_USAGE, cost: 0, mainCost: 0, reruns: 0, ...extra })
+
+test('0.45 another chat\'s save merges per step: a step this chat ran and finished stays done with its history entry; running and done are saved', async ($, on) => {
+  const { step, doc, put, plan } = await bootPlans($, on, { agents: [{ id: 'x1', description: '[s1] sweep' }] })
+  await plan({ name: 'p1', steps: [{ id: 's1', title: 'Run the sweep', tier: 'light', where: 'agent' }, { id: 's2', title: 'Write up', tier: 'light', where: 'here' }] })
+  // What another chat loaded before this one started s1.
+  const stale = doc('p1')
+  await $.tool.call({ tool: 'Agent', description: '[s1] sweep', prompt: 'go' } as never)
+  expect(doc('p1').steps.find(s => s.id === 's1')!.status).toBe('running')
+  await step('t1', haikuUse, 'x1')
+  await end($, 'x1', 't1')
+  const saved = doc('p1').steps.find(s => s.id === 's1')!
+  expect(saved.status).toBe('done')
+  expect(saved.historyKey).toBeTruthy()
+  // The other chat saves its old copy later, with a change of its own to s2.
+  stale.revision += 10
+  stale.steps[1]!.links = { report: 'notes/WRITEUP.md' }
+  stale.steps[1]!.changedAt = Date.now() + 60_000
+  put('p1', stale)
+  await $.turn.start({ text: 'go on', turnId: 't2' })
+  const text = await plan()
+  expect(text).toMatch(/\[s1\] Run the sweep: [^\n]*done/)
+  expect(text).toContain('report notes/WRITEUP.md')
+  await plan({ update: [{ id: 's2', links: { refs: ['R1'] } }] })
+  const after = doc('p1')
+  expect(after.steps.find(s => s.id === 's1')).toMatchObject({ status: 'done', historyKey: saved.historyKey })
+  expect(after.steps.find(s => s.id === 's2')!.links).toMatchObject({ report: 'notes/WRITEUP.md', refs: ['R1'] })
+})
+
+test('0.45 a new plan that shares only ids with a named plan in progress inherits no status and leaves that plan\'s file alone; a real revision keeps them', async ($, on) => {
+  const { doc, plan } = await bootPlans($, on)
+  await plan({ name: 'alpha', steps: [{ id: 's1', title: 'Build the parser', tier: 'light', where: 'here' }, { id: 's2', title: 'Test the parser', tier: 'light', where: 'here' }] })
+  await plan({ done: ['s1'] })
+  const before = JSON.stringify(doc('alpha'))
+  const other = await plan({ steps: [{ id: 's1', title: 'Write the slides', tier: 'light', where: 'here' }, { id: 's2', title: 'Book the room', tier: 'light', where: 'here' }] })
+  expect(other).toMatch(/\[s1\] Write the slides: [^\n]*planned/)
+  expect(other).not.toContain('Plan "alpha"')
+  expect(JSON.stringify(doc('alpha'))).toBe(before)
+  // Reworded a little, with a step added: still the same plan, so s1 stays done.
+  await plan({ done: ['s1'] })
+  const revised = await plan({ steps: [{ id: 's1', title: 'Write the slides', tier: 'light', where: 'here' }, { id: 's2', title: 'Book the big room', tier: 'light', where: 'here' }, { id: 's3', title: 'Send invites', tier: 'light', where: 'here' }] })
+  expect(revised).toMatch(/\[s1\] Write the slides: [^\n]*done/)
+})
+
+test('0.45 a plan closed in another chat stays closed: this chat\'s next save does not reopen it, the lead is told; closing another plan is stamped', async ($, on) => {
+  const { doc, put, plan } = await bootPlans($, on)
+  await plan({ name: 'beta', steps: [{ id: 's1', title: 'One', tier: 'light', where: 'here' }, { id: 's2', title: 'Two', tier: 'light', where: 'here' }] })
+  // A 0.44 chat closes it (no status stamp).
+  const closed = { ...doc('beta'), status: 'closed' }
+  closed.revision += 1
+  put('beta', closed)
+  const res = await plan({ done: ['s1'] })
+  expect(doc('beta').status).toBe('closed')
+  expect(res).toContain('was closed in another chat')
+  // Closing a plan that is not the one in force goes through the same read-merge-write, with a stamp.
+  await plan({ name: 'gamma', steps: [{ id: 'g1', title: 'Gee', tier: 'light', where: 'here' }] })
+  await plan({ plan: { action: 'open', name: 'beta', discard: true } })
+  const shut = await plan({ plan: { action: 'close', name: 'gamma' } })
+  expect(shut).toContain('Closed plan "gamma"')
+  expect(doc('gamma').status).toBe('closed')
+  expect(typeof doc('gamma').statusAt).toBe('number')
+})
+
+test('0.45 a step a replan removed does not come back from another chat\'s older copy, and an approval taken back stays taken back', async ($, on) => {
+  const { doc, put, plan } = await bootPlans($, on)
+  const s = (id: string, title: string, extra = {}) => ({ id, title, tier: 'light', where: 'here', ...extra })
+  await plan({ name: 'delta', steps: [s('s1', 'Alpha step'), s('s2', 'Beta step', { gate: 'ok?' }), s('s3', 'Gamma step')] })
+  await plan({ update: [{ id: 's2', gateApproved: true, approvedBy: 'yes go' }] })
+  const stale = doc('delta')
+  await plan({ steps: [s('s1', 'Alpha step'), s('s2', 'Beta step', { gate: 'ok?' })] })
+  await plan({ update: [{ id: 's2', gateApproved: false }] })
+  expect(doc('delta').removed?.s3).toBeGreaterThan(0)
+  stale.revision += 5
+  put('delta', stale)
+  await $.turn.start({ text: 'go on', turnId: 't1' })
+  const text = await plan({ update: [{ id: 's1', links: { refs: ['R2'] } }] })
+  expect(text).not.toContain('[s3]')
+  expect(text).toContain('gate: ok? (waiting)')
+  const after = doc('delta')
+  expect(after.steps.map(x => x.id)).toEqual(['s1', 's2'])
+  expect(after.steps[1]!.gateApproved).toBeUndefined()
+})
+
+test('0.45 steps posted under the name of a closed plan start it anew: its old steps are not merged in', async ($, on) => {
+  const files = new Map<string, string>()
+  const old = { version: 1, name: 'eps', project: 'default', status: 'closed', createdAt: '2026-11-01T08:00:00Z', updatedAt: '2026-11-02T08:00:00Z', revision: 7, planStatus: 'approved', steps: [savedStep('s1', 'Old first', 'done'), savedStep('s2', 'Old second', 'done')] }
+  files.set(`${PLANS_DIR}/eps.json`, JSON.stringify(old))
+  const { doc, plan } = await bootPlans($, on, { files })
+  const text = await plan({ name: 'eps', steps: [{ id: 's1', title: 'New first', tier: 'light', where: 'here' }] })
+  expect(text).toMatch(/\[s1\] New first: [^\n]*planned/)
+  expect(text).not.toContain('[s2]')
+  const now = doc('eps')
+  expect(now.status).toBe('open')
+  expect(now.revision).toBeGreaterThan(7)
+  expect(now.steps.map(x => [x.id, x.title, x.status])).toEqual([['s1', 'New first', 'planned']])
+})
+
+/** Files where the next write to one plan is followed at once by another chat's write, made from what it read before ours. */
+class RacyFiles extends Map<string, string> {
+  race: ((ours: string) => string) | undefined = undefined
+  override set(k: string, v: string) {
+    super.set(k, v)
+    const r = this.race
+    if (r && k.endsWith('/zeta.json')) {
+      this.race = undefined
+      super.set(k, r(v))
+    }
+    return this
+  }
+}
+
+test('0.45 a save raced by another chat\'s write is made again on top of it: both changes are kept', async ($, on) => {
+  const files = new RacyFiles()
+  const { doc, plan } = await bootPlans($, on, { files })
+  await plan({ name: 'zeta', steps: [{ id: 's1', title: 'One', tier: 'light', where: 'here' }, { id: 's2', title: 'Two', tier: 'light', where: 'here' }] })
+  const theirs = doc('zeta')
+  files.race = () => {
+    theirs.revision += 1
+    theirs.steps[1]!.links = { report: 'other.md' }
+    theirs.steps[1]!.changedAt = Date.now() + 60_000
+    return JSON.stringify(theirs)
+  }
+  await plan({ done: ['s1'] })
+  const after = doc('zeta')
+  expect(after.steps.find(x => x.id === 's1')!.status).toBe('done')
+  expect(after.steps.find(x => x.id === 's2')!.links).toEqual({ report: 'other.md' })
+})
+
+test('0.45 the lead cannot remove a gate the person set without their words: update refused, a plan posted without it keeps it', async ($, on) => {
+  const { plan } = await bootPlans($, on)
+  await plan({ steps: [{ id: 's1', title: 'Merge', tier: 'light', where: 'agent' }, { id: 's2', title: 'Tag', tier: 'light', where: 'here' }] })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await pane.press({ key: 'open:s1' })
+  await pane.press({ key: 'gate-toggle:s1' })
+  await pane.unmount()
+  const refused = await plan({ update: [{ id: 's1', gate: false }] })
+  expect(refused).toContain('Refused removing the gate on [s1]')
+  expect(refused).toContain('gate: approval needed (waiting)')
+  const reposted = await plan({ steps: [{ id: 's1', title: 'Merge', tier: 'light', where: 'agent' }, { id: 's2', title: 'Tag', tier: 'light', where: 'here' }] })
+  expect(reposted).toContain('gate: approval needed (waiting)')
+  expect(reposted).toContain('Kept the gate the person put on [s1]')
+  expect(((await $.tool.call({ tool: 'Agent', description: '[s1] Merge', prompt: 'go' } as never)) as { deny?: string }).deny).toMatch(/gated/)
+  const removed = await plan({ update: [{ id: 's1', gate: false, approvedBy: 'drop that gate' }] })
+  expect(removed).toContain("Gate [s1] removed at the person's word: drop that gate")
+  expect(removed).not.toContain('gate: approval needed')
+})
+
+test('0.45 with auto-approve on, an Agent call that is refused leaves the lead\'s gate waiting; one that goes through approves it', async ($, on) => {
+  let refuse = true
+  on('tool.call', { tool: 'Agent' }, () => (refuse ? { deny: 'auto mode refused this call' } : { result: { output: 'ran' } }))
+  const { plan } = await bootPlans($, on)
+  await plan({ steps: [{ id: 's1', title: 'Deploy', tier: 'light', where: 'agent', gate: 'check the target' }] })
+  const denied = (await $.tool.call({ tool: 'Agent', description: '[s1] Deploy', prompt: 'go' } as never)) as { deny?: string }
+  expect(denied.deny).toContain('auto mode refused')
+  const text = await plan()
+  expect(text).toContain('gate: check the target (waiting)')
+  expect(text).not.toContain('auto-approved')
+  refuse = false
+  await $.tool.call({ tool: 'Agent', description: '[s1] Deploy', prompt: 'go' } as never)
+  expect(await plan()).toContain('approved by auto-approve')
+})
+
+test('0.45 <hc> capture: every block is read; "the branch and" is no branch; a done step of the helper gets no new jobs; a mention ties no helper', async ($, on) => {
+  const { plan } = await bootPlans($, on)
+  await plan({
+    steps: [
+      { id: 's1', title: 'Sweep', tier: 'light', where: 'agent', links: { helper: 't21' } },
+      { id: 's2', title: 'Earlier sweep', tier: 'light', where: 'agent', links: { helper: 't21' } },
+      { id: 's3', title: 'Write-up', tier: 'light', where: 'here' },
+    ],
+  })
+  await plan({ start: ['s1'], done: [{ id: 's2', verdict: 'ok' }] })
+  await $.turn.start({
+    text: '<hc from="t21">Submitted batch job 482911. I pushed the branch and opened PR#12.</hc>\n<hc from="t22">Notes for [s3]: report: notes/S3.md</hc>\n<hc from="t21">Rebased onto branch `main`.</hc>',
+    turnId: 't1',
+  })
+  const text = await plan()
+  const line = (id: string) => text.split('\n').find(l => l.startsWith(`[${id}]`)) ?? ''
+  expect(line('s1')).toContain('jobs 482911')
+  expect(line('s1')).toContain('refs PR#12')
+  expect(line('s1')).toContain('branch main')
+  expect(text).not.toContain('branch and')
+  expect(line('s2')).not.toContain('482911')
+  expect(line('s3')).toContain('report notes/S3.md')
+  expect(line('s3')).not.toContain('helper t22')
+})
+
+test('0.45 opening a saved plan does not drop the plan in force silently: an unnamed one with unfinished steps is refused unless discarded, a named one is saved first', async ($, on) => {
+  const files = new Map<string, string>()
+  const seed = (name: string) => ({ version: 1, name, project: 'default', status: 'open', createdAt: '2026-11-01T08:00:00Z', updatedAt: '2026-11-02T08:00:00Z', revision: 3, planStatus: 'approved', steps: [savedStep('k1', `${name} step`, 'planned')] })
+  files.set(`${PLANS_DIR}/kappa.json`, JSON.stringify(seed('kappa')))
+  files.set(`${PLANS_DIR}/lambda.json`, JSON.stringify(seed('lambda')))
+  const { doc, plan } = await bootPlans($, on, { files })
+  await plan({ steps: [{ id: 'u1', title: 'Unsaved work', tier: 'light', where: 'here' }] })
+  const refused = await plan({ plan: { action: 'open', name: 'kappa' } })
+  expect(refused).toContain('unfinished steps and no name')
+  expect(await plan()).toContain('[u1] Unsaved work')
+  const opened = await plan({ plan: { action: 'open', name: 'kappa', discard: true } })
+  expect(opened).toContain('Opened plan "kappa"')
+  await plan({ plan: { action: 'open', name: 'lambda' } })
+  expect(doc('kappa').revision).toBeGreaterThan(3)
+})
+
+test('0.45 plan-file I/O never throws out of a hook: a failing write at a turn\'s start and in the plan tool is a router note, not "continue without routing"', async ($, on) => {
+  class FailingFiles extends Map<string, string> {
+    fail = false
+    override set(k: string, v: string) {
+      if (this.fail && k.includes('/model-router/plans/')) throw new Error('EACCES: disk is read-only')
+      return super.set(k, v)
+    }
+  }
+  const files = new FailingFiles()
+  const { rows, plan } = await bootPlans($, on, { files })
+  await plan({ name: 'theta', steps: [{ id: 's1', title: 'Sweep', tier: 'light', where: 'agent', links: { helper: 't21' } }, { id: 's2', title: 'Fit', tier: 'light', where: 'here' }] })
+  files.fail = true
+  await $.turn.start({ text: '<hc from="t21">Submitted batch job 555001</hc>', turnId: 't1' })
+  expect(lastRow(rows)).toContain('Could not save the plan \\"theta\\"')
+  const res = await plan({ done: ['s2'] })
+  expect(res).not.toContain('continue without routing')
+  expect(res).toContain('Could not save the plan "theta"')
+  expect(res).toMatch(/\[s2\] Fit: [^\n]*done/)
+})
+
+test('0.45 a plan saved while awaiting approval loads awaiting approval; a part cannot wait on its own group', async ($, on) => {
+  const files = new Map<string, string>()
+  files.set(`${PLANS_DIR}/iota.json`, JSON.stringify({ version: 1, name: 'iota', project: 'default', status: 'open', createdAt: '2026-11-01T08:00:00Z', updatedAt: '2026-11-02T08:00:00Z', revision: 2, planStatus: 'pending', steps: [savedStep('i1', 'Pending step', 'planned')] }))
+  const { statuses, plan } = await bootPlans($, on, { files })
+  expect(statuses.at(-1)).toContain('plan awaiting approval')
+  const text = await plan({
+    plan: undefined,
+    steps: [{ id: 's3', title: 'Group', tier: 'light', where: 'here', parts: [{ id: 's3.a', title: 'Part', tier: 'light', where: 'here', dependsOn: ['s3'] }, { id: 's3.b', title: 'Other part', tier: 'light', where: 'here' }] }],
+  })
+  expect(text).toContain('cannot wait on its own group or parts')
+  expect(text).not.toContain('waits on s3')
 })
