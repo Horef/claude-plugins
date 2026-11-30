@@ -6408,7 +6408,9 @@ test('0.45 without MODEL_ROUTER_HELPER a chat still loads the project\'s single 
   await $.turn.start({ text: 'continue', turnId: 't0' })
   expect(lastRow(rows)).toContain('Loaded open plan')
   expect(lastRow(rows)).toContain('# Model routing')
-// --- 0.45: a job check command the lead sets waits for the person; job arrays; back-off, idle timer, interval, test ---
+})
+
+// --- 0.46: a job check command the lead sets waits for the person; job arrays; back-off, idle timer, interval, test ---
 
 type JobSx = {
   jobCheck: { command: string; intervalSec: number; timeoutMs: number }
