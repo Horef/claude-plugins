@@ -83,7 +83,7 @@ GOOD = ("# Verdicts\n\n## A1: NMDA ratio sweep\n- rule: " + RULE + "\n"
 def project(t):
     root = Path(t) / "proj"
     (root / "docs" / "literature" / "nmda").mkdir(parents=True)
-    (root / "docs" / "RESULTS.md").write_text("# Results\n\n## 55. NMDA sweep\nbody\n\n### 8b. sub\n")
+    (root / "docs" / "RESULTS.md").write_text("# Results\n\n## 55. NMDA sweep\nbody\n- Run: mel_nmda_sweep_a; Commit: abc1234; Config: configs/nmda.json; Command: `python run.py`; Date: 2026-11-15; Output: outputs/mel_nmda_sweep_a/\n\n### 8b. sub\n- Run: mel_nmda_sweep_a; Commit: abc1234; Config: configs/nmda.json; Command: `python run.py`; Date: 2026-11-15; Output: outputs/mel_nmda_sweep_a/\n")
     (root / "docs" / "RUNS.md").write_text("| run | x |\n| mel_nmda_sweep_a | y |\n")
     return root, root / "docs" / "research" / "nmda"
 
