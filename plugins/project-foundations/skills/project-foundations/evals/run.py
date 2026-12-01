@@ -2116,6 +2116,14 @@ def skill_lists_every_package_module():
     present = {f.stem for f in (DOCMAP.parent / "docmap").glob("*.py")}
     expect(listed == present, f"SKILL.md lists the package modules: missing {sorted(present - listed)}, extra {sorted(listed - present)}")
 
+
+@case("python-impl", "6.1.0")
+def experiments_template_suggests_a_variant_registry():
+    """O50: the experiments module suggests one table of variants that every script reads, before the second variant exists"""
+    text = (SKILL_DIR / "templates/other-docs.md").read_text(encoding="utf-8")
+    expect("Variant registry" in text and "one row per variant" in text, "templates/other-docs.md describes the variant registry")
+    expect("variant registry" in (SKILL_DIR / "references/modules.md").read_text(encoding="utf-8"), "the experiments row of modules.md points to it")
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 
