@@ -58,8 +58,8 @@ export type Quota = {
   currency?: string
   /** Codex: its rate-limit windows (5h and weekly on paid plans, a monthly one on the free plan). */
   windows?: Win[]
-  /** Antigravity: per model group, the share used (percent) of its 5h and weekly limits. */
-  groups?: { name: string; five?: number; week?: number; weekResetsAt?: string }[]
+  /** Antigravity: per model group, the share used (percent) of its 5h and weekly limits, and when each resets. */
+  groups?: { name: string; five?: number; week?: number; fiveResetsAt?: string; weekResetsAt?: string }[]
   /** The service's login has gone stale: ask the person to log in again. */
   login?: boolean
   /** When this reading was taken (epoch ms). */
