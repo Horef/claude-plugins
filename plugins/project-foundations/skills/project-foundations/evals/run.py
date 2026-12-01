@@ -7,6 +7,7 @@ keeps the map within its token budget. Run: python evals/run.py (from the skill 
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -50,16 +51,44 @@ def docmap(cwd: Path, *args: str) -> subprocess.CompletedProcess:
     return sh(cwd, sys.executable, str(DOCMAP), *args)
 
 
-def main() -> int:
-    failures = []
+FAILURES: list[str] = []
+CASES: list[tuple[str, str, str, object]] = []   # (tier, since, name, function), in run order
 
-    def expect(cond: bool, what: str, proc: subprocess.CompletedProcess | None = None):
-        print(("ok   " if cond else "FAIL ") + what)
-        if not cond:
-            failures.append(what)
-            if proc is not None:
-                print((proc.stdout + proc.stderr)[-1500:])
 
+def case(tier: str, since: str):
+    """Register an eval case. tier: core | lifecycle | git | python-graph | python-impl; since: the release that added the behaviour."""
+    def register(fn):
+        CASES.append((tier, since, fn.__name__, fn))
+        return fn
+    return register
+
+
+def expect(cond: bool, what: str, proc: subprocess.CompletedProcess | None = None):
+    print(("ok   " if cond else "FAIL ") + what)
+    if not cond:
+        FAILURES.append(what)
+        if proc is not None:
+            print((proc.stdout + proc.stderr)[-1500:])
+
+
+today = datetime.date.today()
+stamp = today.strftime("%Y-%m")
+
+
+def fixture(root: Path, extra: dict[str, str], commit: bool = True, env: dict | None = None):
+    for rel, text in {**FILES, **extra}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    for a in (("init", "-q"), ("symbolic-ref", "HEAD", "refs/heads/main"), ("config", "user.email", "t@t"), ("config", "user.name", "t")):
+        sh(root, "git", *a)
+    if commit:
+        sh(root, "git", "add", "-A")
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, capture_output=True, env={**os.environ, **(env or {})})
+
+
+@case("core", "5.1.0")
+def basic_commands():
+    """basic commands"""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for rel, text in FILES.items():
@@ -95,6 +124,10 @@ def main() -> int:
         p = docmap(root, "check")
         expect(p.returncode == 1 and "TODO(docmap)" in p.stdout + p.stderr, "check fails until a new folder's README stub is written", p)
 
+
+@case("core", "5.2.0")
+def a_large_project_the_map_lists_folders():
+    """a large project: the map lists folders, and budgets warn"""
     with tempfile.TemporaryDirectory() as tmp:  # a large project: the map lists folders, and budgets warn
         root = Path(tmp)
         for i in range(160):
@@ -110,6 +143,10 @@ def main() -> int:
         p = docmap(root, "check")
         expect("AGENTS.md: about" in p.stdout and "read_max_tokens" in p.stdout, "check warns when a file read whole is over budget", p)
 
+
+@case("core", "5.7.0")
+def o12_a_total_budget_for_the_files():
+    """O12: a total budget for the files read whole, apart from the per-file one"""
     with tempfile.TemporaryDirectory() as tmp:  # O12: a total budget for the files read whole, apart from the per-file one
         root = Path(tmp)
         for rel, text in FILES.items():
@@ -129,6 +166,10 @@ def main() -> int:
         p = docmap(root, "check")
         expect("read_total_max_tokens" not in p.stdout, "read_total_max_tokens can be raised in the configuration", p)
 
+
+@case("core", "5.7.0")
+def o12_rotate_keep_n_moves_older_entries():
+    """O12: `rotate --keep N` moves older entries regardless of month"""
     with tempfile.TemporaryDirectory() as tmp:  # O12: `rotate --keep N` moves older entries regardless of month
         import datetime
         today = datetime.date.today()
@@ -157,6 +198,10 @@ def main() -> int:
         p = docmap(root, "rotate", "--keep", "x")
         expect(p.returncode != 0, "rotate rejects a bad --keep value", p)
 
+
+@case("python-impl", "5.3.0")
+def an_older_project_copy_warns_when_the():
+    """an older project copy warns when the person's skill clone is newer"""
     with tempfile.TemporaryDirectory() as tmp:  # an older project copy warns when the person's skill clone is newer
         root, home = Path(tmp) / "proj", Path(tmp) / "home"
         genome = home / "skills"
@@ -173,6 +218,10 @@ def main() -> int:
         p = subprocess.run([sys.executable, "tools/docmap.py", "check"], cwd=root, capture_output=True, text=True, env=env)
         expect("the project-foundations skill has 99.0.0" in p.stdout, "check points an older project at the newer skill", p)
 
+
+@case("git", "5.4.0")
+def parallel_branches_conflicts_in_generated_content_heal():
+    """parallel branches: conflicts in generated content heal on `update` (O9)"""
     with tempfile.TemporaryDirectory() as tmp:  # parallel branches: conflicts in generated content heal on `update` (O9)
         root = Path(tmp)
         for rel, text in FILES.items():
@@ -205,6 +254,10 @@ def main() -> int:
         expect("<<<<<<<" in (root / "AGENTS.md").read_text() and "AGENTS.md" in p.stdout,
                "update leaves a conflict in hand-written text and names the file", p)
 
+
+@case("core", "5.4.0")
+def worklog_adds_a_dated_entry_in_the():
+    """`worklog` adds a dated entry in the project's style (O10)"""
     with tempfile.TemporaryDirectory() as tmp:  # `worklog` adds a dated entry in the project's style (O10)
         import datetime
         today = datetime.date.today()
@@ -231,6 +284,10 @@ def main() -> int:
         expect(f"## {long} - Second" in wl and wl.index(f"## {long} - Second") < wl.index(f"## {long} - first"),
                "worklog keeps a long-date style", p)
 
+
+@case("python-graph", "5.5.0")
+def code_graph_calls_deps_map_python_only():
+    """code graph: `calls`, `deps`, `map` (Python only, resolved through imports)"""
     with tempfile.TemporaryDirectory() as tmp:  # code graph: `calls`, `deps`, `map` (Python only, resolved through imports)
         root = Path(tmp)
         for rel, text in GRAPH.items():
@@ -274,6 +331,10 @@ def main() -> int:
         expect(p.returncode == 0 and len(p.stdout) // 4 <= 60 and "helper(" in p.stdout and "fmt(" not in p.stdout,
                "map keeps within the token budget, dropping the least-referenced symbols", p)
 
+
+@case("core", "5.9.0")
+def o13_any_rfc_3986_scheme_is_a():
+    """O13: any RFC 3986 scheme is a URI, not a relative link"""
     with tempfile.TemporaryDirectory() as tmp:  # O13: any RFC 3986 scheme is a URI, not a relative link
         root = Path(tmp)
         for rel, text in FILES.items():
@@ -293,6 +354,10 @@ def main() -> int:
         p = docmap(root, "check")
         expect("broken link" not in p.stdout, "check ignores links inside multi-backtick code spans (5.17 review files)", p)
 
+
+@case("git", "5.11.0")
+def worktrees_check_warns_about_a_linked_worktree():
+    """worktrees: check warns about a linked worktree whose branch is merged (owner, 2026-11-09)"""
     with tempfile.TemporaryDirectory() as tmp:  # worktrees: check warns about a linked worktree whose branch is merged (owner, 2026-11-09)
         root = Path(tmp) / "proj"
         root.mkdir()
@@ -324,6 +389,10 @@ def main() -> int:
         p = docmap(root, "check")
         expect(not [ln for ln in p.stdout.splitlines() if "worktree " in ln], "the warning goes once the worktree is removed", p)
 
+
+@case("git", "5.15.0")
+def o28_merged_worktrees_recurred_21_left_for():
+    """O28: merged worktrees recurred (21 left for days); stale ones are errors, one command removes them"""
     with tempfile.TemporaryDirectory() as tmp:  # O28: merged worktrees recurred (21 left for days); stale ones are errors, one command removes them
         root = Path(tmp) / "proj"
         root.mkdir()
@@ -365,6 +434,10 @@ def main() -> int:
         p = docmap(root, "check")
         expect("proj_done" not in p.stdout and "proj_dirty" in p.stdout, "after --remove only the kept dirty worktree is reported", p)
 
+
+@case("core", "5.9.0")
+def o14_status_keeps_one_short_line_per():
+    """O14: STATUS keeps one short line per workstream"""
     with tempfile.TemporaryDirectory() as tmp:  # O14: STATUS keeps one short line per workstream
         root = Path(tmp)
         for rel, text in FILES.items():
@@ -383,6 +456,10 @@ def main() -> int:
         p = docmap(root, "check")
         expect("status_line_max_words" not in p.stdout, "status_line_max_words can be raised in the configuration", p)
 
+
+@case("core", "5.10.0")
+def o15_a_bare_citation_of_an_id():
+    """O15: a bare citation of an id that is defined in several folders is ambiguous"""
     with tempfile.TemporaryDirectory() as tmp:  # O15: a bare citation of an id that is defined in several folders is ambiguous
         root = Path(tmp)
         for rel, text in FILES.items():
@@ -431,6 +508,10 @@ def main() -> int:
         p = docmap(root, "check")
         expect("cited bare in" not in p.stdout, "id_cite_exempt (ids or regexes) and id_scan_exempt silence the id warnings", p)
 
+
+@case("core", "5.10.0")
+def o17_only_a_status_that_says_superseded():
+    # O17: only a status that says "superseded by" is a full supersession; skip only the id the line marks
     with tempfile.TemporaryDirectory() as tmp:  # O17: only a status that says "superseded by" is a full supersession; skip only the id the line marks
         root = Path(tmp)
         for rel, text in FILES.items():
@@ -471,6 +552,10 @@ def main() -> int:
         expect(any("live.md:16: cites D7" in ln for ln in cites) and not any("live.md:16: cites D1" in ln or "live.md:16: cites D4" in ln for ln in cites),
                "in a table cell `D1 (by D3: ...)` marks D1; an id in another cell (D7) is still reported", p)
 
+
+@case("core", "5.10.0")
+def o18_get_and_ids_follow_the_configured():
+    """O18: `get` and `ids` follow the configured indexes"""
     with tempfile.TemporaryDirectory() as tmp:  # O18: `get` and `ids` follow the configured indexes
         root = Path(tmp)
         for rel, text in FILES.items():
@@ -493,6 +578,10 @@ def main() -> int:
         expect(re.search(r"^A\s+2 id", p.stdout, re.M) and re.search(r"^B\s+2 id", p.stdout, re.M) and re.search(r"^C\s+2 id", p.stdout, re.M),
                "ids lists families defined by `## A1 \u2014 T` (index), `## B1 - T`, `## B2: T`, `## C1. T` and `## C2 \u2013 T` headings", p)
 
+
+@case("core", "5.9.0")
+def o16_tool_docmap_facts_takes_a_glob():
+    """O16: [tool.docmap.facts] takes a glob; the single-file forms are unchanged"""
     with tempfile.TemporaryDirectory() as tmp:  # O16: [tool.docmap.facts] takes a glob; the single-file forms are unchanged
         root = Path(tmp)
         for rel, text in FILES.items():
@@ -542,6 +631,10 @@ def main() -> int:
         expect(p.returncode == 0 and "| bad | UNPARSEABLE FILE |" in facts and "| multi | first second |" in facts,
                "facts: a corrupt source file shows UNPARSEABLE FILE instead of crashing, and values are one line", p)
 
+
+@case("core", "5.10.0")
+def a3_status_line_numbers_are_exact_next():
+    """A3: STATUS line numbers are exact next to a generated block; only the Workstreams table is measured"""
     with tempfile.TemporaryDirectory() as tmp:  # A3: STATUS line numbers are exact next to a generated block; only the Workstreams table is measured
         root = Path(tmp)
         (root / "docs").mkdir()
@@ -554,6 +647,11 @@ def main() -> int:
         hits = [ln for ln in p.stdout.splitlines() if "status_line_max_words" in ln]
         expect(len(hits) == 1 and "docs/STATUS.md:15:" in hits[0], "STATUS warnings carry exact line numbers after a generated block, and a long Works table cell is not measured", p)
 
+
+@case("core", "5.10.0")
+def b2_code_folders_are_the_ones_with():
+    """B2: code folders are the ones with code (or an existing docmap folder table); O5: block-comment headers"""
+    begin, end = "<!-- docmap:begin (generated by tools/docmap.py; do not edit) -->", "<!-- docmap:end -->"
     with tempfile.TemporaryDirectory() as tmp:  # B2: code folders are the ones with code (or an existing docmap folder table); O5: block-comment headers
         root = Path(tmp)
         files = {
@@ -593,6 +691,11 @@ def main() -> int:
                "a README description skips Status lines and does not split on 'et al.' or 'e.g.'", p)
         expect("**`u/`** — We compare A vs. B here." in m, "a README description skips Updated lines and does not split on 'vs.'", p)
         expect("Look code up with" in m, "MAP.md carries the where/calls/deps/map sentence when the repo has Python modules")
+
+
+@case("core", "5.10.0")
+def update_idempotent_folder_tables():
+    """update idempotent folder tables"""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "web").mkdir()
@@ -602,6 +705,10 @@ def main() -> int:
         docmap(root, "update")
         expect("Look code up with" not in (root / "docs/MAP.md").read_text(), "MAP.md leaves out the Python lookups when the repo has no Python modules")
 
+
+@case("core", "5.10.0")
+def d1_the_templates_own_status_lines_pass():
+    """D1: the templates' own Status lines pass `check`"""
     with tempfile.TemporaryDirectory() as tmp:  # D1: the templates' own Status lines pass `check`
         root = Path(tmp)
         for rel, text in FILES.items():
@@ -625,6 +732,10 @@ def main() -> int:
         expect("no Status line" not in p.stdout and "docs/BRIEF.md" not in p.stdout and "docs/ARCHITECTURE.md" not in p.stdout,
                "docs written from the BRIEF and ARCHITECTURE templates, and plan and review Status lines, pass check", p)
 
+
+@case("core", "5.12.0")
+def o22_legacy_docs_citing_another_ledger_s():
+    """O22: legacy docs citing another ledger's D ids can be exempted from the dangling-citation check"""
     with tempfile.TemporaryDirectory() as tmp:  # O22: legacy docs citing another ledger's D ids can be exempted from the dangling-citation check
         root = Path(tmp)
         for rel, text in FILES.items():
@@ -649,6 +760,10 @@ def main() -> int:
         expect("AGENTS.md: cites D99, which is not in docs/DECISIONS.md" in p.stdout and "docs/reports/old.md" not in p.stdout,
                "files outside the exempt glob are still checked", p)
 
+
+@case("python-graph", "5.12.0")
+def o23_a_forwarding_stub_at_a_moved():
+    """O23: a forwarding stub at a moved module's old path: importers follow the move"""
     with tempfile.TemporaryDirectory() as tmp:  # O23: a forwarding stub at a moved module's old path: importers follow the move
         root = Path(tmp)
         stub = ("\"\"\"Forwarding stub: the module moved to pkg.sub.mod.\"\"\"\nimport importlib, sys\n\n"
@@ -704,12 +819,20 @@ def main() -> int:
         expect("`pkg.sub.mod` — imported by 4" in rootmap and "`old`" not in rootmap.split("Most imported")[-1],
                "MAP: 'most imported' counts the real module, not the stub's old name", p)
 
+
+@case("python-impl", "5.10.0")
+def version_tolerance():
+    """version tolerance"""
     docmap_version = re.search(r'^DOCMAP_VERSION = "(\d+)\.(\d+)\.(\d+)"', DOCMAP.read_text(encoding="utf-8"), re.M)
     plugin_version = re.search(r'"version":\s*"(\d+)\.(\d+)\.(\d+)"', (SKILL_DIR.parents[1] / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
     d, v = tuple(map(int, docmap_version.groups())), tuple(map(int, plugin_version.groups()))
     state = "equal" if d[:2] == v[:2] else "one minor behind" if d[0] == v[0] and d[1] == v[1] - 1 else "out of step"
     expect(state != "out of step", f"DOCMAP_VERSION {'.'.join(map(str, d))} is {state} with plugin.json's {'.'.join(map(str, v))} (equal is the target; one minor behind is tolerated)")
 
+
+@case("python-impl", "5.9.0")
+def templates_on_demand():
+    """templates on demand"""
     # Templates on demand: SKILL.md points at templates/, which holds one file per template.
     skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8") + (SKILL_DIR / "references/modules.md").read_text(encoding="utf-8")  # the catalogue's Template column lists them
     refs = set(re.findall(r"`templates/([A-Za-z0-9._-]+\.md)`", skill))
@@ -722,6 +845,10 @@ def main() -> int:
     expect(not bad, f"each template opens with its descriptive 'Produces ...' line (without: {bad or 'none'})")
     expect(len(skill.splitlines()) <= 500, f"SKILL.md stays within its ~500-line budget ({len(skill.splitlines())} lines)")
 
+
+@case("core", "5.13.0")
+def o24_root_code_files_appear_in_docs():
+    """O24: root code files appear in docs/MAP.md; stale STATUS Works claims warn"""
     with tempfile.TemporaryDirectory() as tmp:  # O24: root code files appear in docs/MAP.md; stale STATUS Works claims warn
         root = Path(tmp) / "rootmap"
         root.mkdir()
@@ -747,6 +874,10 @@ def main() -> int:
         expect("pkg/export.py" in p_stale.stdout and "STATUS.md" in p_stale.stdout,
                "check warns when STATUS Works names a deleted path or module (O24)", p_stale)
 
+
+@case("python-impl", "5.13.0")
+def map_md_and_usage_text_reflect_docmap():
+    """MAP.md and usage text reflect docmap.py's actual repo-relative path"""
     with tempfile.TemporaryDirectory() as tmp:  # MAP.md and usage text reflect docmap.py's actual repo-relative path
         root = Path(tmp)
         (root / "AGENTS.md").write_text("# Genome demo\n", encoding="utf-8")
@@ -763,6 +894,10 @@ def main() -> int:
         expect("python scripts/docmap.py" in usage_out and "tools/docmap.py" not in usage_out,
                "usage text names docmap.py's repo-relative path when run inside the repo", p_usage)
 
+
+@case("python-impl", "5.15.1")
+def o29_on_windows_str_path_uses_backslashes():
+    """O29: on Windows str(Path) uses backslashes; folder keys must stay POSIX"""
     with tempfile.TemporaryDirectory() as tmp:  # O29: on Windows str(Path) uses backslashes; folder keys must stay POSIX
         root = Path(tmp)
         for rel, text in {"AGENTS.md": "# Win\n", "src/README.md": "# src/\n\nSrc.\n", "src/s.py": '"""S."""\n',
@@ -777,6 +912,10 @@ def main() -> int:
         expect("table src/pkg `sub/` `a.py`" in p.stdout,
                "a folder table lists its subfolders even where str(Path) uses backslashes (O29)", p)
 
+
+@case("core", "5.16.0")
+def o30_failed_attempts_and_setting_dependencies_in():
+    """O30: failed attempts and setting dependencies in decisions"""
     with tempfile.TemporaryDirectory() as tmp:  # O30: failed attempts and setting dependencies in decisions
         root = Path(tmp)
         dec = ("# Decision log\nDecisions.\n\n"
@@ -810,22 +949,10 @@ def main() -> int:
         tpl = (SKILL_DIR / "templates/decisions.md").read_text(encoding="utf-8")
         expect("**Tried:**" in tpl and "**Depends on:**" in tpl, "the decisions template has Tried and Depends on lines (O30)")
 
-    # 5.17 (spec in evals/reviews/2026-11-22-lifecycle/spec.md): retiring docs, the audit queue, a quieter id check,
-    # find, STATUS guards, in-flight work, worklog rotation guard, version equality (O31-O35)
-    import datetime
-    today = datetime.date.today()
-    stamp = today.strftime("%Y-%m")
 
-    def fixture(root: Path, extra: dict[str, str], commit: bool = True, env: dict | None = None):
-        for rel, text in {**FILES, **extra}.items():
-            (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (root / rel).write_text(text, encoding="utf-8")
-        for a in (("init", "-q"), ("symbolic-ref", "HEAD", "refs/heads/main"), ("config", "user.email", "t@t"), ("config", "user.name", "t")):
-            sh(root, "git", *a)
-        if commit:
-            sh(root, "git", "add", "-A")
-            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, capture_output=True, env={**os.environ, **(env or {})})
-
+@case("core", "5.17.2")
+def o37_bare_ids_in_append_only_logs():
+    """O37: bare ids in append-only logs are history, not warnings"""
     with tempfile.TemporaryDirectory() as tmp:  # O37: bare ids in append-only logs are history, not warnings
         root = Path(tmp)
         ok = "Status: current (verified 2999-01-01)\n"
@@ -841,6 +968,10 @@ def main() -> int:
         expect(len(hits) == 1 and "cited bare in 1 file (docs/summary.md)" in hits[0],
                "bare-id citations in the append-only logs (RESULTS) are not warned about; live docs still are", p)
 
+
+@case("lifecycle", "5.17.1")
+def o36_archive_never_rewrites_data_and_config():
+    """O36: archive never rewrites data and config files (content hashes)"""
     with tempfile.TemporaryDirectory() as tmp:  # O36: archive never rewrites data and config files (content hashes)
         root = Path(tmp)
         fixture(root, {
@@ -862,6 +993,10 @@ def main() -> int:
                and "cat docs/archive/OLD.md" in (root / "tools/show.sh").read_text(encoding="utf-8"),
                "archive --apply leaves JSON and YAML byte for byte and lists their mentions; scripts are still rewritten", p)
 
+
+@case("lifecycle", "5.17.2")
+def o36_review_every_mention_in_a_data():
+    """O36 (review): every mention in a data or config file goes to the data line"""
     with tempfile.TemporaryDirectory() as tmp:  # O36 (review): every mention in a data or config file goes to the data line
         root = Path(tmp)
         fixture(root, {
@@ -879,6 +1014,10 @@ def main() -> int:
         expect("not rewritten in data and config files (they may carry content hashes): 2 in 1 file(s)" in p.stdout,
                "archive --no-rewrite-paths still reports data and config mentions apart", p)
 
+
+@case("lifecycle", "5.17.0")
+def o31_o33_archive_moves_retired_docs_docs():
+    """O31, O33: archive moves retired docs; docs lists the live ones"""
     with tempfile.TemporaryDirectory() as tmp:  # O31, O33: archive moves retired docs; docs lists the live ones
         root = Path(tmp)
         live = "Status: current (verified 2999-01-01)\n"
@@ -958,6 +1097,10 @@ def main() -> int:
         p = docmap(root, "archive", "--dir", "docs/research/q")
         expect("docs/research/q/audit.md -> docs/archive/research/q/audit.md" in p.stdout, "archive --dir PATH retires a whole folder (dry run)", p)
 
+
+@case("lifecycle", "5.17.1")
+def archive_no_rewrite_paths_links_only_path():
+    """archive --no-rewrite-paths: links only, path mentions listed"""
     with tempfile.TemporaryDirectory() as tmp:  # archive --no-rewrite-paths: links only, path mentions listed
         root = Path(tmp)
         fixture(root, {"docs/OLD.md": "# Old\nStatus: historical\n", "tools/README.md": "# tools/\n\nScripts.\n",
@@ -966,6 +1109,10 @@ def main() -> int:
         expect((root / "tools/show.sh").read_text(encoding="utf-8").endswith("cat docs/OLD.md\n") and "tools/show.sh:2: docs/OLD.md" in p.stdout,
                "archive --apply --no-rewrite-paths leaves path mentions as they are and lists them", p)
 
+
+@case("lifecycle", "5.17.0")
+def o31_lifecycle_strict_fails_on_retired_docs():
+    """O31: lifecycle_strict fails on retired docs only after archive_grace_days"""
     with tempfile.TemporaryDirectory() as tmp:  # O31: lifecycle_strict fails on retired docs only after archive_grace_days
         root = Path(tmp)
         old = {"GIT_AUTHOR_DATE": "2026-01-01T12:00:00", "GIT_COMMITTER_DATE": "2026-01-01T12:00:00"}
@@ -978,6 +1125,10 @@ def main() -> int:
         p = docmap(root, "check")
         expect("warning: 1 retired docs in live folders" in p.stdout, "within archive_grace_days it stays a warning", p)
 
+
+@case("lifecycle", "5.17.0")
+def o32_slug_in_backticks_o34_status_tables():
+    """O32: slug in backticks; O34 STATUS tables, In flight, Works dates; warning order"""
     with tempfile.TemporaryDirectory() as tmp:  # O32: slug in backticks; O34 STATUS tables, In flight, Works dates; warning order
         root = Path(tmp)
         live = "Status: current (verified 2999-01-01)\n"
@@ -1016,6 +1167,10 @@ def main() -> int:
         p = docmap(root, "check")
         expect("In-flight" not in p.stdout and "table under" not in p.stdout, "no In-flight section, no In-flight warning", p)
 
+
+@case("lifecycle", "5.17.0")
+def o31_f_g_find_splits_words_inside():
+    """O31 (F-g): find splits words inside arguments and ranks live docs first"""
     with tempfile.TemporaryDirectory() as tmp:  # O31 (F-g): find splits words inside arguments and ranks live docs first
         root = Path(tmp)
         fixture(root, {
@@ -1029,6 +1184,10 @@ def main() -> int:
         expect(len(lines) == 3 and lines[0].startswith("docs/live.md") and "[historical]" in lines[1] and "[archive]" in lines[2],
                "find ranks live docs first, then retired docs, then the archive (labelled)", p1)
 
+
+@case("git", "5.17.0")
+def g1_worklog_rotates_above_worklog_max_tokens():
+    """G1: worklog rotates above worklog_max_tokens, only on the default branch"""
     with tempfile.TemporaryDirectory() as tmp:  # G1: worklog rotates above worklog_max_tokens, only on the default branch
         root = Path(tmp)
         entries = "".join(f"## {today.isoformat()} - step {i}\n\n" + "word " * 100 + "\n\n" for i in range(5))
@@ -1049,7 +1208,11 @@ def main() -> int:
                "worklog on the default branch rotates the oldest entries above worklog_max_tokens", p)
         body.unlink()
 
-    # Neon's review of 5.17.0 (evals/reviews/2026-11-22-lifecycle/neon-diff.md), findings 1-11
+
+# Neon's review of 5.17.0 (evals/reviews/2026-11-22-lifecycle/neon-diff.md), findings 1-11
+@case("lifecycle", "5.17.1")
+def n1_companions_only_for_a_retired_md():
+    """N1: companions only for a retired .md, only rendered artifacts"""
     with tempfile.TemporaryDirectory() as tmp:  # N1: companions only for a retired .md, only rendered artifacts
         root = Path(tmp)
         fixture(root, {"docs/calc/model.md": "# Model\nStatus: historical\n", "docs/calc/model.py": '"""Model."""\n',
@@ -1060,6 +1223,10 @@ def main() -> int:
                and "model.json" not in p.stdout and "docs/live_doc.md" not in p.stdout and "docs/live_doc.txt ->" in p.stdout,
                "N1: companions are rendered artifacts of a retired .md only: never code, data or a live doc", p)
 
+
+@case("lifecycle", "5.17.1")
+def n2_the_archive_dir_configured_is_outside():
+    """N2: the archive_dir (configured) is outside the map, header and link checks"""
     with tempfile.TemporaryDirectory() as tmp:  # N2: the archive_dir (configured) is outside the map, header and link checks
         root = Path(tmp)
         fixture(root, {"docmap.toml": 'archive_dir = "docs/retired"\n', "docs/retired/old_work/helper.py": "x = 1\n",
@@ -1070,6 +1237,10 @@ def main() -> int:
                and "docs/retired" not in (root / "docs/MAP.md").read_text(encoding="utf-8"),
                "N2: code, READMEs, headers and links inside a configured archive_dir are not checked or mapped", p)
 
+
+@case("lifecycle", "5.17.1")
+def n3_dir_legacy_path_normalisation_and_guards():
+    """N3: --dir/--legacy path normalisation and guards"""
     with tempfile.TemporaryDirectory() as tmp:  # N3: --dir/--legacy path normalisation and guards
         root = Path(tmp)
         fixture(root, {"docs/old_work/a.md": "# A\n", "docs/old_work/b/c.md": "# C\n", "docs/archive/existing.md": "# E\n",
@@ -1085,6 +1256,10 @@ def main() -> int:
         p = docmap(root, "archive", "--legacy", "docs\\briefs\\*")
         expect("docs/briefs/x.md -> docs/archive/briefs/x.md" in p.stdout, "N3: --legacy accepts a backslash glob", p)
 
+
+@case("lifecycle", "5.17.1")
+def n4_n6_masked_code_archive_untouched_dry():
+    """N4, N6: masked code, archive untouched, dry run == apply, generated blocks skipped"""
     with tempfile.TemporaryDirectory() as tmp:  # N4, N6: masked code, archive untouched, dry run == apply, generated blocks skipped
         root = Path(tmp)
         fixture(root, {
@@ -1114,6 +1289,10 @@ def main() -> int:
         expect(counts(dry.stdout) == counts(p.stdout) and len(counts(p.stdout)) == 3,
                "N6: the dry run and --apply report the same counts (with a collision suffix)", p)
 
+
+@case("lifecycle", "5.17.1")
+def n5_works_dates_from_the_verification_cells():
+    """N5: Works dates from the verification cells only"""
     with tempfile.TemporaryDirectory() as tmp:  # N5: Works dates from the verification cells only
         root = Path(tmp)
         status = ("# Status\nUpdated 2026-10-30.\n\n## Works (verified)\n| Capability | How verified |\n|---|---|\n"
@@ -1128,6 +1307,10 @@ def main() -> int:
         expect(f"2 Works row(s) last verified more than verify_max_days = 60 days ago (lines {line('| month first')}, {line('| leap')})" in p.stdout,
                "N5: Works dates come from the verification cell without code spans; no lowercase 'may'; 'Mon DD, YYYY'; 29 Feb is safe", p)
 
+
+@case("lifecycle", "5.17.1")
+def n7_grace_dating_only_a_changed_status():
+    """N7: grace dating: only a changed Status line resets the age"""
     with tempfile.TemporaryDirectory() as tmp:  # N7: grace dating: only a changed Status line resets the age
         root = Path(tmp)
         old = {"GIT_AUTHOR_DATE": "2026-01-01T12:00:00", "GIT_COMMITTER_DATE": "2026-01-01T12:00:00"}
@@ -1142,6 +1325,10 @@ def main() -> int:
         cfg = (SKILL_DIR / "references/docmap-config.md").read_text(encoding="utf-8")
         expect("fetch-depth: 0" in cfg, "N7: docmap-config.md says grace dating needs full history (fetch-depth: 0)")
 
+
+@case("lifecycle", "5.17.1")
+def n8_n9_n10():
+    """N8, N9, N10"""
     with tempfile.TemporaryDirectory() as tmp:  # N8, N9, N10
         root = Path(tmp)
         live = "Status: current (verified 2999-01-01)\n"
@@ -1158,6 +1345,10 @@ def main() -> int:
         expect("table under" not in p.stdout, "N9: an escaped backslash before | ends the cell (cell count right)", p)
         expect("Q ids cited bare" not in p.stdout, "N10: a double-backtick code span is not a bare id citation", p)
 
+
+@case("git", "5.17.1")
+def n11_one_not_rotated_line_linked_worktree():
+    """N11: one 'not rotated' line; linked worktree guard; template Status"""
     with tempfile.TemporaryDirectory() as tmp:  # N11: one 'not rotated' line; linked worktree guard; template Status
         root = Path(tmp) / "repo"
         root.mkdir()
@@ -1169,10 +1360,19 @@ def main() -> int:
         p = docmap(Path(tmp) / "wt", "worklog", "In a worktree", str(body))
         expect(p.stdout.count("not rotated") == 1 and "a linked worktree" in p.stdout and not (Path(tmp) / "wt/docs/worklog").exists(),
                "N11: worklog in a linked worktree does not rotate and prints one 'not rotated' line", p)
+
+
+@case("python-impl", "5.17.1")
+def other_docs_template_retires_plans():
+    """other docs template retires plans"""
     other = (SKILL_DIR / "templates/other-docs.md").read_text(encoding="utf-8")
     expect("historical (done <date>; results <ids>)" in other, "N11: the other-docs template retires a plan as historical (done <date>; results <ids>)")
 
-    # Neon's follow-up (neon-diff.md, "Follow-up (fixes)"): P1-P4 of the exact-path rewriting
+
+# Neon's follow-up (neon-diff.md, "Follow-up (fixes)"): P1-P4 of the exact-path rewriting
+@case("lifecycle", "5.17.1")
+def archive_exact_path_rewriting():
+    """archive exact path rewriting"""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         live = "Status: current (verified 2999-01-01)\n"
@@ -1209,6 +1409,10 @@ def main() -> int:
         counts = lambda out: [ln.replace("would be ", "") for ln in out.splitlines() if ln.startswith(("rewritten in", "left to decide"))]
         expect(counts(dry.stdout) == counts(p.stdout), "P1-P4: the dry run and --apply report the same counts", p)
 
+
+@case("lifecycle", "5.17.1")
+def no_rewrite_paths_lists_relative_mentions_too():
+    """--no-rewrite-paths lists relative mentions too"""
     with tempfile.TemporaryDirectory() as tmp:  # --no-rewrite-paths lists relative mentions too
         root = Path(tmp)
         fixture(root, {"docs/OLD.md": "# Old\nStatus: historical\n", "docs/plans/p.md": "# P\nStatus: current (verified 2999-01-01)\nSee ../OLD.md.\n"})
@@ -1216,6 +1420,10 @@ def main() -> int:
         expect("See ../OLD.md." in (root / "docs/plans/p.md").read_text(encoding="utf-8") and "docs/plans/p.md:3:" in p.stdout,
                "P1: with --no-rewrite-paths a relative path mention is listed, not rewritten", p)
 
+
+@case("git", "5.18.0")
+def o42_numbered_scripts_duplicate_prefixes_warn_next():
+    """O42: numbered scripts: duplicate prefixes warn, `next` reserves a number"""
     with tempfile.TemporaryDirectory() as tmp:  # O42: numbered scripts: duplicate prefixes warn, `next` reserves a number
         root = Path(tmp)
         hdr = lambda s: f'"""{s}."""\n'
@@ -1259,6 +1467,10 @@ def main() -> int:
         expect(p.returncode == 0 and p.stdout.strip() == "49", "O42: next also counts uncommitted files in other worktrees", p)
         sh(root, "git", "worktree", "remove", "--force", str(root.parent / (root.name + "_wt")))
 
+
+@case("git", "5.19.0")
+def o41_merge_fix_and_merge_driver_install():
+    """O41: merge-fix and merge-driver --install"""
     with tempfile.TemporaryDirectory() as tmp:  # O41: merge-fix and merge-driver --install
         root = Path(tmp)
         fixture(root, {})
@@ -1304,6 +1516,10 @@ def main() -> int:
         m = sh(root, "git", "merge", "--no-edit", "b1")
         expect(m.returncode == 0, "O41: merge-driver prevents conflict on docs/MAP.md", m)
 
+
+@case("core", "5.20.0")
+def o39_map_depth_collapses_deeper_folders_into():
+    """O39: map_depth collapses deeper folders into parent counts and check suggests it"""
     with tempfile.TemporaryDirectory() as tmp:  # O39: map_depth collapses deeper folders into parent counts and check suggests it
         root = Path(tmp)
         hdr = lambda s: f'"""{s}."""\n'
@@ -1333,6 +1549,10 @@ def main() -> int:
         expect("docs/MAP.md: about" in p.stdout and "map_depth" in p.stdout,
                "O39: token-budget warning on MAP.md suggests map_depth", p)
 
+
+@case("core", "5.21.0")
+def o25_result_provenance_warnings_and_config_gates():
+    """O25: result provenance warnings and config gates"""
     with tempfile.TemporaryDirectory() as tmp:  # O25: result provenance warnings and config gates
         root = Path(tmp)
         results_md = (
@@ -1371,6 +1591,10 @@ def main() -> int:
         expect(all(k in tpl for k in ("**Run:**", "**Commit:**", "**Config:**", "**Command:**", "**Output:**")),
                "O25: templates/other-docs.md includes the provenance block fields")
 
+
+@case("core", "5.22.0")
+def o26_typed_ids_resolve_result_run_references():
+    """O26: typed ids resolve + result run references exist"""
     with tempfile.TemporaryDirectory() as tmp:  # O26: typed ids resolve + result run references exist
         root = Path(tmp)
         fixture(root, {
@@ -1405,6 +1629,10 @@ def main() -> int:
         expect("cites R99" not in p.stdout and "cites O99" in p.stdout,
                "O26: id_cite_exempt silences an exempted typed id without hiding others", p)
 
+
+@case("core", "5.23.0")
+def o40_workflow_cards_checked_by_docmap_start():
+    """O40: workflow cards checked by docmap + START_HERE template"""
     with tempfile.TemporaryDirectory() as tmp:  # O40: workflow cards checked by docmap + START_HERE template
         root = Path(tmp)
         card = (
@@ -1444,6 +1672,10 @@ def main() -> int:
                and "How to fix" in sh_tpl.read_text(encoding="utf-8") and "START_HERE.md" in ag_tpl and "docs/workflows/" in ag_tpl,
                "O40: templates/start-here.md has the troubleshooting table and templates/agents.md links START_HERE and docs/workflows/")
 
+
+@case("core", "5.23.1")
+def o43_results_provenance_since_reads_d_month():
+    """O43: results_provenance_since reads 'D Month YYYY' dates and entry ids"""
     with tempfile.TemporaryDirectory() as tmp:  # O43: results_provenance_since reads 'D Month YYYY' dates and entry ids
         root = Path(tmp)
         entry = lambda n, title: f"## {n}. {title}\n- **Commit:** `abc1234`\n\n"
@@ -1461,6 +1693,10 @@ def main() -> int:
         warned = sorted(int(n) for n in re.findall(r"result entry (\d+) missing provenance", p.stdout))
         expect(warned == [3, 4, 5], f"O43: results_provenance_since_id skips entries with a lower numeric id (warned {warned})", p)
 
+
+@case("core", "5.23.1")
+def o44_only_a_real_run_id_of():
+    """O44: only a real run id of a `Run:` field is checked against RUNS.md"""
     with tempfile.TemporaryDirectory() as tmp:  # O44: only a real run id of a `Run:` field is checked against RUNS.md
         root = Path(tmp)
         run = lambda n, value: f"## {n}. Entry\n- Run: {value}\n\n"
@@ -1480,6 +1716,10 @@ def main() -> int:
         bad = sorted(int(n) for n in re.findall(r"result entry (\d+) references run", p.stdout))
         expect(bad == [5], f"O44: runs_id_pattern limits the check to values matching it (reported {bad})", p)
 
+
+@case("core", "5.23.1")
+def o44_number_prefix_exempt_takes_file_globs():
+    """O44: number_prefix_exempt takes file globs too"""
     with tempfile.TemporaryDirectory() as tmp:  # O44: number_prefix_exempt takes file globs too
         root = Path(tmp)
         hdr = lambda s: f'"""{s}."""\n'
@@ -1494,6 +1734,10 @@ def main() -> int:
         expect("share the number 53" in p.stdout and "share the number 52" not in p.stdout,
                "O44: number_prefix_exempt with a file glob exempts one number, not the folder", p)
 
+
+@case("core", "5.23.1")
+def one_newline_preserving_masker_line_numbers_stay():
+    """one newline-preserving masker: line numbers stay true below a generated index"""
     with tempfile.TemporaryDirectory() as tmp:  # one newline-preserving masker: line numbers stay true below a generated index
         root = Path(tmp)
         fixture(root, {})
@@ -1505,6 +1749,10 @@ def main() -> int:
         p = docmap(root, "find", "pure", "core")
         expect(f"docs/DECISIONS.md:{d2}  " in p.stdout, f"find reports the true line {d2} below the generated index", p)
 
+
+@case("core", "5.23.1")
+def a_multi_line_fence_or_before_a():
+    """a multi-line fence (``` or ~~~) before a lifecycle finding keeps its line number"""
     with tempfile.TemporaryDirectory() as tmp:  # a multi-line fence (``` or ~~~) before a lifecycle finding keeps its line number
         root = Path(tmp)
         fixture(root, {
@@ -1517,6 +1765,10 @@ def main() -> int:
         expect("docs/live.md:12: cites D1, superseded by D2" in p.stdout and "live.md:4:" not in p.stdout and "live.md:9:" not in p.stdout,
                "lifecycle: line numbers survive multi-line ``` and ~~~ fences, and fenced ids are not reported", p)
 
+
+@case("core", "5.23.1")
+def rotate_leaves_link_examples_inside_code_fences():
+    """rotate leaves link examples inside code fences alone"""
     with tempfile.TemporaryDirectory() as tmp:  # rotate leaves link examples inside code fences alone
         root = Path(tmp)
         fixture(root, {"docs/WORKLOG.md": "# Work log\n\n## 2026-09-30 - old\nSee [a](../AGENTS.md).\n\n```\n[example](../AGENTS.md)\n```\n\n## 2026-10-30 - new\nNew.\n"})
@@ -1526,6 +1778,10 @@ def main() -> int:
         expect("[example](../AGENTS.md)" in text and "[a](../AGENTS.md)" not in text,
                "rotate rewrites a moved entry's relative links but not the examples in its code fences", None)
 
+
+@case("core", "5.23.1")
+def a_misspelled_tool_docmap_key_warns_never():
+    """a misspelled [tool.docmap] key warns (never errors)"""
     with tempfile.TemporaryDirectory() as tmp:  # a misspelled [tool.docmap] key warns (never errors)
         root = Path(tmp)
         fixture(root, {"docmap.toml": 'workflow_dir = "docs/wf"\nlifecycle_strict = false\n'})
@@ -1534,12 +1790,20 @@ def main() -> int:
         expect(p.returncode == 0 and "unknown config key" in p.stdout and "workflow_dir" in p.stdout and "lifecycle_strict" not in p.stdout,
                "check warns about an unknown config key (a typo) and still passes", p)
 
+
+@case("python-impl", "5.17.0")
+def docmap_version_equals_plugin_version():
+    """docmap version equals plugin version"""
     dv = re.search(r'^DOCMAP_VERSION = "([\d.]+)"', DOCMAP.read_text(encoding="utf-8"), re.M).group(1)
     pv = json.loads((SKILL_DIR.parents[1] / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
     expect(dv == pv, f"DOCMAP_VERSION {dv} equals plugin.json's version {pv} (O35: bump both in every release)")
 
-    print(f"project-foundations evals: {len(failures)} failure(s)")
-    return 1 if failures else 0
+
+def main() -> int:
+    for _tier, _since, _name, fn in CASES:
+        fn()
+    print(f"project-foundations evals: {len(FAILURES)} failure(s)")
+    return 1 if FAILURES else 0
 
 
 if __name__ == "__main__":
