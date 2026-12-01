@@ -117,6 +117,7 @@
   <li>Press 🔥 in the band (on for 12 hours), or type <code>/status-line warm</code>.</li>
   <li>For other lengths: <code>/status-line warm for 8h</code>, <code>/status-line warm until 07:30</code> or <code>/status-line warm forever</code>.</li>
   <li>To have it on in every chat, type <code>/status-line warm every-chat on</code>. It warms until 12 hours after the chat's last message.</li>
+  <li>Helper chats (Claude Code sessions that herdr-delegate starts for a lead) keep their warmer on until the helper is closed. This is on by default; <code>/status-line warm helpers off</code> turns it off.</li>
 </ol>
 <h4>Check it works</h4>
 <p>🔥 is lit and shows how many warms were sent, and <code>cache 42m</code> shows the time left. <code>/status-line warm status</code> gives the details. <code>/status-line warm now</code> sends one warm at once and says how much the cache served.</p>
