@@ -1854,6 +1854,20 @@ def o46_field_lists_writes_and_reads_of_a_name():
         expect(p.returncode == 0 and "0 writes, 0 reads" in p.stdout, "field on an unknown name says there is none", p)
 
 
+@case("python-graph", "5.24")
+def field_groups_identical_config_hits():
+    """field: one array-of-rows JSON gives one CONFIGS line with a count, not one per row"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rows = json.dumps({"rows": [{"valid": True, "n": i} for i in range(12)] + [{"valid": False}]})
+        fixture(root, {**FIELD_FILES, "metrics.json": rows + "\n"})
+        p = docmap(root, "field", "valid")
+        cfg = p.stdout.partition("CONFIGS:")[2]
+        expect(cfg.count("metrics.json") == 1 and "rows.valid" in cfg and "x13" in cfg and "true" in cfg and "false" in cfg,
+               "field puts the 13 equal (file, key path) hits of one JSON on one CONFIGS line with its count and values", p)
+        expect("  configs/base.json  filter.valid = true\n" in p.stdout, "field shows a single config hit without a count", p)
+
+
 WHY_FILES = {
     "docs/DECISIONS.md": ("# Decision log\nDecisions.\n\n## D1. Fixed clip (2026-10-30; status: superseded by D2)\n- **Decision:** clip_step clips at 1.0.\n\n"
                           "## D2. Adaptive clip (2026-10-31; status: accepted)\n- **Decision:** scale the threshold.\n\n"
@@ -1937,6 +1951,55 @@ def self_attr_calls_resolve_through_init():
         expect(p.returncode == 0 and "s.repo.Repo.fetch  s/repo.py:5" in p.stdout, "calls resolves self.repo.fetch() to Repo.fetch when __init__ sets self.repo = Repo()", p)
         p = docmap(root, "calls", "Repo.fetch")
         expect("s/svc.py:10  in Svc.go\n" in p.stdout, "calls lists Svc.go as a caller of Repo.fetch", p)
+
+
+PACK_FILES = {
+    "docmap.toml": '[facts.clip_norm]\nfile = "clipping/settings.json"\nkey = "max_norm"\nnote = "gradient clipping norm"\n',
+    "clipping/settings.json": '{"max_norm": 1.0}\n',
+    "clipping/__init__.py": '"""Clipping package."""\n',
+    "clipping/clip.py": ('"""Gradient clipping: scales gradients down to a maximum norm."""\n\n\ndef clip_grad(grads, max_norm):\n    return [g * max_norm for g in grads]\n\n\n'
+                         'class Clipper:\n    def __init__(self, max_norm):\n        self.max_norm = max_norm\n\n    def step(self, grads):\n        return clip_grad(grads, self.max_norm)\n'),
+    "plotting/__init__.py": '"""Plotting package."""\n',
+    "plotting/plot.py": '"""Plotting helpers for training curves."""\n\n\ndef plot_curve(xs, ys):\n    return list(zip(xs, ys))\n',
+    "tests/test_clip.py": "from clipping.clip import clip_grad\n\n\ndef test_clip():\n    assert clip_grad([1], 1)\n",
+    "docs/DECISIONS.md": ("# Decision log\nDecisions.\n\n## D1. Fixed clipping threshold (2026-10-30; status: superseded by D2)\n- **Decision:** clip at 1.0.\n\n"
+                          "## D2. Adaptive gradient clipping (2026-10-31; status: accepted)\n- **Decision:** scale the threshold with the data.\n\n"
+                          "## D3. Plot style (2026-10-31; status: accepted)\n- **Decision:** a colourblind palette for plots.\n"),
+    "docs/RESULTS.md": "# Results\n\n## 1. Clipping stabilises training (2026-10-31)\nLoss spikes vanish once the norm is clipped.\n",
+}
+
+
+@case("python-graph", "5.24")
+def o48_pack_composes_a_budgeted_orientation_brief():
+    """pack QUERY: files, signatures, fields, live-first decisions/results/facts, tests, recent commits, never over budget (O48)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, PACK_FILES)
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-q", "-m", "update generated files")
+        p = docmap(root, "pack", "clipping", "--budget", "900")
+        out = p.stdout
+        expect(p.returncode == 0 and len(out) // 4 <= 900, "pack stays within --budget", p)
+        expect("clipping/clip.py" in out and "clip_grad" in out and "class Clipper" in out, "pack lists the matching files and their signatures", p)
+        expect("Clipping stabilises training" in out and "D2" in out and "Adaptive gradient clipping" in out, "pack lists matching decisions and results", p)
+        expect("D1" in out and "SUPERSEDED by D2" in out, "pack flags a superseded decision", p)
+        expect("clip_norm" in out, "pack lists matching rows of the facts table", p)
+        expect("tests/test_clip.py" in out and "Recent commits" in out, "pack names the tests that import the files and the recent commits", p)
+        expect("plotting" not in out and "plot_curve" not in out and "D3" not in out, "pack leaves out the unrelated subsystem", p)
+        p = docmap(root, "pack", "clipping", "--budget", "120")
+        expect(p.returncode == 0 and 0 < len(p.stdout) // 4 <= 120, "pack never exceeds a small budget", p)
+        p = docmap(root, "pack", "clip", "--budget", "900")
+        expect("clip_grad" in p.stdout and "Adaptive gradient clipping" in p.stdout, "pack matches word stems and identifier parts (clip: clip_grad, clipping)", p)
+        p = docmap(root, "pack", "max_norm", "--budget", "1200")
+        expect("max_norm" in p.stdout and "W clipping/clip.py:10" in p.stdout and "R clipping/clip.py:13" in p.stdout, "pack shows reads and writes of a query word that is a field", p)
+        p = docmap(root, "pack", "--files", "clipping/clip.py", "--budget", "900")
+        expect(p.returncode == 0 and "clip_grad" in p.stdout and "tests/test_clip.py" in p.stdout and "plotting" not in p.stdout,
+               "pack --files seeds the pack with those paths and needs no query", p)
+        p = docmap(root, "pack", "zzzzqq")
+        expect(p.returncode == 0 and "nothing matched" in p.stdout, "pack says so when nothing matches", p)
+        p = docmap(root, "pack")
+        expect(p.returncode != 0, "pack without a query or --files fails with the usage", p)
 
 
 @case("python-impl", "5.17.0")

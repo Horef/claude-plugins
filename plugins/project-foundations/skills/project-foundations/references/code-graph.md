@@ -1,4 +1,4 @@
-# docmap code graph: `calls`, `deps`, `map`, `field`, `tests-for`, `why`
+# docmap code graph: `calls`, `deps`, `map`, `field`, `tests-for`, `why`, `pack`
 
 On-demand views of a repository's Python code (`why` also reads git history), built from the standard library's `ast` in one pass per run and never written to disk, so they cannot go stale. Other languages are not read: the commands say so instead of guessing.
 
@@ -28,7 +28,7 @@ A ranked map of the repository (or PATH) that fits a token budget (default 2000;
 The ranking follows Aider's repo map (definitions and references ranked to fit a token budget), with plain reference counts instead of PageRank so that each number can be checked with `calls`.
 
 ## `field NAME [PATH] [--writes|--reads] [--limit N]` (alias `key`)
-Where an attribute or dict key is written and read: the data flow `calls` cannot show in research code that passes config dicts and records around. NAME is a name (`valid`) or a dotted path (`training.lr`: matches `cfg["training"]["lr"]`, `cfg.get("training", {}).get("lr")` and `obj.training.lr`; the root variable is ignored). PATH limits the search to a file or folder. Output: a header with the counts, then WRITES and READS as `file:line  in function  source line`, then CONFIGS: JSON/TOML files in the repository that define the key.
+Where an attribute or dict key is written and read: the data flow `calls` cannot show in research code that passes config dicts and records around. NAME is a name (`valid`) or a dotted path (`training.lr`: matches `cfg["training"]["lr"]`, `cfg.get("training", {}).get("lr")` and `obj.training.lr`; the root variable is ignored). PATH limits the search to a file or folder. Output: a header with the counts, then WRITES and READS as `file:line  in function  source line`, then CONFIGS: JSON/TOML files in the repository that define the key (hits of one key path in one file are one line with `xN`, and up to three distinct values, so an array of rows takes one line).
 
 - **write**: a store or `del` (`x.a = 1`, `d["a"] = 1`, `d["a"] += 1`), a class-body definition (`a: int = 0`), a dict-literal key, `.setdefault("a", ...)`, `.pop("a")`, `setattr(x, "a", ...)`;
 - **read**: a load (`x.a`, `d["a"]`), `.get("a")`, `"a" in d`, `getattr(x, "a")`, `hasattr(x, "a")`;
@@ -41,6 +41,10 @@ The test files that import PATH (several allowed), directly or through other mod
 
 ## `why TARGET [--limit N]`
 Why a piece of code exists, from git history, without reading diffs. TARGET is a function, `Class.method`, `module.func` or `path.py:name` (its line span is looked up), a file, or `path:START-END` for any language. Output: the span, the commits that touched exactly those lines (`git log -L`, newest first, default 8), the decisions and results those commits cite (`D12`, `R5`, any id of a configured index) with their titles and supersession, and up to five ledger entries that name the symbol or the path without being cited by a commit. A symbol name shorter than five characters is not matched against ledger text (`run` would match every entry that uses the word); its path still is. A file or a span git cannot follow falls back to the file's history. A shallow clone is noted, because its history is incomplete.
+
+## `pack QUERY... [--files PATH...] [--budget TOKENS]`
+
+One budgeted orientation brief (default 4000 tokens, never exceeded) for a topic, composed from the other views and printed to stdout; nothing is stored. Query words are split on `_`, case and whitespace and compared as word stems (`clip` finds `clip_grad` and "clipping"). Files rank by distinct query words, then occurrences (path, summary and signatures are searched); the top 6 are shown (`--files` seeds files or folders instead, up to 12, and then a query is optional). Sections, each with a share of the budget and a `... +K more` line when cut: Files, Signatures with line numbers, Fields (reads and writes of a query word that is an attribute or key in those files), Decisions / Results / docs / facts (live before `[SUPERSEDED by D<n>]`), Tests and recent commits with the drill-down commands. Unused budget rolls on to the next section. No match prints "nothing matched" and exits 0. It is a starting point: read the target lines before editing.
 
 ## Cost
 Parsing dominates. On a 1470-module repository (about 290 000 lines), `map` takes about 3 s, `calls` about 3.5 s and `deps` about 2 s on an Apple-silicon laptop.
