@@ -2,6 +2,9 @@
 
 Newest first. Entries are reconstructed from the conversation the mod was built in; dates are approximate. Later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.15.0 (2026-12-01)
+- agy shows each model group on its own (G Gemini, C Claude and GPT) with its 5h and weekly use and its reset, never pairing windows of different groups (owner request); headless runs start no minute tick or budget reads, and the budget readers run side by side so a slow agy read holds up no other (O5, O17)
+
 ## 0.14.1 (2026-11-25)
 - ⓘ and a × on the options' first line stay in view while the options are open, however few rows the band has (O15)
 

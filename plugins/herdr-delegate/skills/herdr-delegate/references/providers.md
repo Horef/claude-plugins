@@ -38,3 +38,23 @@ Checked 2026-11-19 with one trivial call each: Copilot (answer on stdout, stats 
 - `agy --help` still lists `--mode` (accept-edits, auto, plan); whether an account has `--mode auto` is not visible offline.
 - `copilot --help` (CLI 1.0.112) now lists `--assisted-approval` ("equivalent to the `assisted` mode of /permissions"). The table's "the CLI flag is refused in interactive mode" dates from an earlier version and was not re-run interactively; needs a live Copilot session to confirm.
 - Not checked: which models each plan offers (`helpers.py models` needs each CLI logged in; run it online).
+
+## Pre-launch checks, usage marks and the daily share
+
+`pick` runs cheap checks before it names a template, so a helper does not fail right after launch (O42: Copilot budget, agy quota and a logged-out Kiro on 2026-11-30). Each takes at most a few seconds, and a success is cached 5 minutes in `$XDG_CONFIG_HOME/herdr-delegate/checks.json` (a failed or unreadable check is asked again, and says nothing):
+
+- **Login:** a provider with a `login_check` (Kiro: `kiro-cli whoami`) must pass, whether or not a login mark exists. `status` shows it as "not logged in".
+- **agy quota:** `agy -p /usage` lists each model group's weekly and 5h buckets with `remaining_fraction` and `reset_time`. A bucket at 0 whose reset is in the future skips the templates of that group (an individual quota used up) with the reset time; other groups still work. `status` shows any exhausted group.
+- **Copilot:** no cheap non-interactive reading of the organization budget was found (`copilot --help` lists no usage or quota command; checked 2026-12-01), so it is remembered after a failure: the lead reads the screen after launch and runs `helpers.py out copilot --until <hours|date>`.
+
+**Usage marks (O35).** Usage for a Claude account, Codex and agy is the change since the last mark. `pick` sets it; `helpers.py mark <template>` sets it again before a launch that was not just picked (a later round). `usage <name>` warns on stderr when the mark is more than 10 minutes older than the helper's start (`created_ms` of `hc get --json`; without it, older than 3 h).
+
+**agy model group (O39).** `usage` reads the model on the helper's screen (status line `auto · Gemini 4 Neon · high`, else the banner `Gemini 4 Neon (High)`), maps it to an id (`gemini-4-neon`, `claude-opus-5-5`) and reports that model's group. When no model is readable it reports every group that dropped, the largest as the JSON and the others on stderr.
+
+**Daily share (O41).** `daily_share` on a provider (in its `unit`: Kiro credits, Copilot AIC, `% of 7d`) caps what it may spend per day, for example to leave an organization's shared overage for colleagues:
+
+```json
+{"providers": {"kiro": {"daily_share": 20}}}
+```
+
+Every `usage` that prints a figure writes it to `spend.json` in the state folder, per day, provider and helper (reading the same helper twice counts once; days older than 35 are dropped). Today's spend is the sum over helpers for a screen-read provider (Kiro, Copilot) and the largest figure for an account-wide reading (Claude account, Codex, agy: parallel helpers share one change). `pick` skips a provider whose spend today is over its `daily_share`, and `status` prints `today: <spent> <unit> of <share>`. No `daily_share` means no limit. Only helpers whose `usage` was read are counted: a helper killed without it is not in the ledger.

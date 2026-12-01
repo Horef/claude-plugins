@@ -132,7 +132,7 @@ const CONFIG = {
       'You have no tools here and nothing to do: reply with the single word ok, straight away, without thinking it over.',
   },
   dropOrder: [
-    'session', 'files', 'lastTurn', 'resetacct', 'resetcodex', 'resetargon', 'resetcopilot', 'resetkiro', 'cost', 'compactions', 'ctxTokens',
+    'session', 'files', 'lastTurn', 'resetacct', 'resetcodex', 'resetargon', 'resetagy', 'resetcopilot', 'resetkiro', 'cost', 'compactions', 'ctxTokens',
     'warmOff', 'acct', 'codex', 'agy', 'argon', 'copilot', 'kiro', 'reset7d', 'pace7d', 'limit7d', 'resetOther', 'paceOther', 'limitOther',
     'reset5h', 'hint', 'pace5h', 'extra', 'warm', 'limit5h',
   ],
@@ -265,6 +265,9 @@ const bindingReset = (id: string, wins: (Win | undefined)[], now: number, ic: Ic
   return !Number.isNaN(r) && r > now ? [{ id, glue: true, pieces: [{ text: ` ${ic.reset}${fmtSpan(r - now)}`, dim: true }] }] : []
 }
 
+/** A group of one named Gemini model (`Gemini 4 Argon`), as against the shared `Gemini Models`. */
+const OWN_MODEL = /gemini\s+\d[\d.]*\s+\w/i
+
 /** Kiro, Copilot, Codex, Antigravity and the other Claude accounts: label, % used, overage, reset; Claude extra usage once it matters. */
 const quotaSegments = (q: Quotas, u: Usage, now: number, ic: Icons): Segment[] => {
   if (!q.on) return []
@@ -291,24 +294,35 @@ const quotaSegments = (q: Quotas, u: Usage, now: number, ic: Icons): Segment[] =
       continue
     }
     if (item.id === 'agy') {
-      // Antigravity: the 5h and weekly use of its shared groups (worst one), and Argon's own weekly limit.
-      const shared = (item.groups ?? []).filter(g => !/argon/i.test(g.name))
-      const argon = (item.groups ?? []).find(g => /argon/i.test(g.name))
-      const pc = (v: number | undefined, key: string) => winPieces(key, v, old)
-      const worst = (k: 'five' | 'week') => {
-        const v = shared.map(g => g[k]).filter((x): x is number => x !== undefined)
-        return v.length ? Math.max(...v) : undefined
+      // Antigravity: one segment per model group (Gemini, Claude and GPT, ...) with that group's own windows and the
+      // reset of the one that limits first; windows of different groups are never paired. A group of a single Gemini
+      // model (`Gemini 4 Argon`) has its own limit and keeps its own line, named after the model.
+      const groups = item.groups ?? []
+      const own = groups.filter(g => OWN_MODEL.test(g.name))
+      const used = new Set<string>()
+      for (const g of groups) {
+        if (own.includes(g)) continue
+        const name = /gemini/i.test(g.name) ? 'G' : /claude|gpt/i.test(g.name) ? 'C' : g.name.trim().split(/\s+/)[0].slice(0, 7)
+        let tag = name
+        for (let n = 2; used.has(tag); n++) tag = `${name}${n}` // two groups with one tag stay apart
+        used.add(tag)
+        const wins: Win[] = [
+          ...(g.five !== undefined ? [{ label: '5h', percent: g.five, resetsAt: g.fiveResetsAt }] : []),
+          ...(g.week !== undefined ? [{ label: '7d', percent: g.week, resetsAt: g.weekResetsAt }] : []),
+        ].map(w => liveWin(w, now)!)
+        if (!wins.length) continue
+        out.push({ id: 'agy', pieces: [{ text: `agy ${tag}`, dim: true }, ...wins.flatMap(w => winPieces(w.label, w.percent, old))] })
+        out.push(...bindingReset('resetagy', wins, now, ic))
       }
-      const body = [...pc(worst('five'), '5h'), ...pc(worst('week'), '7d')]
-      if (body.length) out.push({ id: 'agy', pieces: [{ text: 'agy', dim: true }, ...body] })
-      if (argon?.week !== undefined) {
-        const lv = level(argon.week)
+      for (const g of own) {
+        if (g.week === undefined) continue
+        const lv = level(g.week)
         out.push({ id: 'argon', pieces: [
-          { text: 'Argon ', dim: true },
+          { text: `${g.name.trim().split(/\s+/).pop()} `, dim: true },
           ...stale(old),
-          { text: `${Math.round(argon.week)}%`, color: lv === 'ok' ? undefined : CONFIG.colors[lv], bold: lv === 'crit' },
+          { text: `${Math.round(g.week)}%`, color: lv === 'ok' ? undefined : CONFIG.colors[lv], bold: lv === 'crit' },
         ] })
-        const r = argon.weekResetsAt ? Date.parse(argon.weekResetsAt) : NaN
+        const r = g.weekResetsAt ? Date.parse(g.weekResetsAt) : NaN
         if (!Number.isNaN(r) && r > now) out.push({ id: 'resetargon', glue: true, pieces: [{ text: ` ${ic.reset}${fmtSpan(r - now)}`, dim: true }] })
       }
       continue
@@ -792,7 +806,7 @@ async function readAgy($: EngineInterface, now: number): Promise<Quota | null> {
     groups: groups.map(g => {
       const bs = (g.buckets ?? []) as Json[]
       const five = bs.find(b => b.window === '5h'), week = bs.find(b => b.window === 'weekly')
-      return { name: String(g.name), five: used(five), week: used(week), weekResetsAt: week?.reset_time }
+      return { name: String(g.name), five: used(five), week: used(week), fiveResetsAt: five?.reset_time, weekResetsAt: week?.reset_time }
     }),
   }
 }
@@ -1107,13 +1121,11 @@ async function readQuotas($: EngineInterface, force: boolean) {
     }
     const prev = saved?.items ?? (await read($, quotas)).items
     const caught = (id: string) => (err: unknown) => miss(id, `threw: ${String(err).slice(0, 120)}`)
-    const got = {
-      kiro: await readKiro($, now).catch(caught('kiro')),
-      copilot: await readCopilot($, now).catch(caught('copilot')),
-      codex: await readCodex($, now).catch(caught('codex')),
-      agy: await readAgy($, now).catch(caught('agy')),
-      extra: await readExtra($, now).catch(caught('extra')),
+    // Side by side: a slow reader (agy waits up to 60 s) does not hold up the others; each keeps its own error handling.
+    const readers = {
+      kiro: readKiro($, now), copilot: readCopilot($, now), codex: readCodex($, now), agy: readAgy($, now), extra: readExtra($, now),
     }
+    const got = Object.fromEntries(await Promise.all(Object.entries(readers).map(async ([id, p]) => [id, await p.catch(caught(id))]))) as Record<string, Quota | null>
     const items: Quota[] = []
     for (const [id, fresh] of Object.entries(got)) {
       const keep = fresh ?? prev.find(p => p.id === id)
@@ -1739,8 +1751,13 @@ export const register: Register = on => {
     lastTokens = null
     await Promise.all([refreshModel($), refreshUsage($), loadCompactions($)])
     await loadPrefs($).catch(() => {})
-    void refreshQuotas($) // network and CLI calls: never hold up the session
-    void refreshAccounts($)
+    // A headless run (`-p`, the SDK) draws no band: no budgets to read and no countdowns to advance.
+    // Only an explicit `false` is headless; an event that does not say is treated as interactive.
+    const interactive = e.isInteractive !== false
+    if (interactive) {
+      void refreshQuotas($) // network and CLI calls: never hold up the session
+      void refreshAccounts($)
+    }
     if (fresh) {
       await $.store.set('welcomed', true)
       void $.ui.toast('Status line on. /status-line help for a 1-minute tour.', { timeoutMs: 8000 })
@@ -1748,7 +1765,7 @@ export const register: Register = on => {
     void backgroundCheck($).catch(() => {}) // quiet: a failed check shows nothing
     // Once a minute: advance the countdowns and catch model switches made
     // outside a turn. Cheap: one state write, one model read.
-    $.clock.every(60_000, () => {
+    if (interactive) $.clock.every(60_000, () => {
       void update($, tick, n => n + 1)
       void refreshModel($)
       void refreshQuotas($)

@@ -32,7 +32,7 @@
   <div class="term" role="img" aria-label="Illustration of the status line with five numbered parts">
     <span class="row"><span class="seg"><span class="n">1</span>✅ Opus 5.5 ·M</span> <span class="seg"><span class="n">2</span>ctx ▰▰▱▱▱▱ 30% 296k/1M</span> <span class="seg"><span class="n">3</span>5h 21% ⟳4h14m</span> <span class="seg">7d 30% ⟳4d16h</span></span>
     <span class="row"><span class="seg"><span class="n">4</span>helpers</span> <span class="seg">Kiro 42% ⟳18d3h</span> <span class="seg">Copilot 28% ⟳21d16h</span> <span class="seg">Codex 5h 4% 7d 1% ⟳4h10m</span></span>
-    <span class="row"><span class="seg">agy 5h 0% 7d 1%</span> <span class="seg">Argon 36% ⟳5d4h</span> <span class="seg">uni 5h 21% 7d 30% ⟳3d4h</span></span>
+    <span class="row"><span class="seg">agy G 5h 0% 7d 1% ⟳3h00m</span> <span class="seg">agy C 5h 20% 7d 40% ⟳1h30m</span> <span class="seg">uni 5h 21% 7d 30% ⟳3d4h</span></span>
     <span class="row"><span class="seg"><span class="n">5</span>session $35.3</span> <span class="seg">⏱8s</span> <span class="seg">🗜1</span> <span class="seg">12 turns · 1h20m</span></span>
   </div>
   <figcaption>Illustration, from the mod's README. Yours shows only the budgets whose tools and logins exist on your computer. When everything fits it is one line; otherwise it wraps into these rows.</figcaption>
@@ -41,7 +41,7 @@
   <li><span class="n">1</span><span><strong>State and model.</strong> ⏳ means a turn is running, ✅ means idle. Then the model and its thinking level (<code>·H</code> for high). A <code>⇄</code> in magenta for a few turns means you just switched model.</span></li>
   <li><span class="n">2</span><span><strong>Context.</strong> How full the chat's memory is. The bar is green under 50%, then yellow, orange, and red from 90% with a hint to type <code>/compact</code>.</span></li>
   <li><span class="n">3</span><span><strong>5h and 7d limits.</strong> Your usage in the current five-hour and seven-day windows, with the time until each resets (⟳). Subscription accounts only. A ⚠ appears only when, at your pace so far, you would run out well before the reset.</span></li>
-  <li><span class="n">4</span><span><strong>Helpers row.</strong> How much of your other subscriptions' quotas you have used (Kiro, Copilot, Codex, Antigravity as <code>agy</code> and <code>Argon</code>), and the limits of your other Claude accounts (here <code>uni</code>). A part with no data is hidden.</span></li>
+  <li><span class="n">4</span><span><strong>Helpers row.</strong> How much of your other subscriptions' quotas you have used (Kiro, Copilot, Codex, Antigravity as <code>agy G</code> for its Gemini models and <code>agy C</code> for its Claude and GPT models, each with its own reset), and the limits of your other Claude accounts (here <code>uni</code>). A part with no data is hidden.</span></li>
   <li><span class="n">5</span><span><strong>Session row.</strong> The chat's cost, how long the last turn took (⏱), how many times it was compacted (🗜), files edited (✎), the prompt cache's time left (<code>cache 42m</code>), the cache warmer's switch (🔥), then turns and age.</span></li>
 </ol>
 <p class="muted small">Colour only shows fullness: things go gold, orange, then bold red as they fill. Labels and the session row stay dim. Dimmed figures with a <code>~</code> are old readings.</p>
@@ -63,7 +63,7 @@
 <summary><span class="t">Quotas of your other subscriptions</span><span class="d">Kiro, Copilot, Codex, Antigravity and Claude extra usage in the line</span></summary>
 <div class="card-body">
 <h4>What it is</h4>
-<p>Every five minutes the mod reads how much of each outside budget you have used and shows it in the helpers row: <code>Kiro</code> (credits this month), <code>Copilot</code> (premium credits this month), <code>Codex</code> (5-hour and weekly limits), <code>agy</code> and <code>Argon</code> (Antigravity), and <code>extra</code> (Claude credits spent past your plan's limits).</p>
+<p>Every five minutes the mod reads how much of each outside budget you have used and shows it in the helpers row: <code>Kiro</code> (credits this month), <code>Copilot</code> (premium credits this month), <code>Codex</code> (5-hour and weekly limits), <code>agy G</code> and <code>agy C</code> (Antigravity's two model groups, each with its 5-hour and weekly use and its reset), and <code>extra</code> (Claude credits spent past your plan's limits).</p>
 <h4>Do you need it?</h4>
 <p>If you use those subscriptions, it saves opening each tool's usage page. If you do not, nothing shows.</p>
 <h4>What you need</h4>
