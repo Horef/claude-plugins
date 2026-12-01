@@ -1338,13 +1338,40 @@ def bump_version(v: str, part: str) -> str:
     return {"major": f"{a + 1}.0.0", "minor": f"{a}.{b + 1}.0", "patch": f"{a}.{b}.{c + 1}"}[part]
 
 
+# A version constant in a plugin's code that its evals compare with plugin.json (O32): DOCMAP_VERSION = "5.24.0",
+# export const VERSION = '0.47.1'. Only a *VERSION name holding exactly the old version is changed; evals/ and tests/
+# are left alone (their fixtures may name versions on purpose).
+VERSION_CONST = r"""^(\s*(?:export\s+)?(?:const\s+|let\s+|var\s+)?[A-Z0-9_]*VERSION\s*(?::\s*[\w.]+\s*)?=\s*)(['"]){}\2"""
+CODE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".mjs", ".cjs"}
+
+
+def bump_constants(plug: Path, old: str, new: str) -> list[str]:
+    """Set every version constant equal to `old` in the plugin's code to `new`; return the files changed."""
+    pattern = re.compile(VERSION_CONST.format(re.escape(old)), re.M)
+    changed = []
+    for f in sorted(plug.rglob("*")):
+        rel = f.relative_to(plug)
+        if (not f.is_file() or f.suffix not in CODE_SUFFIXES or {"evals", "tests", "__pycache__", "node_modules"} & set(rel.parts)):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        out, n = pattern.subn(lambda m: f"{m.group(1)}{m.group(2)}{new}{m.group(2)}", text)
+        if n:
+            f.write_text(out, encoding="utf-8")
+            changed.append(rel.as_posix())
+    return changed
+
+
 def cmd_bump(args):
     g = need_genome(args)
     d = need_unit(g, args.unit)
     plug = plugin_of(d)
     pj = plug / ".claude-plugin" / "plugin.json"
     meta = read_json(pj)
-    new = bump_version(meta.get("version", "0.0.0"), args.part)
+    old_version = meta.get("version", "0.0.0")
+    new = bump_version(old_version, args.part)
     meta["version"] = new
     write_json(pj, meta)
     ids = [i.strip() for group in (args.obs or []) for i in group.split(",") if i.strip()]   # --obs may repeat (O22)
@@ -1360,7 +1387,9 @@ def cmd_bump(args):
     entry = f"## {new} ({TODAY})\n- {args.summary}" + (f" ({', '.join(ids)})" if ids else "") + "\n"
     cp.write_text(head.rstrip() + "\n\n" + entry + (("\n## " + rest) if sep else ""), encoding="utf-8")
     moved = Learnings(d / "LEARNINGS.md", args.unit).resolve(ids, new) if ids else []
-    print(f"{plug.name} {new} in {plug.resolve()}; CHANGELOG updated" + (f"; resolved {', '.join(moved)}" if moved else ""))
+    consts = bump_constants(plug, old_version, new)
+    print(f"{plug.name} {new} in {plug.resolve()}; CHANGELOG updated" + (f"; resolved {', '.join(moved)}" if moved else "")
+          + (f"; version constant in {', '.join(consts)}" if consts else ""))
     missing = set(ids) - set(moved)
     if missing:
         print(f"warning: not open in LEARNINGS.md: {', '.join(sorted(missing))}")

@@ -111,6 +111,27 @@ class LoopTest(unittest.TestCase):
         code, out = run("--genome", str(self.g), "check")
         self.assertEqual(code, 0, out)
 
+    # O32: version constants that evals compare with plugin.json follow the bump
+    def test_bump_updates_version_constants(self):
+        plug = self.g / "plugins/demo"
+        self.unit = plug / "skills/demo"
+        (self.unit / "scripts").mkdir(exist_ok=True)
+        (self.unit / "scripts/tool.py").write_text('TOOL_VERSION = "1.0.0"  # keep\nOTHER = "1.0.0"\nVERSION = "0.9.0"\n')
+        (plug / "hooks").mkdir(exist_ok=True)
+        (plug / "hooks/logic.ts").write_text("export const VERSION = '1.0.0'\n")
+        (self.unit / "evals").mkdir(exist_ok=True)
+        (self.unit / "evals/fixture.py").write_text('VERSION = "1.0.0"\n')
+        run("--genome", str(self.g), "note", "demo", "friction", "the constant lags")
+        code, out = run("--genome", str(self.g), "bump", "demo", "patch", "Fix the constant", "--obs", "O1")
+        self.assertEqual(code, 0, out)
+        tool = (self.unit / "scripts/tool.py").read_text()
+        self.assertIn('TOOL_VERSION = "1.0.1"  # keep', tool)
+        self.assertIn('OTHER = "1.0.0"', tool)               # not a *VERSION name
+        self.assertIn('VERSION = "0.9.0"', tool)             # not the old version
+        self.assertEqual((plug / "hooks/logic.ts").read_text(), "export const VERSION = '1.0.1'\n")
+        self.assertEqual((self.unit / "evals/fixture.py").read_text(), 'VERSION = "1.0.0"\n')
+        self.assertIn("version constant in", out)
+
     def test_skill_size_budget_is_in_bytes_and_only_warns(self):
         skill = self.g / "plugins/demo/skills/demo/SKILL.md"
         run("--genome", str(self.g), "note", "demo", "win", "the checklist caught a clipped label")
