@@ -2106,6 +2106,16 @@ def installed_package_runs_from_any_cwd():
         expect(p.stdout.startswith("True ") and p.returncode == 0, "importing the launcher by path exposes the package's public names", p)
 
 
+
+@case("python-impl", "6.0.0")
+def skill_lists_every_package_module():
+    """SKILL.md's download list (for harnesses that see only SKILL.md) names every module of scripts/docmap/, and no other"""
+    skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    m = re.search(r"for `(__init__[^`]*)`", skill)
+    listed = set(m.group(1).split()) if m else set()
+    present = {f.stem for f in (DOCMAP.parent / "docmap").glob("*.py")}
+    expect(listed == present, f"SKILL.md lists the package modules: missing {sorted(present - listed)}, extra {sorted(listed - present)}")
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 
