@@ -2,6 +2,12 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.48.0 (2026-12-01)
+- after /clear, /resume or a fork the chat begins again (helper config, plans, plan tool): Settings no longer reports hc and direct mode missing; helper rule sends steps with waits past the 5-minute subagent cache to a helper (owner reports 2026-12-01)
+
+## 0.47.2 (2026-12-01)
+- paged pane on a short terminal is a fixed frame (a third of the rows less five), so the band above the prompt keeps its rows after Show all (48x32: 10-row pane and band 0 before; 7 rows and band 2); O11 is an engine limit, rows only caps below a third (O11)
+
 ## 0.47.1 (2026-12-01)
 - narrow panes: the plan head's buttons wrap among themselves, so a long ↻ Jobs (route down…) label no longer squeezes Expand all into one column that runs down over the step rows (owner's screenshot); saved-plan rows wrap too; release checks in evals (VERSION = plugin.json, claude plugin validate) (O17)
 

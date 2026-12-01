@@ -2,6 +2,19 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-01 - 2026-12-01 (evening): docmap split, helper warmer, wait fix, router /clear fix
+
+Owner request: the points left from the morning pass (docmap split, O52), extend the cache warmer to subagents and helpers, herdr O37, router/band on short terminals; mid-session: per-account settings question, false hc/direct failures in router Settings (screenshot).
+- project-foundations 5.24.1 (PR #158, lead): audit applies only STATUS/WORKLOG unasked; reconstructed D entries proposed (O52, owner's choice).
+- project-foundations 6.0.0 (PR #162, open, major: waits for the owner): docmap.py split into a 21-line launcher + `scripts/docmap/` (11 modules, 94-593 lines), Neon option A; Copilot helper (Claude Sonnet 5.5, 140.5 AIC), reviewed by the lead, one eval added (SKILL lists every module).
+- herdr-delegate 0.18.0 (PR #159; Sonnet subagent, second round fixed a fake-hc race in its evals): `helpers.py wait` ends only for news (O37); long waits go to helpers.
+- session-status-line 0.16.0 + model-routing 0.4.0 (PR #160, lead): Helper chats keep their warmer on until closed (default on); subagents not warmed (they write 5-minute caches: 6 of 6 transcripts checked), so sub-agent steps stay short in time (owner's choice instead of warming them).
+- model-router 0.47.2 (PR #161; Sonnet subagent, pty-measured): paged pane after Show all is a fixed frame, band 0 -> 2 rows at 48x32, 0 -> 3 at 48x40 (O16 moved; O11 engine limit). 0.48.0 (lead): /clear, /resume, fork raise no session.start, so the router's helper config stayed empty and Settings said hc and direct mode were missing; the chat now begins again on SessionStart source clear/resume/fork; helper rule sends steps with waits over ~5 min to helpers.
+- Per-account settings: answered from 0.45.0 (shared settings.json, per-account helper order, per-kind helpers, helpers.py path); owner still to reset the uni account's Order.
+- Commands: `claude plugin test` model-router 250 pass, session-status-line 93 pass (new tests fail on the old code); `loop.py eval` exit 0 for project-foundations (289 ok), herdr-delegate, model-router, model-routing, session-status-line; `loop.py check --base origin/main` 0 errors; CI green on #158-#161 (two branches needed main merged in after #158).
+- Installed: both accounts updated (project-foundations 5.24.1, herdr-delegate 0.18.0, model-router 0.48.0, session-status-line 0.16.0, model-routing 0.4.0).
+- Not verified: helpers.py wait with real helpers; a real /clear in a live chat; a helper chat warming live; the paged frame on the phone.
+
 ## 2026-12-01: lessons pass (all open lessons), project-foundations 5.24 from a Neon review, router pane fix, agy groups in the band
 Owner request: go over all open lessons, priority project-foundations, herdr-delegate, model-router; Neon to advise on project-foundations' architecture and spec; fix the router pane's text overlap (screenshot); later: agy groups and reset in the status line; mid-session: Claude usage tight, prefer Kiro/Copilot.
 - model-router 0.47.1 (PR #152, lead): the plan head's buttons wrap; a test walks the element tree at 48 columns (fails on 0.47.0); evals check VERSION = plugin.json and `claude plugin validate` (O17).

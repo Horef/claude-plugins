@@ -3119,7 +3119,7 @@ const helperRule = (set: Settings, script?: string) => {
   const use =
     h.use === 'all'
       ? 'Use it for every self-contained step that would otherwise be "agent".'
-      : 'Use it for long self-contained steps (research, code to a spec, sweeps, anything over ~15 tool calls); shorter self-contained steps stay "agent".'
+      : 'Use it for long self-contained steps (research, code to a spec, sweeps, anything over ~15 tool calls) and for any step that may wait more than ~5 minutes at a time (a long test run or eval, a job): a subagent\'s prompt cache lives 5 minutes, so after each such wait it pays for its whole context again, while a helper keeps its own cache. Shorter self-contained steps stay "agent".'
   const orders = TIER_ORDER.map(t => `${t}: ${helperList(set, t).join(',') || 'none installed'}`).join('; ')
   const fallback = `If no helper is usable, call ${PLAN_TOOL} with start: [{id, fallback: "<short reason>"}] (e.g. "no Herdr terminal", "picker found nothing", "out of quota"), then run the step as "agent" with the Agent tool, its description starting with "[<step id>]", and say so.`
   if (helperMode() === 'direct') {
@@ -3288,6 +3288,11 @@ const STATUS_COLOR: Record<Step['status'], string> = { planned: 'inactive', runn
 // A terminal shorter than this (a phone, a small split) seats the inline pane as a glance until it is focused,
 // so the band above the prompt keeps rows of its own (the owner's phone, 2026-11-25).
 const GLANCE_BELOW_ROWS = 50
+// The engine seats the inline pane at up to a third of the terminal, whatever `rows` asks for (O11), and the band above the
+// prompt gets what the pane leaves, nothing once the pane fills the third (O16). The paged pane is therefore a fixed
+// frame of this many body rows: a third of the terminal, less the pane's two border rows and the three the band keeps
+// (its main row and the two after it), never under 4.
+const pagedBodyRows = (rows: number) => Math.max(4, Math.floor(rows / 3) - 5)
 
 type Option = { value: string; label: string }
 
@@ -5690,8 +5695,8 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     )
   }
 
-  return (
-    <Box flexDirection="column" rowGap={tty ? 'sm' : 'md'} padding={tty ? undefined : 'sm'}>
+  const body = (
+    <Box flexDirection="column" rowGap={tty ? 'sm' : 'md'} padding={tty ? undefined : 'sm'} flexShrink={0}>
       {paged ? (
         <Box key="page-nav" flexDirection="row" columnGap="sm" alignItems="center">
           {showLess('glance-close')}
@@ -5708,7 +5713,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
       )}
       {page === 0 && healthRow}
       {page === 0 && modelsCard}
-      {page === 0 && tty && (
+      {page === 0 && tty && !paged && (
         <Text dimColor size="caption" wrap="wrap">
           {site.isFocused
             ? '↑↓ scroll · Tab buttons · Esc back to the prompt'
@@ -5720,6 +5725,17 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
       {isSettingsOpen ? null : footer}
       {showLess('glance-close-end')}
     </Box>
+  )
+
+  // Paged: a frame of fixed height clips the page's tail; the page keeps its own height (flexShrink 0) so its rows
+  // are cut, not squeezed over each other. A step's details (▸) are asked for and have no other way to scroll: while
+  // one is open the frame is left off and the pane takes up to the third, the band waiting until it is closed.
+  return paged && !list.some(isOpen) ? (
+    <Box key="page-frame" flexDirection="column" height={pagedBodyRows(e.viewport?.rows ?? GLANCE_BELOW_ROWS)} overflow="hidden">
+      {body}
+    </Box>
+  ) : (
+    body
   )
 }
 
@@ -5868,62 +5884,89 @@ async function updateCommand($: EngineInterface, sub: string): Promise<string> {
   ].join('\n')
 }
 
+/**
+ * What a chat starts with: its state, the project's plans, the helper config and the plan tool. Run at session.start and
+ * again after a swap that starts or resumes another conversation in this process (/clear, /resume, a fork), which
+ * raises no session.start yet gives the chat a new session's state (0.47.2: after /clear, Settings said hc and direct
+ * mode were missing, read from an empty helper config). `swapped` leaves out what belongs to the process, not the chat.
+ */
+async function beginChat($: EngineInterface, e: { cwd?: string; sessionId?: unknown; surface?: string | null }, swapped: boolean) {
+  jobTimer?.cancel()
+  jobTimer = undefined
+  leadBusy = false
+  loading = undefined
+  loggedHealth = ''
+  accountTagCache = undefined
+  helperChat = await isHelperChat($)
+  if (!swapped) surfaceNow = e.surface ?? undefined
+  await ready($)
+  await logEvent($, swapped ? 'swap' : 'start', { version: VERSION, surface: surfaceNow, model: (await read($, main)).model })
+  await pruneLogs($)
+  await startState($, e as { cwd?: string; sessionId?: unknown })
+  projectInfo.key = ''
+  projectInfo.root = ''
+  await resolveProject($, e.cwd)
+  await discoverProjectPlans($)
+  // The kinds the rules list are those of the history now, so the rules stay the same all chat.
+  const kinds = kindsOf(await read($, history))
+  await update($, ruleKinds, () => kinds)
+  // A reload mid-plan starts this chat's count from the plan's own, so the views agree.
+  const plan = await read($, steps)
+  if ((await read($, chatTotals)).agentCost === 0 && plan.some(x => x.cost > 0)) {
+    await update($, chatTotals, t => ({
+      ...t,
+      agentCost: plan.reduce((n, x) => n + x.cost, 0),
+      mainEquivalent: plan.reduce((n, x) => n + x.mainCost, 0),
+      steps: plan.filter(x => x.where === 'agent' && x.status === 'done').length,
+    }))
+  }
+  // Likewise the helper steps already finished in the plan.
+  const moved = helperTotalsOf(plan)
+  const chat = await read($, chatTotals)
+  if (chat.helper.steps === 0 && chat.helper.usage.length === 0 && (moved.steps > 0 || moved.usage.length > 0)) {
+    await update($, chatTotals, t => ({ ...t, helper: moved }))
+  }
+  if (!swapped) await $.command.register({ name: 'router', description: 'Show the model-router pane; help: first steps; report: write a diagnostics report; update [dismiss]: check for a newer version; jobs: cluster job checks; plans: saved plans' })
+  setHelperConfig(undefined)
+  planToolHelpers = undefined
+  modelsBackground = false
+  await update($, modelFeedback, () => ({}))
+  await loadModelNotes($)
+  await loadHelperConfig($)
+  await modelsStartup($)
+  await registerPlanTool($)
+  // The plan and settings are loaded: watch its jobs again while the chat is idle (the timer was cancelled above).
+  await watchJobs($).catch(() => undefined)
+  await refreshStatus($)
+  if (swapped) return
+  if ((await read($, settings)).openPane) void $.ui.open({ id: PANE, title: 'Model router' })
+  await startUpdates($)
+  void backgroundCheck($)
+
+}
+
 export const register: Register = (on, options) => {
   composeHooksOn = options?.composeHooks !== false
   composeLooked = false
   on('session.start', async ($, e, next) => {
-    jobTimer?.cancel()
-    jobTimer = undefined
-    leadBusy = false
-    loading = undefined
-    loggedHealth = ''
-    accountTagCache = undefined
-    helperChat = await isHelperChat($)
-    surfaceNow = e.surface ?? undefined
-    await ready($)
-    await logEvent($, 'start', { version: VERSION, surface: surfaceNow, model: (await read($, main)).model })
-    await pruneLogs($)
-    await startState($, e as { cwd?: string; sessionId?: unknown })
-    projectInfo.key = ''
-    projectInfo.root = ''
-    await resolveProject($, (e as { cwd?: string }).cwd)
-    await discoverProjectPlans($)
-    // The kinds the rules list are those of the history now, so the rules stay the same all chat.
-    const kinds = kindsOf(await read($, history))
-    await update($, ruleKinds, () => kinds)
-    // A reload mid-plan starts this chat's count from the plan's own, so the views agree.
-    const plan = await read($, steps)
-    if ((await read($, chatTotals)).agentCost === 0 && plan.some(x => x.cost > 0)) {
-      await update($, chatTotals, t => ({
-        ...t,
-        agentCost: plan.reduce((n, x) => n + x.cost, 0),
-        mainEquivalent: plan.reduce((n, x) => n + x.mainCost, 0),
-        steps: plan.filter(x => x.where === 'agent' && x.status === 'done').length,
-      }))
-    }
-    // Likewise the helper steps already finished in the plan.
-    const moved = helperTotalsOf(plan)
-    const chat = await read($, chatTotals)
-    if (chat.helper.steps === 0 && chat.helper.usage.length === 0 && (moved.steps > 0 || moved.usage.length > 0)) {
-      await update($, chatTotals, t => ({ ...t, helper: moved }))
-    }
-    await $.command.register({ name: 'router', description: 'Show the model-router pane; help: first steps; report: write a diagnostics report; update [dismiss]: check for a newer version; jobs: cluster job checks; plans: saved plans' })
-    setHelperConfig(undefined)
-    planToolHelpers = undefined
-    modelsBackground = false
-    await update($, modelFeedback, () => ({}))
-    await loadModelNotes($)
-    await loadHelperConfig($)
-    await modelsStartup($)
-    await registerPlanTool($)
-    // The plan and settings are loaded: watch its jobs again while the chat is idle (the timer was cancelled above).
-    await watchJobs($).catch(() => undefined)
-    await refreshStatus($)
-    if ((await read($, settings)).openPane) void $.ui.open({ id: PANE, title: 'Model router' })
-    await startUpdates($)
-    void backgroundCheck($)
+    await beginChat($, e as never, false)
 
     return next(e)
+  })
+
+  // A new conversation in this process (/clear, /resume, a fork) has a new session's state but raises no session.start:
+  // Claude Code's own SessionStart hook says so (source clear, resume or fork); begin the chat again once it is bound.
+  on('classic.SessionStart', async ($, e, next) => {
+    const r = await next(e)
+    if ((e.source === 'clear' || e.source === 'resume' || e.source === 'fork') && !e.agent_id) {
+      try {
+        await beginChat($, { cwd: e.cwd || state.cwd || undefined, sessionId: e.session_id, surface: surfaceNow }, true)
+      } catch (err) {
+        await fault($, 'session-swap', err)
+      }
+    }
+
+    return r
   })
 
   on('command.run', { command: 'router' }, async ($, e) => {

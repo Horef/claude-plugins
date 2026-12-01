@@ -2,6 +2,10 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.18.0 (2026-12-01)
+- helpers.py wait: ends only for news (a helper that stopped, blocked or exited, a message from the person or a live helper), skips notes from killed helpers; SKILL.md step 4 uses it instead of hc wait --children any (O37) (O37)
+- Steps that may wait more than ~5 minutes at a time go to a helper, not a Claude subagent (5-minute subagent caches; owner request 2026-12-01)
+
 ## 0.17.0 (2026-12-01)
 - pick checks Kiro's login, agy's group quota and a per-day spend share before choosing (cached 5 min); out --until; mark <template> and stale-mark warnings; agy usage follows the model on the helper's screen; launch step reads the screen after every launch; Kiro stages and the lead commits; Copilot GIT_CONFIG_* and agy /model quirks; CI pass before merging; unattended judges never outrank the tier's model; second's model read from hc templates (O29, O30, O31, O32, O34, O35, O38, O39, O40, O41, O42, O43)
 
