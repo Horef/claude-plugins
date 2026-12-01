@@ -82,7 +82,7 @@ DEFAULTS = {
     "status_max_commits": 8,            # warn if STATUS is older than this many commits
     "worktree_stale_days": 1,           # a merged worktree idle longer than this is an error, not a warning (O28)
     "number_prefix_check": True,        # warn when two files in one folder share a numeric prefix (O42)
-    "number_prefix_exempt": [],         # folders (globs) skipped by the numeric-prefix check
+    "number_prefix_exempt": [],         # folders or files (globs, e.g. "cluster" or "cluster/52_*") skipped by the numeric-prefix check
     "status_line_max_words": 80,        # warn when a bullet or paragraph line in STATUS is longer (detail belongs in the workstream's folder)
     "id_scan_exempt": ["docs/archive/*", "docs/worklog/*", "docs/WORKLOG.md", "backlog/*"],  # markdown whose ids are neither defined nor cited for the id check
     "id_cite_exempt": [],               # ids (or regexes, matched whole) never reported as ambiguous citations, e.g. domain words like "L4" or "V1"
@@ -119,7 +119,9 @@ DEFAULTS = {
                                         # never moved, never due for re-verification, left out of the `docs` queue
     "archive_grace_days": 7,            # lifecycle_strict: retired docs left in live folders fail check this long after retiring
     "results_provenance": "warn",       # "warn" | "off": warn when a RESULTS.md entry lacks provenance fields (O25)
-    "results_provenance_since": "",     # optional ISO YYYY-MM-DD: skip result entries dated earlier than this (O25)
+    "results_provenance_since": "",     # optional date (ISO or "28 November 2026"): skip result entries dated earlier than this (O25, O43)
+    "results_provenance_since_id": None,  # optional entry number: skip result entries with a lower numeric id (O43)
+    "runs_id_pattern": "",              # optional regex: only `Run:` values matching it whole are checked against the run index (O44)
     "id_resolve": [],                   # typed id prefixes to verify resolve to a definition in docs, e.g. ["O", "R", "RULE"] (O26)
     "workflows_dir": "docs/workflows",  # folder of workflow cards whose file paths, line ranges and churn are checked (O40)
     "workflow_churn_lines": 50,         # warn when a file cited by a workflow card changed by more lines since the card's date (O40)
@@ -127,6 +129,9 @@ DEFAULTS = {
 STATUS_LINE = re.compile(r"^(?:>\s*)?\**Status\**:?\**:?\s*(current|proposal|superseded|historical)\b(.*)$", re.I)
 DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 HOME_PATH = re.compile(r"(?:/Users/|/home/)[\w.-]+|[A-Za-z]:\\Users\\[\w.-]+")
+ENTRY_DATE = re.compile(
+    r"\b(\d{1,2})(?:\s*[\u2013-]\s*(\d{1,2}))?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?,?\s+(\d{4})\b", re.I)
 MONTHS = {m: i for i, m in enumerate("january february march april may june july august september october november december".split(), 1)}
 
 
@@ -986,28 +991,45 @@ PROVENANCE_FIELDS = (
 )
 
 
+def entry_dates(text: str) -> list[str]:
+    """ISO dates of a result entry's text: ISO as written, and 'D Month YYYY' / 'D Mon YYYY' (English; 'D-D Month' keeps the later day) (O43)."""
+    found = DATE.findall(text)
+    for m in ENTRY_DATE.finditer(text):
+        month = next(i for name, i in MONTHS.items() if name.startswith(m.group(3).lower()[:3]))
+        found.append(f"{int(m.group(4)):04d}-{month:02d}-{int(m.group(2) or m.group(1)):02d}")
+    return found
+
+
 def results_provenance_warnings() -> list[str]:
     """Warn on RESULTS.md entries missing provenance fields (run/commit, config, command, date, output).
     When `results_provenance_since` is unset, prints one summary warning so legacy logs are not flooded;
-    when set, prints per-entry warnings only for entries dated on or after `since`."""
+    when set (as a date, or as `results_provenance_since_id`), prints per-entry warnings only for entries dated on or after
+    `since` and numbered from `since_id`."""
     if str(CFG.get("results_provenance", "warn")).lower() == "off":
         return []
     path, pattern = results_index()
     since = str(CFG.get("results_provenance_since") or "").strip()
+    since = (entry_dates(since) or [since])[0] if since else ""
+    try:
+        since_id = int(CFG.get("results_provenance_since_id") or 0)
+    except (TypeError, ValueError):
+        since_id = 0
     out, missing_count = [], 0
     for line_no, entry_id, heading, body in results_entries(path, pattern):
         clean = body.replace("**", "")
+        if since_id and (m := re.match(r"\d+", entry_id)) and int(m.group()) < since_id:
+            continue
         if since:
-            dates = DATE.findall(heading) or DATE.findall(clean)
+            dates = entry_dates(heading) or entry_dates(clean)
             if dates and max(dates) < since:
                 continue
         missing = [name for name, rx in PROVENANCE_FIELDS if not rx.search(clean)]
         if missing:
-            if since:
+            if since or since_id:
                 out.append(f"{path}:{line_no}: result entry {entry_id} missing provenance field(s): {', '.join(missing)}")
             else:
                 missing_count += 1
-    if not since and missing_count:
+    if not (since or since_id) and missing_count:
         import datetime
         today = datetime.date.today().isoformat()
         noun = "entry lacks" if missing_count == 1 else "entries lack"
@@ -1091,12 +1113,22 @@ def result_run_warnings() -> list[str]:
     res_path, res_pat = results_index()
     if not (ROOT / res_path).exists():
         return []
-    run_re = re.compile(r"(?:^|[|;,]\s*|[-*]\s+)run(?:\s*id)?\s*[:=]\s*`?([A-Za-z0-9_./-]+)`?", re.I | re.M)
+    # an explicit `Run:` / `Run id:` field; a value in backticks must close right after the id (`scv1 run ...` is a command)
+    run_re = re.compile(r"(?:^|[|;,]\s*|[-*]\s+)run(?:\s*id)?\s*[:=]\s*(?:`([A-Za-z0-9_./-]+)`|([A-Za-z0-9_./-]+))", re.I | re.M)
+    try:
+        id_pattern = re.compile(str(CFG.get("runs_id_pattern") or "")) if CFG.get("runs_id_pattern") else None
+    except re.error:
+        id_pattern = None
+    acronyms = not any(r.isalpha() and r.isupper() for r in known_runs)  # then an all-caps word (ELSC) is a cluster or host name
     out = []
     for line_no, entry_id, _head, body in results_entries(res_path, res_pat):
         clean = body.replace("**", "")
-        for run_id in dict.fromkeys(run_re.findall(clean)):
+        for run_id in dict.fromkeys(a or b for a, b in run_re.findall(clean)):
             if run_id.startswith("<") or run_id in known_runs:
+                continue
+            if "/" in run_id or re.search(r"\.[A-Za-z][A-Za-z0-9]{0,4}$", run_id):  # a path or file, never a run id
+                continue
+            if id_pattern and not id_pattern.fullmatch(run_id) or not id_pattern and acronyms and run_id.isalpha() and run_id.isupper():
                 continue
             out.append(f"{res_path}:{line_no}: result entry {entry_id} references run '{run_id}', which is not in {runs_file}")
     return out
@@ -1531,7 +1563,7 @@ def cmd_check(_args):
             if under(f, CFG["archive_dir"]):
                 continue
             d = Path(f).parent.as_posix()
-            if matches(d, CFG["number_prefix_exempt"]):
+            if matches(d, CFG["number_prefix_exempt"]) or matches(f, CFG["number_prefix_exempt"]):
                 continue
             if parsed := numbered_prefix(Path(f).name):
                 by_dir_num[(d, parsed[0])].append(Path(f).name)

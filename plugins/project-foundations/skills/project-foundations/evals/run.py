@@ -1444,6 +1444,56 @@ def main() -> int:
                and "How to fix" in sh_tpl.read_text(encoding="utf-8") and "START_HERE.md" in ag_tpl and "docs/workflows/" in ag_tpl,
                "O40: templates/start-here.md has the troubleshooting table and templates/agents.md links START_HERE and docs/workflows/")
 
+    with tempfile.TemporaryDirectory() as tmp:  # O43: results_provenance_since reads 'D Month YYYY' dates and entry ids
+        root = Path(tmp)
+        entry = lambda n, title: f"## {n}. {title}\n- **Commit:** `abc1234`\n\n"
+        fixture(root, {"docs/RESULTS.md": (
+            "# Results\n\n" + entry(1, "Old, long month (28 October 2026; Claude)") + entry(2, "New, short month (20 Nov 2026)")
+            + entry(3, "Old, short month (3 Nov 2026)") + entry(4, "Old range (1-2 Nov 2026)")
+            + entry(5, "New, long month (1 December 2026)"))})
+        (root / "docmap.toml").write_text('results_provenance_since = "2026-11-15"\n', encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        warned = sorted(int(n) for n in re.findall(r"result entry (\d+) missing provenance", p.stdout))
+        expect(warned == [2, 5], f"O43: results_provenance_since skips entries dated 'D Month YYYY' / 'D Mon YYYY' before it (warned {warned})", p)
+        (root / "docmap.toml").write_text("results_provenance_since_id = 3\n", encoding="utf-8")
+        p = docmap(root, "check")
+        warned = sorted(int(n) for n in re.findall(r"result entry (\d+) missing provenance", p.stdout))
+        expect(warned == [3, 4, 5], f"O43: results_provenance_since_id skips entries with a lower numeric id (warned {warned})", p)
+
+    with tempfile.TemporaryDirectory() as tmp:  # O44: only a real run id of a `Run:` field is checked against RUNS.md
+        root = Path(tmp)
+        run = lambda n, value: f"## {n}. Entry\n- Run: {value}\n\n"
+        fixture(root, {
+            "docs/RUNS.md": "# Run index\n\n| run | created | path |\n|---|---|---|\n| run_v1 | 2026-11-15 | outputs/run_v1 |\n",
+            "docs/RESULTS.md": (
+                "# Results\n\n" + run(1, "`configs/demo.json`, test split") + run(2, "`tools/rescore.py` on the cluster")
+                + run(3, "`scv1 run configs/a.json --run-id run_v1`") + run(4, "ELSC GPU job 66912703")
+                + run(5, "run_v9") + run(6, "ab12") + run(7, "run_v1"))})
+        (root / "docmap.toml").write_text('results_provenance = "off"\n', encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        bad = sorted(int(n) for n in re.findall(r"result entry (\d+) references run", p.stdout))
+        expect(bad == [5, 6], f"O44: a path, a command, a host name and a known id are not reported as missing runs (reported {bad})", p)
+        (root / "docmap.toml").write_text('results_provenance = "off"\nruns_id_pattern = "run_v\\\\d+"\n', encoding="utf-8")
+        p = docmap(root, "check")
+        bad = sorted(int(n) for n in re.findall(r"result entry (\d+) references run", p.stdout))
+        expect(bad == [5], f"O44: runs_id_pattern limits the check to values matching it (reported {bad})", p)
+
+    with tempfile.TemporaryDirectory() as tmp:  # O44: number_prefix_exempt takes file globs too
+        root = Path(tmp)
+        hdr = lambda s: f'"""{s}."""\n'
+        fixture(root, {
+            "cluster/README.md": "# cluster/\n\nCluster jobs.\n",
+            "cluster/52_a.py": hdr("A"), "cluster/52_post.sh": "# Post.\n",
+            "cluster/53_x.py": hdr("X"), "cluster/53_y.sh": "# Y.\n",
+        })
+        (root / "docmap.toml").write_text('number_prefix_exempt = ["cluster/52_*"]\n', encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("share the number 53" in p.stdout and "share the number 52" not in p.stdout,
+               "O44: number_prefix_exempt with a file glob exempts one number, not the folder", p)
+
     dv = re.search(r'^DOCMAP_VERSION = "([\d.]+)"', DOCMAP.read_text(encoding="utf-8"), re.M).group(1)
     pv = json.loads((SKILL_DIR.parents[1] / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
     expect(dv == pv, f"DOCMAP_VERSION {dv} equals plugin.json's version {pv} (O35: bump both in every release)")
