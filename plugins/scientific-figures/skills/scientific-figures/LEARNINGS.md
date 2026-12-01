@@ -5,9 +5,9 @@ One line each: `- O<n> <date> [<kind>] <section>: <what happened, what would hav
 Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen N times; ` → <version>` = resolved there.
 
 ## Open
-- O14 2026-11-20 [friction] toy decoding figures: a model calibrated to the paper's noise ceiling gave ~100% identification, so the curve taught nothing; check the figure's message against the toy's numbers before accepting, and lower signal SD for that figure only (claude-code, 76901 Lecture 6 identification figure)
 
 ## Resolved
+- O14 2026-11-20 [friction] toy decoding figures: a model calibrated to the paper's noise ceiling gave ~100% identification, so the curve taught nothing; check the figure's message against the toy's numbers before accepting, and lower signal SD for that figure only (claude-code, 76901 Lecture 6 identification figure) → 7.5.2
 - O13 2026-11-14 [failure] Dy.portrait draws both nullclines solid (dynamics.py:289-290), failing the section 3 second-channel rule; no label placement option and lint does not check labels on streamlines (eval grading 2026-11-14) → 7.3.0
 - O12 2026-11-07 [missing] §5 lint: streamlines are still not checked against text (the other half of O2, resolved in 7.2.0 for filled patches only); a streamline crossing a label is caught only by looking. (claude-code, split from O2) → 7.3.0
 - O2 2026-10-30 [friction] §5 lint: the skill itself says the linter "does not see filled patches (icon boxes, bands) covering text" and that streamlines are not checked; both are known blind spots handled by looking. Candidates to codify as lint checks once use confirms they still bite (claude-code-web, adopting; from the skill text) → 7.2.0
