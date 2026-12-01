@@ -2,6 +2,14 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-01 - 2026-12-01 (late): split merged, bump sets version constants, variant registry
+
+Owner: merge the split; do O32 and O50; explain O45 and O49 again (the first explanation was easy to miss).
+- project-foundations 6.0.0 merged (PR #162, owner's OK); main merged into the branch first, CI green; installed in both accounts.
+- strange-loop 2.8.0 (PR #164, lead): `loop.py bump` also sets `*VERSION` constants that hold the old version (evals/ and tests/ left alone) (O32); the new test fails on 2.7.0.
+- project-foundations 6.1.0 (PR #164, lead): variant registry suggested in the experiments template, with an eval (O50); its bump set both DOCMAP_VERSION constants by itself.
+- Commands: `loop.py eval` exit 0 for strange-loop (57 tests) and project-foundations; `loop.py check --base origin/main` 0 errors; `docmap.py check` 0 errors; CI green on #162 and #164. Installed in both accounts.
+
 ## 2026-12-01 - 2026-12-01 (evening): docmap split, helper warmer, wait fix, router /clear fix
 
 Owner request: the points left from the morning pass (docmap split, O52), extend the cache warmer to subagents and helpers, herdr O37, router/band on short terminals; mid-session: per-account settings question, false hc/direct failures in router Settings (screenshot).
