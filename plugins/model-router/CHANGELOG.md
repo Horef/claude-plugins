@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.47.1 (2026-12-01)
+- narrow panes: the plan head's buttons wrap among themselves, so a long ↻ Jobs (route down…) label no longer squeezes Expand all into one column that runs down over the step rows (owner's screenshot); saved-plan rows wrap too; release checks in evals (VERSION = plugin.json, claude plugin validate) (O17)
+
 ## 0.47.0 (2026-11-30)
 - Saved plans shared by several chats or accounts merge per step (changedAt, newest wins; removed steps remembered; each write re-reads and redoes its change on top of another chat's), so another chat's save no longer resets running or done steps, a closed plan stays closed, and a replan's removal sticks; an unrelated new plan that reuses ids s1, s2 no longer takes over the loaded plan's file (revision only when ids and titles largely match, or the plan is named); the lead cannot remove a person's gate without approvedBy; auto-approve approves a lead gate only once its Agent call went through; link capture reads every <hc> block, needs a plausible branch name, prefers the helper's unfinished step and never adds jobs to a done one; Open saves or refuses instead of dropping the plan in force; plan-file I/O never throws out of a hook; a pending plan loads pending; a part cannot wait on its own group.
 
