@@ -711,7 +711,7 @@ def main() -> int:
     expect(state != "out of step", f"DOCMAP_VERSION {'.'.join(map(str, d))} is {state} with plugin.json's {'.'.join(map(str, v))} (equal is the target; one minor behind is tolerated)")
 
     # Templates on demand: SKILL.md points at templates/, which holds one file per template.
-    skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8") + (SKILL_DIR / "references/modules.md").read_text(encoding="utf-8")  # the catalogue's Template column lists them
     refs = set(re.findall(r"`templates/([A-Za-z0-9._-]+\.md)`", skill))
     on_disk = {f.name for f in (SKILL_DIR / "templates").glob("*") if f.is_file()}
     missing = sorted(refs - on_disk)
