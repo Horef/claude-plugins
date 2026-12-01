@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 5.24.0 (2026-12-01)
+- docmap: field/key (O46), why (O47), tests-for, pack (O48), self.x.m() calls; conformance evals with --cmd/--tier/--since and references/port-spec.md (O38); one newline-preserving Markdown masker (find/get/depends line numbers were off below generated blocks), unknown config keys warn, per-run caching; dates written '28 November 2026' and results_provenance_since_id (O43); run refs only from explicit Run: fields, runs_id_pattern, file-glob prefix exemptions (O44); Step 6 Audit moved to references/audit.md (restructure, blind judged: old 1, tie 1, new 1); project-name eval, no project names in templates (owner request); Neon review in evals/reviews (O38, O43, O44, O46, O47, O48, O51)
+
 ## 5.23.0 (2026-11-28)
 - Add workflow-card (docs/workflows/) and START_HERE templates linked from AGENTS.md; docmap check verifies workflow card file paths, line ranges within EOF, and churn since card date (workflows_dir, workflow_churn_lines). Evals: 6 new O40 checks (5 failed before), all pass. (O40)
 
