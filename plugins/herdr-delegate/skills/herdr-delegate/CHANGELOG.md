@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.17.0 (2026-12-01)
+- pick checks Kiro's login, agy's group quota and a per-day spend share before choosing (cached 5 min); out --until; mark <template> and stale-mark warnings; agy usage follows the model on the helper's screen; launch step reads the screen after every launch; Kiro stages and the lead commits; Copilot GIT_CONFIG_* and agy /model quirks; CI pass before merging; unattended judges never outrank the tier's model; second's model read from hc templates (O29, O30, O31, O32, O34, O35, O38, O39, O40, O41, O42, O43)
+
 ## 0.16.0 (2026-11-30)
 - Claude Code helpers start with MODEL_ROUTER_HELPER=1 (terminal templates and direct mode), so model-router 0.45 keeps no plan in a helper chat and never loads or writes the lead's saved plan; re-render templates with helpers.py render. Reader: model-router (register.tsx isHelperChat).
 
