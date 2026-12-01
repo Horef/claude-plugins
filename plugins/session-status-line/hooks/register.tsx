@@ -1107,13 +1107,11 @@ async function readQuotas($: EngineInterface, force: boolean) {
     }
     const prev = saved?.items ?? (await read($, quotas)).items
     const caught = (id: string) => (err: unknown) => miss(id, `threw: ${String(err).slice(0, 120)}`)
-    const got = {
-      kiro: await readKiro($, now).catch(caught('kiro')),
-      copilot: await readCopilot($, now).catch(caught('copilot')),
-      codex: await readCodex($, now).catch(caught('codex')),
-      agy: await readAgy($, now).catch(caught('agy')),
-      extra: await readExtra($, now).catch(caught('extra')),
+    // Side by side: a slow reader (agy waits up to 60 s) does not hold up the others; each keeps its own error handling.
+    const readers = {
+      kiro: readKiro($, now), copilot: readCopilot($, now), codex: readCodex($, now), agy: readAgy($, now), extra: readExtra($, now),
     }
+    const got = Object.fromEntries(await Promise.all(Object.entries(readers).map(async ([id, p]) => [id, await p.catch(caught(id))]))) as Record<string, Quota | null>
     const items: Quota[] = []
     for (const [id, fresh] of Object.entries(got)) {
       const keep = fresh ?? prev.find(p => p.id === id)
@@ -1739,8 +1737,13 @@ export const register: Register = on => {
     lastTokens = null
     await Promise.all([refreshModel($), refreshUsage($), loadCompactions($)])
     await loadPrefs($).catch(() => {})
-    void refreshQuotas($) // network and CLI calls: never hold up the session
-    void refreshAccounts($)
+    // A headless run (`-p`, the SDK) draws no band: no budgets to read and no countdowns to advance.
+    // Only an explicit `false` is headless; an event that does not say is treated as interactive.
+    const interactive = e.isInteractive !== false
+    if (interactive) {
+      void refreshQuotas($) // network and CLI calls: never hold up the session
+      void refreshAccounts($)
+    }
     if (fresh) {
       await $.store.set('welcomed', true)
       void $.ui.toast('Status line on. /status-line help for a 1-minute tour.', { timeoutMs: 8000 })
@@ -1748,7 +1751,7 @@ export const register: Register = on => {
     void backgroundCheck($).catch(() => {}) // quiet: a failed check shows nothing
     // Once a minute: advance the countdowns and catch model switches made
     // outside a turn. Cheap: one state write, one model read.
-    $.clock.every(60_000, () => {
+    if (interactive) $.clock.every(60_000, () => {
       void update($, tick, n => n + 1)
       void refreshModel($)
       void refreshQuotas($)
