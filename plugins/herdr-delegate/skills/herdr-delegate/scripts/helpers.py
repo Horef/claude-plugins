@@ -3,12 +3,13 @@
 
   helpers.py pick light|standard|deep|second|fusion first usable template for a tier (default order; `argon` is the old name of `second`)
   helpers.py pick kiro-deep,copilot-deep,...    first usable template from your own order (custom names too)
-  helpers.py out <provider> [--until YYYY-MM-DD] mark a provider out of quota (default: 1st of next month)
+  helpers.py out <provider> [--until YYYY-MM-DD|HOURS] mark a provider out of quota (default: 1st of next month; `6` or `6h`: for 6 hours)
   helpers.py login <provider>                   mark a provider as needing a fresh login (no expiry)
   helpers.py back <provider>                    clear either mark
   helpers.py status                             providers, quota marks, template drift, models no longer offered
   helpers.py prompt <name> [<name> ...]         print any permission prompt a helper's screen is waiting on
   helpers.py usage <name>                       the helper's session usage as JSON {provider, amount, unit}; run before hc kill
+  helpers.py mark <template>                    record a fresh usage mark (Claude account, Codex, agy) right before an `hc run` that was not just picked
 
   helpers.py config [--json]                    the effective config (default + your overrides) as JSON, each provider with
                                                 kind, config_dir, label, unit, order, cli_found, self, auto, direct; plus default_orders per tier
@@ -39,7 +40,9 @@ and `config` render their templates; no `account add` needed. A one-account mach
 A template is usable when its file is in ~/.config/herdr-core/templates, its CLI is on
 PATH, and its provider (the name before the first '-') has no quota or login mark in force.
 Quota marks expire on their date by themselves; login marks last until `back`, or until
-`pick`/`status` find the provider logged in again (Kiro: `kiro-cli whoami`). `pick`
+`pick`/`status` find the provider logged in again (Kiro: `kiro-cli whoami`). `pick` also checks before launch
+(results cached 5 minutes): a provider with a `login_check` must be logged in, an agy template's model group must have
+quota left in `agy -p /usage`, and a provider whose spend today (ledger fed by `usage`) is over its `daily_share` is skipped. `pick`
 prints the template name, or nothing and exit code 1 when none is usable (then run the step with the harness's own subagent).
 `prompt` reads each screen with `hc read` (Copilot reports no status to hc, so a wait cannot
 see it blocked) and exits 0 when at least one is waiting on an approval, 1 when none is.
@@ -155,7 +158,40 @@ def is_out(state, provider, today):
     until = state.get(provider)
     if until == "login":
         return True
-    return bool(until) and today < dt.date.fromisoformat(until)
+    if not until:
+        return False
+    if "T" in until:  # `out --until 6h` stores a local date and time
+        return dt.datetime.now() < dt.datetime.fromisoformat(until)
+    return today < dt.date.fromisoformat(until)
+
+
+def parse_until(text, now=None):
+    """`2026-12-05` stays a date; `6` or `6h` (hours from now, fractions allowed) becomes a local date and time."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)h?", text)
+    if m:
+        when = (now or dt.datetime.now()) + dt.timedelta(hours=float(m.group(1)))
+        return when.replace(second=0, microsecond=0).isoformat(timespec="minutes")
+    return dt.date.fromisoformat(text).isoformat()
+
+
+CHECK_TTL = 300  # seconds a successful pre-launch check is remembered
+
+
+def checks_file():
+    return cfg_home() / "herdr-delegate" / "checks.json"
+
+
+def cached_check(key, fn, ttl=CHECK_TTL):
+    """fn()'s answer, remembered for `ttl` seconds when it is not None (a failed or unknown reading is asked again)."""
+    store = read_json(checks_file(), {})
+    entry = store.get(key)
+    if isinstance(entry, dict) and time.time() - entry.get("time", 0) < ttl:
+        return entry.get("value")
+    value = fn()
+    if value is not None:
+        store[key] = {"time": time.time(), "value": value}
+        write_json(checks_file(), store)
+    return value
 
 
 def logged_in(provider):
@@ -493,6 +529,59 @@ def provider_quota(prov):
     return fn(prov) if fn else {}
 
 
+def spend_file():
+    return cfg_home() / "herdr-delegate" / "spend.json"
+
+
+def record_spend(provider, helper, used, today=None):
+    """Ledger of what `usage` printed: spend[day][provider][helper] = amount, so reading one helper twice counts once."""
+    day = (today or dt.date.today()).isoformat()
+    ledger = read_json(spend_file(), {})
+    for old in [d for d in ledger if d < (dt.date.fromisoformat(day) - dt.timedelta(days=35)).isoformat()]:
+        del ledger[old]
+    ledger.setdefault(day, {}).setdefault(provider, {})[helper] = used["amount"]
+    write_json(spend_file(), ledger)
+
+
+def spend_today(provider, prov, today=None):
+    """Today's spend in the provider's unit: helpers add up on a screen-read provider; on an account-wide
+    reading (quota rise, agy drop) parallel helpers share one change, so the largest counts."""
+    amounts = read_json(spend_file(), {}).get((today or dt.date.today()).isoformat(), {}).get(provider, {}).values()
+    amounts = [a for a in amounts if isinstance(a, (int, float))]
+    if not amounts:
+        return 0.0
+    return sum(amounts) if usage_source(prov) == "screen" else max(amounts)
+
+
+def over_share(provider, prov, today=None):
+    share = prov.get("daily_share")
+    if not isinstance(share, (int, float)) or isinstance(share, bool):
+        return None
+    spent = spend_today(provider, prov, today)
+    if spent > share:
+        unit = f" {prov['unit']}" if prov.get("unit") else ""
+        return f"spent {spent:g}{unit} today, over its daily_share of {share:g}"
+    return None
+
+
+def launch_blocker(provider, prov, model_id=None):
+    """Why a provider's helper would fail right after launch, from cheap checks (cached 5 minutes), or None.
+
+    A provider with a `login_check` must be logged in; for agy the model's /usage group (every group when
+    model_id is None) must have quota left. A check that cannot run says nothing."""
+    try:
+        if prov.get("login_check") and shutil.which(prov["login_check"][0]):
+            if not cached_check(f"login:{provider}", lambda: True if logged_in(provider) else None):
+                return f"not logged in ({' '.join(prov['login_check'])} failed); ask the person to log in"
+        if usage_source(prov) == "agy-weekly" and no_browser_cmd("agy")[0]:
+            groups = cached_check("agy-usage", lambda: agy_groups(timeout=20) or None) or []
+            name = agy_group(model_id, [g.get("name", "") for g in groups]) if model_id else None
+            return agy_exhausted(groups, name)
+    except Exception:  # noqa: BLE001 - a broken check must never stop pick
+        return None
+    return None
+
+
 def unusable_reason(provider, cfg=None, now=None):
     """Why a provider cannot take work, from the config and its quota reading (this account, out), or None."""
     try:
@@ -505,6 +594,7 @@ def unusable_reason(provider, cfg=None, now=None):
             until = reading_blocked(provider_quota(prov), (now or now_utc()).timestamp())
             if until:
                 return f"out of quota until {until} (its quota reading)"
+        return over_share(provider, prov)
     except Exception:  # noqa: BLE001 - a broken reading must never stop pick
         return None
     return None
@@ -642,21 +732,43 @@ def no_browser_cmd(cmd, path=None):
     return [exe], {**os.environ, "PATH": os.pathsep.join(keep)}
 
 
-def agy_weekly():
-    """{group name: remaining weekly fraction} from agy's /usage, or {} when it can't be read."""
+def agy_groups(timeout=90):
+    """The model groups of agy's /usage (each with its weekly and 5h buckets), or [] when it can't be read."""
     exe, env = no_browser_cmd("agy")
     if not exe:
-        return {}
+        return []
     try:
-        out = run_text(exe + ["-p", "/usage", "--output-format", "json"], timeout=90, env=env)
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        return {}
-    try:
+        out = run_text(exe + ["-p", "/usage", "--output-format", "json"], timeout=timeout, env=env)
         groups = json.loads(out)["command"]["data"]["groups"]
-    except (ValueError, KeyError, TypeError):
-        return {}
-    got = {}
+    except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return []
+    return [g for g in groups if isinstance(g, dict)] if isinstance(groups, list) else []
+
+
+def agy_exhausted(groups, group_name=None):
+    """Text saying which bucket (weekly or 5h) of the group (every group when None) is used up and until when, else None.
+
+    An individual quota that is gone shows as a remaining_fraction of 0 with the reset time of that window."""
+    now = time.time()
     for g in groups:
+        if group_name and g.get("name") != group_name:
+            continue
+        for b in g.get("buckets", []):
+            try:
+                left = float(b["remaining_fraction"])
+                reset = iso_epoch(b["reset_time"]) if b.get("reset_time") else None
+            except (KeyError, TypeError, ValueError):
+                continue
+            if left <= 0.005 and (reset is None or reset > now):
+                when = dt.datetime.fromtimestamp(reset, dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if reset else "its reset"
+                return f"{g.get('name')}: {b.get('window', '')} limit used up until {when} (agy /usage)"
+    return None
+
+
+def agy_weekly():
+    """{group name: remaining weekly fraction} from agy's /usage, or {} when it can't be read."""
+    got = {}
+    for g in agy_groups():
         for b in g.get("buckets", []):
             if b.get("window") == "weekly" and "remaining_fraction" in b:
                 got[g["name"]] = float(b["remaining_fraction"])
@@ -687,41 +799,126 @@ def agy_mark():
         write_json(agy_snapshot_file(), {"time": time.time(), "weekly": now})
 
 
-def agy_usage(name):
+def template_model_id(name):
+    """The `--model` of a rendered template's command, or ""."""
     try:
         cmd = (templates_dir() / f"{name}.md").read_text()
     except OSError:
-        cmd = ""
+        return ""
     m = re.search(r"--model\s+(\S+)", cmd)
-    return agy_usage_of(m.group(1) if m else "")
+    return m.group(1) if m else ""
+
+
+# What agy's screen shows (2026-12-01): the bottom status line `auto · Gemini 4 Neon · high`, and a banner line
+# `Gemini 4 Neon (High)` for the model the session started on. The status line follows a /model switch.
+AGY_STATUS = re.compile(r"·\s*([A-Z][A-Za-z0-9.\- ]*?)\s*·\s*(?:low|medium|high|xhigh|max)\b", re.I)
+AGY_BANNER = re.compile(r"^\s*([A-Z][A-Za-z0-9.\- ]*?)\s*\((?:low|medium|high|xhigh|max)\)\s*$", re.I | re.M)
+
+
+def agy_screen_model(screen):
+    """The model id (`gemini-4-neon`, `claude-opus-5-5`) agy's screen shows now, or None when it shows none."""
+    hits = AGY_STATUS.findall(screen) or AGY_BANNER.findall(screen)
+    return re.sub(r"[\s.]+", "-", hits[-1].strip().lower()) if hits else None
+
+
+def agy_drops(model_id=None):
+    """Drops in the weekly fraction since agy_mark as [{provider, amount, unit}], largest first: the model's /usage
+    group, or every group that dropped when model_id is None. Empty when unknown or nothing dropped."""
+    before = read_json(agy_snapshot_file(), {}).get("weekly", {})
+    now = agy_weekly()
+    if model_id is None:
+        groups = [g for g in now if g in before]
+    else:
+        group = agy_group(model_id, list(now)) if model_id else None
+        groups = [group] if group in before else []
+    drops = [(round((before[g] - now[g]) * 100, 2), g) for g in groups]
+    return [{"provider": "agy", "amount": used, "unit": f"% of {g} weekly"} for used, g in sorted(drops, reverse=True) if used > 0]
+
+
+def agy_usage_list(name, screen=None):
+    """agy usage for a helper. With its screen (O39): the group of the model shown there, since a /model switch moves
+    the helper to another group; every group that dropped when the screen shows no model. Without a screen: the template's model."""
+    if screen is None:
+        return agy_drops(template_model_id(name) or "")
+    shown = agy_screen_model(screen)
+    return agy_drops(shown) if shown else agy_drops(None)
+
+
+def agy_usage(name, screen=None):
+    return (agy_usage_list(name, screen) or [None])[0]
 
 
 def agy_usage_of(model_id):
     """The drop in the model's /usage group since agy_mark, as {provider, amount, unit}, or None when unknown or not positive."""
-    before = read_json(agy_snapshot_file(), {}).get("weekly", {})
-    now = agy_weekly()
-    group = agy_group(model_id, list(now)) if model_id else None
-    if not group or group not in before:
+    return (agy_drops(model_id) if model_id else [None])[0]
+
+
+STALE_MARK_GRACE = 600  # seconds between `pick` (which marks) and `hc run` that are still one launch
+STALE_MARK_AGE = 3 * 3600  # without the helper's start time, a mark older than this is suspect
+
+
+def mark_time(provider, prov):
+    """When the usage mark for the provider was last recorded (epoch seconds), or None."""
+    source = usage_source(prov)
+    if source == "agy-weekly":
+        return read_json(agy_snapshot_file(), {}).get("time")
+    if source == "quota-delta":
+        return read_json(quota_snapshot_file(), {}).get(provider, {}).get("time")
+    return None
+
+
+def stale_mark_note(provider, prov, created=None, now=None):
+    """O35: a warning when the usage mark is older than the helper's start (or, without that, older than 3 h): the
+    figure then also holds earlier rounds on the same account. None when the mark is fresh or there is none."""
+    marked = mark_time(provider, prov)
+    if not isinstance(marked, (int, float)):
         return None
-    used = round((before[group] - now[group]) * 100, 2)
-    return {"provider": "agy", "amount": used, "unit": f"% of {group} weekly"} if used > 0 else None
+    now = now or time.time()
+    if created:
+        late = created - marked
+        stale = late > STALE_MARK_GRACE
+        since = f"{late / 60:.0f} min before this helper started"
+    else:
+        stale = now - marked > STALE_MARK_AGE
+        since = f"{(now - marked) / 3600:.1f} h ago"
+    if not stale:
+        return None
+    return (f"warning: {provider}'s usage mark was set {since}, so this figure also holds earlier rounds. Run "
+            f"`helpers.py mark {provider}-<tier>` right before each `hc run` that was not just picked.")
 
 
 def usage_cmd(name):
     """Print the helper's usage as JSON, or nothing (exit 1) when it shows none."""
-    got = subprocess.run(["hc", "get", name], capture_output=True, text=True)
+    got = subprocess.run(["hc", "get", "--json", name], capture_output=True, text=True)
     try:
-        template = json.loads(got.stdout).get("template") or ""
+        info = json.loads(got.stdout)
     except ValueError:
-        template = ""
+        info = {}
+    info = info if isinstance(info, dict) else {}
+    template = info.get("template") or ""
+    helper = info.get("address") or name
+    created = info["created_ms"] / 1000 if isinstance(info.get("created_ms"), (int, float)) else None
     provider = (template or name).split("-")[0]
     prov = effective_config().get("providers", {}).get(provider, {})
     source = usage_source(prov)
     if source in ("agy-weekly", "quota-delta"):
-        used = agy_usage(template or name) if source == "agy-weekly" else quota_usage(provider, prov)
+        others = []
+        if source == "agy-weekly":
+            screen = subprocess.run(["hc", "read", name], capture_output=True, text=True)
+            drops = agy_usage_list(template or name, screen.stdout if screen.returncode == 0 else "")
+            used, others = (drops[0], drops[1:]) if drops else (None, [])
+        else:
+            used = quota_usage(provider, prov)
         if not used:
             return 1
         print(json.dumps(used))
+        record_spend(provider, helper, used)
+        stale = stale_mark_note(provider, prov, created)
+        if stale:
+            print(stale, file=sys.stderr)
+        for extra in others:
+            print(f"note: the helper's model was not readable from its screen, so every agy group that dropped is listed: "
+                  f"{extra['amount']} {extra['unit']}", file=sys.stderr)
         # O24: three parallel helpers on one account each printed the shared rise; summed, 52 % for a real 19 %.
         print(f"note: this is {provider}'s whole change since the last pick, not this helper's alone: other sessions "
               "and parallel helpers on it are included. For helpers that ran in parallel, report the largest figure "
@@ -735,6 +932,25 @@ def usage_cmd(name):
     if not used:
         return 1
     print(json.dumps(used))
+    record_spend(provider, helper, used)
+    return 0
+
+
+def mark_cmd(name):
+    """`mark <template>`: record a fresh usage mark now (what `pick` does), for a launch that was not just picked."""
+    provider = canon_template(name).split("-")[0]
+    prov = effective_config().get("providers", {}).get(provider)
+    if not prov:
+        print(f"error: no provider {provider!r} (mark takes a template name such as agy-standard)", file=sys.stderr)
+        return 1
+    if usage_source(prov) not in ("agy-weekly", "quota-delta"):
+        print(f"{provider}: usage is read from the helper's screen; no mark needed")
+        return 0
+    mark_usage(provider, prov)
+    if mark_time(provider, prov) is None or time.time() - mark_time(provider, prov) > 120:
+        print(f"{provider}: no quota reading, so no mark was recorded; usage will print nothing", file=sys.stderr)
+        return 1
+    print(f"{provider}: usage mark recorded now")
     return 0
 
 
@@ -1705,12 +1921,21 @@ def main(argv, today=None):
                 print(f"skipped {name}: {why}", file=sys.stderr)
                 continue
             if usable(name, state, today, check_config=False):
-                mark_usage(provider, cfg.get("providers", {}).get(provider, {}))
+                prov = cfg.get("providers", {}).get(provider, {})
+                why = launch_blocker(provider, prov, template_model_id(name))  # O42: found after launch on 30 Nov
+                if why:
+                    print(f"skipped {name}: {why}", file=sys.stderr)
+                    continue
+                mark_usage(provider, prov)
                 print(name)
                 return 0
         return 1
     if cmd == "out" and args:
-        until = args[2] if len(args) >= 3 and args[1] == "--until" else first_of_next_month(today).isoformat()
+        try:
+            until = parse_until(args[2]) if len(args) >= 3 and args[1] == "--until" else first_of_next_month(today).isoformat()
+        except ValueError:
+            print("usage: helpers.py out <provider> [--until YYYY-MM-DD|HOURS]", file=sys.stderr)
+            return 2
         state[args[0]] = until
         save(state)
         print(f"{args[0]} out of quota until {until}")
@@ -1729,6 +1954,8 @@ def main(argv, today=None):
         return prompts(args)
     if cmd == "usage" and len(args) == 1:
         return usage_cmd(args[0])
+    if cmd == "mark" and len(args) == 1:
+        return mark_cmd(args[0])
     if cmd == "status":
         names = sorted(p.stem for p in templates_dir().glob("*.md")) if templates_dir().is_dir() else []
         for provider in sorted({n.split("-")[0] for n in names} | set(state)):
@@ -1744,9 +1971,15 @@ def main(argv, today=None):
                 quota = f"out until {state[provider]}"
             elif why:
                 quota = why
+            elif where == "installed" and (blocked := launch_blocker(provider, prov)):
+                quota = blocked
             elif quota_source(prov):
                 quota = "ok, " + reading_text(provider_quota(prov))
-            print(f"{provider:10} {where:14} quota {quota:22} {', '.join(mine)}")
+            spent = spend_today(provider, prov)
+            share = prov.get("daily_share")
+            today_text = (f"  today: {spent:g} {prov.get('unit', '')}".rstrip() + (f" of {share:g}" if isinstance(share, (int, float)) else "")
+                          if spent or isinstance(share, (int, float)) else "")
+            print(f"{provider:10} {where:14} quota {quota:22} {', '.join(mine)}{today_text}")
         for line in status_warnings(today):
             print(line)
         return 0

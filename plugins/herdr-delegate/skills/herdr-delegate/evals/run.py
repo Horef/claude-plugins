@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scripted evals for herdr-delegate (also account_cases.py, auto_account_cases.py, render_cases.py, direct_cases.py): prompt detection on real Copilot screens (captured 2026-11-01), usage read from Kiro and Copilot screens (2026-11-08).
+"""Scripted evals for herdr-delegate (also account_cases.py, auto_account_cases.py, render_cases.py, direct_cases.py, prelaunch_cases.py): prompt detection on real Copilot screens (captured 2026-11-01), usage read from Kiro and Copilot screens (2026-11-08).
 
 Exit 0 when every check passes, 1 otherwise.
 """
@@ -165,4 +165,11 @@ failures += direct.returncode != 0
 print(f"{'OK  ' if direct.returncode == 0 else 'FAIL'} direct_cases.py: {tail}")
 if direct.returncode != 0:
     print("\n".join(l for l in direct.stdout.splitlines() if l.startswith("FAIL")))
+# Pre-launch checks in pick, usage marks, agy's model group from the screen, daily share: own process, temp HOME/XDG, fake CLIs.
+pre = subprocess.run([sys.executable, str(HERE / "prelaunch_cases.py")], capture_output=True, text=True)
+tail = pre.stdout.strip().splitlines()[-1] if pre.stdout.strip() else pre.stderr.strip()[-300:]
+failures += pre.returncode != 0
+print(f"{'OK  ' if pre.returncode == 0 else 'FAIL'} prelaunch_cases.py: {tail}")
+if pre.returncode != 0:
+    print("\n".join(l for l in pre.stdout.splitlines() if l.startswith("FAIL")))
 sys.exit(1 if failures else 0)
