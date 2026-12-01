@@ -4927,6 +4927,55 @@ test('after Show all on a short terminal ▲ ▼ page the pane a block at a time
   await $.tool.call({ tool: PLAN, done: ['s1', 's2', 's3'] } as never)
 })
 
+// O11/O16: the engine seats the inline pane at up to a third of the terminal whatever `rows` asks for, and the band above the
+// prompt gets what is left, so a paged pane that fills the third leaves it none (48x32: 10 rows, band 0). The paged frame is
+// a fixed height under that third, so the band keeps rows of its own.
+test('after Show all on a short terminal the paged pane is a fixed height that leaves the band rows', async ($, on) => {
+  await boot($, on, [])
+  await $.tool.call({
+    tool: PLAN,
+    steps: [
+      { id: 's1', title: 'Read the logs', tier: 'light', where: 'here' },
+      { id: 's2', title: 'Write the fix', tier: 'standard', where: 'agent' },
+    ],
+  } as never)
+  const frame = async (rows: number, focused = false) => {
+    const pane = await $.ui.mount({
+      ...PANE, surface: 'terminal',
+      props: { ...PANE.props, bodyColumns: 44, placement: 'inline', isFocused: focused },
+      viewport: { columns: 48, rows, isFullscreen: false },
+    } as never)
+    // Show all stays set across mounts, and a focused pane has no glance to press it in.
+    if (await pane.find({ type: 'Button', key: 'glance-open' } as never)) await pane.press({ key: 'glance-open' })
+    const box = (await pane.find({ type: 'Box', key: 'page-frame' } as never)) as { props: { height?: number; overflow?: string } } | undefined
+    await pane.unmount()
+
+    return box?.props
+  }
+  // Body rows: a third of the terminal less the frame's two borders and three rows kept for the band, never under 4.
+  expect((await frame(32))?.height).toBe(5)
+  expect((await frame(40))?.height).toBe(8)
+  expect((await frame(49))?.height).toBe(11)
+  expect((await frame(40))?.overflow).toBe('hidden')
+  expect((await frame(40, true))?.height).toBe(8) // a tap that focuses the pane does not make it grow
+  expect((await frame(12))?.height).toBe(4)
+  // A tall terminal is not paged, so its pane has no frame.
+  expect(await frame(60)).toBeUndefined()
+  // A step's details (▸) have no other way to scroll, so while one is open the pane is not framed.
+  const open = await $.ui.mount({
+    ...PANE, surface: 'terminal',
+    props: { ...PANE.props, bodyColumns: 44, placement: 'inline', isFocused: false },
+    viewport: { columns: 48, rows: 40, isFullscreen: false },
+  } as never)
+  expect(await open.find({ type: 'Box', key: 'page-frame' } as never)).toBeTruthy()
+  await open.press({ key: 'open:s1' })
+  expect(await open.find({ type: 'Box', key: 'page-frame' } as never)).toBeFalsy()
+  await open.press({ key: 'open:s1' })
+  expect(await open.find({ type: 'Box', key: 'page-frame' } as never)).toBeTruthy()
+  await open.unmount()
+  await $.tool.call({ tool: PLAN, done: ['s1', 's2'] } as never)
+})
+
 // --- O13: links, dependencies, gates, persistence, <hc> capture, job checks ---
 
 test('O13 links, dependsOn and update: steps carry artifact links and dependencies; unknown/cyclic deps warn', async ($, on) => {

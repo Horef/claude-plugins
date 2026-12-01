@@ -3288,6 +3288,11 @@ const STATUS_COLOR: Record<Step['status'], string> = { planned: 'inactive', runn
 // A terminal shorter than this (a phone, a small split) seats the inline pane as a glance until it is focused,
 // so the band above the prompt keeps rows of its own (the owner's phone, 2026-11-25).
 const GLANCE_BELOW_ROWS = 50
+// The engine seats the inline pane at up to a third of the terminal, whatever `rows` asks for (O11), and the band above the
+// prompt gets what the pane leaves, nothing once the pane fills the third (O16). The paged pane is therefore a fixed
+// frame of this many body rows: a third of the terminal, less the pane's two border rows and the three the band keeps
+// (its main row and the two after it), never under 4.
+const pagedBodyRows = (rows: number) => Math.max(4, Math.floor(rows / 3) - 5)
 
 type Option = { value: string; label: string }
 
@@ -5690,8 +5695,8 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     )
   }
 
-  return (
-    <Box flexDirection="column" rowGap={tty ? 'sm' : 'md'} padding={tty ? undefined : 'sm'}>
+  const body = (
+    <Box flexDirection="column" rowGap={tty ? 'sm' : 'md'} padding={tty ? undefined : 'sm'} flexShrink={0}>
       {paged ? (
         <Box key="page-nav" flexDirection="row" columnGap="sm" alignItems="center">
           {showLess('glance-close')}
@@ -5708,7 +5713,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
       )}
       {page === 0 && healthRow}
       {page === 0 && modelsCard}
-      {page === 0 && tty && (
+      {page === 0 && tty && !paged && (
         <Text dimColor size="caption" wrap="wrap">
           {site.isFocused
             ? '↑↓ scroll · Tab buttons · Esc back to the prompt'
@@ -5720,6 +5725,17 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
       {isSettingsOpen ? null : footer}
       {showLess('glance-close-end')}
     </Box>
+  )
+
+  // Paged: a frame of fixed height clips the page's tail; the page keeps its own height (flexShrink 0) so its rows
+  // are cut, not squeezed over each other. A step's details (▸) are asked for and have no other way to scroll: while
+  // one is open the frame is left off and the pane takes up to the third, the band waiting until it is closed.
+  return paged && !list.some(isOpen) ? (
+    <Box key="page-frame" flexDirection="column" height={pagedBodyRows(e.viewport?.rows ?? GLANCE_BELOW_ROWS)} overflow="hidden">
+      {body}
+    </Box>
+  ) : (
+    body
   )
 }
 
