@@ -173,7 +173,7 @@ test('the agy read runs by full path with no browser opener on its PATH', async 
   const runs: string[][] = []
   quotaEngine(on, { runs })
   await $.command.run({ command: 'status-line', args: 'quotas on' } as any)
-  expect(await draw($, 'terminal', 400)).toContain('agy 5h 21%')
+  expect(await draw($, 'terminal', 400)).toContain('agy G 5h 21%')
   const agy = runs.filter(a => a.includes('/usage'))
   expect(agy.length).toBe(1)
   expect(agy[0].slice(0, 3)).toEqual(['/usr/bin/env', 'PATH=/opt/test/bin:/bin:/Users/test/.local/bin', '/opt/test/bin/agy'])
@@ -184,7 +184,7 @@ test('no agy installed: no agy read at all', async ($, on) => {
   quotaEngine(on, { runs, agyMissing: true })
   await $.command.run({ command: 'status-line', args: 'quotas on' } as any)
   expect(runs.some(a => a.includes('/usage'))).toBe(false)
-  expect(await draw($, 'terminal', 400)).not.toContain('agy 5h')
+  expect(await draw($, 'terminal', 400)).not.toContain('agy G')
 })
 
 test('Antigravity limits and the grouped rows', async ($, on) => {
@@ -196,7 +196,7 @@ test('Antigravity limits and the grouped rows', async ($, on) => {
   await $.command.run({ command: 'status-line', args: 'quotas on' } as any)
   const wide = await draw($, 'terminal', 400)
   console.log('agy wide:', wide)
-  expect(wide).toContain('agy 5h 21% 7d 1%')
+  expect(wide).toContain('agy G 5h 21% 7d 1% ⟳3h00m')
   expect(wide).toContain('Argon 36% ⟳5d4h')
   // Narrow enough to split: Claude's own row, then the helpers wrapping onto as many rows as they need
   // in aligned columns (names padded to the longest), then the session; rows join without a separator here.
@@ -206,7 +206,7 @@ test('Antigravity limits and the grouped rows', async ($, on) => {
   expect((dbg as any).text).toContain('4 line(s)')
   // Dim separators between budgets fall on the column boundaries, so they line up down the helper rows.
   expect(split).toContain('7d 30% ⟳3d16h │ extra $12.40/$50helpers  Kiro    103% +$2.37 ⟳12h00m │ Copilot 100% ⟳12h00m        │ agy')
-  expect(split).toContain('         Argon   36% ⟳5d4hsession  $35.3')
+  expect(split).toContain('agy C   5h 0% 7d 0% ⟳3h00m  │ Argon   36% ⟳5d4hsession  $35.3')
   // Every drawn line fits the band.
   const widths = /of ([\d + ]+) columns/.exec((dbg as any).text)![1].split(' + ').map(Number)
   expect(Math.max(...widths)).toBeLessThanOrEqual(119)

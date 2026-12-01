@@ -56,12 +56,12 @@ test('more than two groups: every group has its own segment; an own-model group 
   console.log('agy many:', line)
   expect(line).toContain('agy G 5h 21% 7d 1% ⟳3h00m')
   expect(line).toContain('agy C 5h 70% 7d 50% ⟳1h30m')
-  expect(line).toContain('agy Mistral 7d 20% ⟳2d00h')
+  expect(line).toContain('agy Mistral 7d 20% ⟳2d0h')
   expect(line).toContain('Argon 36% ⟳5d4h')
 })
 
 test('a window past its reset counts as unused; a weekly-only group shows its weekly reset', async ($, on) => {
   agyEngine(on, [{ name: 'Claude and GPT models', buckets: [bucket('5h', 0.1, '2026-10-31T11:00:00Z'), bucket('weekly', 0.75, '2026-11-02T12:00:00Z')] }])
   const line = await draw($)
-  expect(line).toContain('agy C 5h 0% 7d 25% ⟳2d00h')
+  expect(line).toContain('agy C 5h 0% 7d 25% ⟳2d0h')
 })
