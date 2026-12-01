@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,15 @@ GRAPH = {  # a small package for the code-graph commands
     "g/cyc_b.py": '"""Cycle B."""\nfrom g import cyc_a\nfrom g.core import helper\n\n\ndef b():\n    return helper(cyc_a)\n',
     "web/app.js": "// Web.\nfunction jsOnly() { return 1; }\n",
 }
+
+
+def install_docmap(dest: Path) -> None:
+    """Copy docmap into a project folder the way the skill installs it: docmap.py and, when the skill has one, the docmap/ package (never __pycache__)."""
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(DOCMAP, dest / "docmap.py")
+    pkg = DOCMAP.with_name("docmap")
+    if pkg.is_dir():
+        shutil.copytree(pkg, dest / "docmap", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
 
 
 def sh(cwd: Path, *args: str) -> subprocess.CompletedProcess:
@@ -252,8 +262,7 @@ def an_older_project_copy_warns_when_the():
         (newer / "docmap.py").write_text('DOCMAP_VERSION = "99.0.0"\n', encoding="utf-8")
         (home / ".config/strange-loop").mkdir(parents=True)
         (home / ".config/strange-loop/genome").write_text(str(genome), encoding="utf-8")
-        (root / "tools").mkdir(parents=True)
-        (root / "tools/docmap.py").write_text(DOCMAP.read_text(encoding="utf-8"), encoding="utf-8")
+        install_docmap(root / "tools")
         (root / "AGENTS.md").write_text("# P\n\nA project.\n", encoding="utf-8")
         sh(root, "git", "init", "-q")
         env = dict(os.environ, HOME=str(home)); env.pop("CI", None)
@@ -908,8 +917,7 @@ def o24_root_code_files_appear_in_docs():
 
         stale = Path(tmp) / "stale_repo"
         sh(SKILL_DIR, "bash", str(SKILL_DIR / "evals/fixtures/make_stale_status_repo.sh"), str(stale))
-        (stale / "tools").mkdir(exist_ok=True)
-        (stale / "tools/docmap.py").write_text(DOCMAP.read_text(encoding="utf-8"), encoding="utf-8")
+        install_docmap(stale / "tools")
         docmap(stale, "update")
         p_stale = docmap(stale, "check")
         expect("pkg/export.py" in p_stale.stdout and "STATUS.md" in p_stale.stdout,
@@ -922,8 +930,7 @@ def map_md_and_usage_text_reflect_docmap():
     with tempfile.TemporaryDirectory() as tmp:  # MAP.md and usage text reflect docmap.py's actual repo-relative path
         root = Path(tmp)
         (root / "AGENTS.md").write_text("# Genome demo\n", encoding="utf-8")
-        (root / "scripts").mkdir()
-        (root / "scripts/docmap.py").write_text(DOCMAP.read_text(encoding="utf-8"), encoding="utf-8")
+        install_docmap(root / "scripts")
         for a in (("init", "-q", "-b", "main"), ("config", "user.email", "t@t"), ("config", "user.name", "t")):
             sh(root, "git", *a)
         p_upd2 = subprocess.run([sys.executable, "scripts/docmap.py", "update"], cwd=root, capture_output=True, text=True)
@@ -2058,6 +2065,56 @@ def docmap_version_equals_plugin_version():
     pv = json.loads((SKILL_DIR.parents[1] / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
     expect(dv == pv, f"DOCMAP_VERSION {dv} equals plugin.json's version {pv} (O35: bump both in every release)")
 
+
+@case("python-impl", "6.0.0")
+def package_layout_and_launcher():
+    """docmap is a launcher plus a package of modules under 700 lines; both carry the same DOCMAP_VERSION"""
+    launcher = DOCMAP.read_text(encoding="utf-8")
+    pkg = DOCMAP.with_name("docmap")
+    expect(pkg.is_dir() and (pkg / "__init__.py").exists(), "scripts/docmap/ is a package next to the launcher scripts/docmap.py")
+    expect(len(launcher.splitlines()) < 40, f"the launcher stays short ({len(launcher.splitlines())} lines, under 40)")
+    long = {f.name: n for f in sorted(pkg.glob("*.py")) if (n := len(f.read_text(encoding="utf-8").splitlines())) > 700}
+    expect(not long, "no docmap module is over 700 lines" + (f": {long}" if long else ""))
+    lv = re.search(r'^DOCMAP_VERSION = "([\d.]+)"', launcher, re.M)
+    pv = re.search(r'^DOCMAP_VERSION = "([\d.]+)"', (pkg / "ctx.py").read_text(encoding="utf-8"), re.M)
+    expect(bool(lv and pv and lv.group(1) == pv.group(1)),
+           f"the launcher's DOCMAP_VERSION ({lv and lv.group(1)}) equals the package's ({pv and pv.group(1)})")
+
+
+@case("python-impl", "6.0.0")
+def installed_package_runs_from_any_cwd():
+    """a project's tools/docmap.py + tools/docmap/ run from the project root, by absolute path from elsewhere and by path as a module"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, elsewhere = Path(tmp) / "proj", Path(tmp) / "elsewhere"
+        root.mkdir(); elsewhere.mkdir()
+        fixture(root, {})
+        install_docmap(root / "tools")
+        expect(not list((root / "tools").rglob("__pycache__")), "the helper copies no __pycache__ into the project")
+        p = subprocess.run([sys.executable, "tools/docmap.py", "update"], cwd=root, capture_output=True, text=True)
+        expect(p.returncode == 0 and (root / "docs/MAP.md").exists(), "tools/docmap.py update works inside the project", p)
+        p = subprocess.run([sys.executable, str(root / "tools/docmap.py"), "where", "add"], cwd=root, capture_output=True, text=True)
+        expect(p.returncode == 0 and "demo/core.py" in p.stdout, "tools/docmap.py by absolute path finds a definition", p)
+        # run from a folder that holds no docmap files: the project is the cwd, the script is far away
+        p = subprocess.run([sys.executable, str(root / "tools/docmap.py"), "stats"], cwd=elsewhere, capture_output=True, text=True)
+        expect(p.returncode == 0, "the launcher finds its package whatever the cwd is", p)
+        (root / "tools/docmap/ctx.py").unlink()
+        p = subprocess.run([sys.executable, "tools/docmap.py", "check"], cwd=root, capture_output=True, text=True)
+        expect(p.returncode != 0, "a project that copied only the launcher fails instead of running half a docmap", p)
+        probe = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('docmap', sys.argv[1]); m = importlib.util.module_from_spec(s); "
+                 "s.loader.exec_module(m); print(all(callable(getattr(m, n, None)) for n in ('main', 'tracked_files', 'code_dirs', 'folder_table', 'id_scope')), m.DOCMAP_VERSION)")
+        p = subprocess.run([sys.executable, "-c", probe, str(DOCMAP)], cwd=root, capture_output=True, text=True)
+        expect(p.stdout.startswith("True ") and p.returncode == 0, "importing the launcher by path exposes the package's public names", p)
+
+
+
+@case("python-impl", "6.0.0")
+def skill_lists_every_package_module():
+    """SKILL.md's download list (for harnesses that see only SKILL.md) names every module of scripts/docmap/, and no other"""
+    skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    m = re.search(r"for `(__init__[^`]*)`", skill)
+    listed = set(m.group(1).split()) if m else set()
+    present = {f.stem for f in (DOCMAP.parent / "docmap").glob("*.py")}
+    expect(listed == present, f"SKILL.md lists the package modules: missing {sorted(present - listed)}, extra {sorted(listed - present)}")
 
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))

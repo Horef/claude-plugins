@@ -12,11 +12,11 @@ symbols of the repo).
 
 - `sciencefig.style` — imported by 36
 - `sciencefig.svg` — imported by 20
+- `docmap.ctx` — imported by 11
 - `sciencefig.plot` — imported by 9
 - `sciencefig.neuro` — imported by 9
 - `sciencefig.dynamics` — imported by 7
+- `docmap.lifecycle` — imported by 7
+- `docmap.docs` — imported by 7
 - `sciencefig.check` — imported by 6
 - `helpers` — imported by 6
-- `sciencefig.morph` — imported by 5
-- `sciencefig` — imported by 4
-- `sciencefig.anatomy` — imported by 3
