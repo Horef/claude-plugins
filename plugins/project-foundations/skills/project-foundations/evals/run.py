@@ -2066,6 +2066,46 @@ def docmap_version_equals_plugin_version():
     expect(dv == pv, f"DOCMAP_VERSION {dv} equals plugin.json's version {pv} (O35: bump both in every release)")
 
 
+@case("python-impl", "6.0.0")
+def package_layout_and_launcher():
+    """docmap is a launcher plus a package of modules under 700 lines; both carry the same DOCMAP_VERSION"""
+    launcher = DOCMAP.read_text(encoding="utf-8")
+    pkg = DOCMAP.with_name("docmap")
+    expect(pkg.is_dir() and (pkg / "__init__.py").exists(), "scripts/docmap/ is a package next to the launcher scripts/docmap.py")
+    expect(len(launcher.splitlines()) < 40, f"the launcher stays short ({len(launcher.splitlines())} lines, under 40)")
+    long = {f.name: n for f in sorted(pkg.glob("*.py")) if (n := len(f.read_text(encoding="utf-8").splitlines())) > 700}
+    expect(not long, "no docmap module is over 700 lines" + (f": {long}" if long else ""))
+    lv = re.search(r'^DOCMAP_VERSION = "([\d.]+)"', launcher, re.M)
+    pv = re.search(r'^DOCMAP_VERSION = "([\d.]+)"', (pkg / "ctx.py").read_text(encoding="utf-8"), re.M)
+    expect(bool(lv and pv and lv.group(1) == pv.group(1)),
+           f"the launcher's DOCMAP_VERSION ({lv and lv.group(1)}) equals the package's ({pv and pv.group(1)})")
+
+
+@case("python-impl", "6.0.0")
+def installed_package_runs_from_any_cwd():
+    """a project's tools/docmap.py + tools/docmap/ run from the project root, by absolute path from elsewhere and by path as a module"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, elsewhere = Path(tmp) / "proj", Path(tmp) / "elsewhere"
+        root.mkdir(); elsewhere.mkdir()
+        fixture(root, {})
+        install_docmap(root / "tools")
+        expect(not list((root / "tools").rglob("__pycache__")), "the helper copies no __pycache__ into the project")
+        p = subprocess.run([sys.executable, "tools/docmap.py", "update"], cwd=root, capture_output=True, text=True)
+        expect(p.returncode == 0 and (root / "docs/MAP.md").exists(), "tools/docmap.py update works inside the project", p)
+        p = subprocess.run([sys.executable, str(root / "tools/docmap.py"), "where", "add"], cwd=root, capture_output=True, text=True)
+        expect(p.returncode == 0 and "demo/core.py" in p.stdout, "tools/docmap.py by absolute path finds a definition", p)
+        # run from a folder that holds no docmap files: the project is the cwd, the script is far away
+        p = subprocess.run([sys.executable, str(root / "tools/docmap.py"), "stats"], cwd=elsewhere, capture_output=True, text=True)
+        expect(p.returncode == 0, "the launcher finds its package whatever the cwd is", p)
+        (root / "tools/docmap/ctx.py").unlink()
+        p = subprocess.run([sys.executable, "tools/docmap.py", "check"], cwd=root, capture_output=True, text=True)
+        expect(p.returncode != 0, "a project that copied only the launcher fails instead of running half a docmap", p)
+        probe = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('docmap', sys.argv[1]); m = importlib.util.module_from_spec(s); "
+                 "s.loader.exec_module(m); print(all(callable(getattr(m, n, None)) for n in ('main', 'tracked_files', 'code_dirs', 'folder_table', 'id_scope')), m.DOCMAP_VERSION)")
+        p = subprocess.run([sys.executable, "-c", probe, str(DOCMAP)], cwd=root, capture_output=True, text=True)
+        expect(p.stdout.startswith("True ") and p.returncode == 0, "importing the launcher by path exposes the package's public names", p)
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 

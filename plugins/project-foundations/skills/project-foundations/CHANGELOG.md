@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.0.0 (2026-12-01)
+- docmap.py split into a package: tools/docmap/ plus a short launcher (Neon review 1.1, option A)
+
 ## 5.24.1 (2026-12-01)
 - audit applies only STATUS and WORKLOG when the owner is away; reconstructed decisions are proposed (owner's choice) (O52)
 

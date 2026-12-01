@@ -1,6 +1,6 @@
 # docmap port spec: what a second implementation must do
 
-`scripts/docmap.py` is the reference implementation. A port (Node, Go, a shell wrapper in a Python-free CI) is correct when `evals/run.py` passes against it. This file is the contract those cases test; where it and the cases disagree, the cases win (fix this file). It is not a tutorial: read the matching case in `evals/run.py` for exact fixtures and expected text.
+`scripts/docmap.py` (a launcher) with the package `scripts/docmap/` (`cli.py` holds the command table and the usage text) is the reference implementation. A port (Node, Go, a shell wrapper in a Python-free CI) is correct when `evals/run.py` passes against it. This file is the contract those cases test; where it and the cases disagree, the cases win (fix this file). It is not a tutorial: read the matching case in `evals/run.py` for exact fixtures and expected text.
 
 ## Running the conformance cases
 
@@ -10,7 +10,7 @@ python evals/run.py --cmd "node /abs/path/docmap.mjs" [--tier core,lifecycle,git
 
 - `--cmd`: how to start the implementation. Every case builds a throwaway project, runs git in it and calls `<cmd> <subcommand> ...` with that project as the working directory, so give absolute paths. Without `--cmd` the reference copy runs under the current Python.
 - `--tier`: only these tiers (below). `--since X.Y`: only cases whose behaviour arrived in release X.Y or later, which is the delta checklist for a port that is on an older release. `--only`: cases whose function name matches the regular expression. `--list`: print the selection and exit.
-- Cases tagged `python-impl` are skipped with `--cmd` (they check Python-only things: `DOCMAP_VERSION` equality with `plugin.json`, copies of `docmap.py` inside fixtures, the Windows path fixture, a hint that names `docmap.py`).
+- Cases tagged `python-impl` are skipped with `--cmd` (they check Python-only things: `DOCMAP_VERSION` equality with `plugin.json`, copies of `docmap.py` and `docmap/` inside fixtures, the package layout, the Windows path fixture, a hint that names `docmap.py`).
 - Output: one `ok` / `FAIL` / `SKIP` line per check, then `project-foundations evals: N failure(s)`. Exit 0: every selected check passed; 1: a check failed; 2: bad flags, or nothing selected.
 - A port needs `git` on PATH and Python 3 to run the harness itself; the harness, not the port, creates fixtures.
 
