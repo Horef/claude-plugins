@@ -58,6 +58,15 @@ VERDICT_FAILED = ("rule", "result", "analyses run", "verdict")
 UNSOURCED_OK = ("rule", "verdict", "analyses run")  # copied rule, a label, a count of runs
 PLACEHOLDER = re.compile(r"<[^\n]{2,}>")
 FIELD = re.compile(r"^- ([a-z][a-z -]*?):\s*(.*)$", re.M)
+# Provenance of a RESULTS section (O13): the same fields as project-foundations' RESULTS template and its docmap
+# check (PROVENANCE_FIELDS in docmap.py; kept in both skills, D12).
+PROVENANCE_FIELDS = (
+    ("run/commit", re.compile(r"(?:^|[|;,]\s*|[-*]\s+)(?:run(?:\s*id)?|commit|rev(?:ision)?|git)\s*[:=]\s*[^|\s]", re.I | re.M)),
+    ("config", re.compile(r"(?:^|[|;,]\s*|[-*]\s+)(?:config(?:\s*hash)?|cfg|params?)\s*[:=]\s*[^|\s]", re.I | re.M)),
+    ("command", re.compile(r"(?:^|[|;,]\s*|[-*]\s+)(?:command|cmd)\s*[:=]\s*[^|\s]", re.I | re.M)),
+    ("date", re.compile(r"(?:^|[|;,]\s*|[-*]\s+)date\s*[:=]\s*[^|\s]|\b\d{4}-\d{2}-\d{2}\b", re.I | re.M)),
+    ("output", re.compile(r"(?:^|[|;,]\s*|[-*]\s+)(?:output(?:\s*path)?|artifacts?|results?\s*path|out(?:dir)?)\s*[:=]\s*[^|\s]", re.I | re.M)),
+)
 SOURCE = re.compile(r"\[(?:[^\[\]]*[/§:][^\[\]]*|RESULTS[^\[\]]*|RUNS[^\[\]]*|L\d+[^\[\]]*)\]")
 NUMBER = re.compile(r"(?<![\w.§#/-])[-−]?\d+(?:\.\d+)?(?:\s*%)?(?![\w/])")
 GATE_LINE = re.compile(r"^- (\d{4}-\d{2}-\d{2}) (G[123])\b(.*)$")
@@ -767,8 +776,12 @@ def check(d: Path) -> list[str]:
                     probs.append(f"plan.md {aid}: 'results' names no RESULTS section (write §N)")
                 text = res.read_text()
                 for n in secs:
-                    if not re.search(rf"^#{{2,3}} {re.escape(n)}\.", text, re.M):
+                    m = re.search(rf"^#{{2,3}} {re.escape(n)}\..*?(?=^#{{1,3}} |\Z)", text, re.M | re.S)
+                    if not m:
                         probs.append(f"plan.md {aid}: RESULTS §{n} is not in docs/RESULTS.md")
+                    elif lacking := [name for name, rx in PROVENANCE_FIELDS if not rx.search(m.group(0).replace("**", ""))]:
+                        probs.append(f"plan.md {aid}: RESULTS §{n} lacks provenance: {', '.join(lacking)} "
+                                     "(Run or Commit, Config, Command, Date, Output fields; O13)")
             runs_md = root / "docs" / "RUNS.md" if root else None
             if runs_md and runs_md.exists() and not empty(f.get("runs")):
                 text = runs_md.read_text()
