@@ -8,5 +8,6 @@ Produces `CHANGELOG.md`, `docs/RESULTS.md`, `docs/plans/<slug>.md` and `docs/rev
   - **Command:** `<exact command>`
   - **Output:** `<output path or artifact>`
   ```
+- **Variant registry** (experiments with several arms or variants, e.g. `v8`, `v81`, `v84p`): suggest it up front, before the second variant exists. One table that every run, plot and report script reads (`variants.json`, a `VARIANTS` dict or a CSV), one row per variant: id, the flags or config it sets, what it pairs with or is compared to, its role in the report (baseline, ablation, headline). Adding a variant is one row; scripts iterate over the table and never test `if variant == "v81"`. A variant a script does not know fails loudly. `[tool.docmap.facts]` can project the table into `docs/FACTS.md`, so docs cite it instead of copying it.
 - `docs/plans/<slug>.md`: a `Status:` line in the first lines, in the forms `check` reads: `Status: proposal (<date>)`, `Status: current (verified <date>; in progress)`, `Status: historical (done <date>; results <ids>)`, `Status: historical (abandoned <date>: <why>)`; then Objective, Non-goals, Steps, Verification, Risks.
 - `docs/reviews/…`: findings B/Q/M with severity, evidence, fix; a resolution log at the top; `Status: current (verified <date>)` until every finding is resolved, then `Status: historical (resolved <date>)`.

@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 2.8.0 (2026-12-01)
+- bump also sets the plugin's version constants (NAME_VERSION = old version in its code, evals and tests left alone) (O32)
+
 ## 2.7.0 (2026-11-22)
 - GUARD lessons (owner request 2026-11-22; Zhang et al. 2026; Neon's verdicts in evals/reviews/2026-11-22-guard-neon.md): budgets are never met by paraphrasing; a superseded rule is edited or removed in the same commit; a rule that misled in one context is narrowed, not deleted; dropped candidate changes are noted as [+date tried: ...] on their open observation; removal needs a task or case showing nobody needs the rule, a missing win is no evidence
 

@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.1.0 (2026-12-01)
+- experiments template suggests a variant registry: one table of arms every script reads (Neon: docs only) (O50)
+
 ## 6.0.0 (2026-12-01)
 - docmap.py split into a package: tools/docmap/ plus a short launcher (Neon review 1.1, option A)
 
