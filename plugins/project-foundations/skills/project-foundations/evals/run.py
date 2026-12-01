@@ -4,13 +4,24 @@ Checks the behaviour the skill promises: `update` writes the map and README tabl
 well-formed project and fails on a TODO README stub, a missing file header and a forbidden import, `where`
 finds definitions and importers, and the code graph (`calls`, `deps`, `map`) resolves calls, flags import cycles and
 keeps the map within its token budget. Run: python evals/run.py (from the skill folder or anywhere).
+
+It is also a conformance suite for ports of docmap (references/port-spec.md):
+  python evals/run.py [--cmd "node docmap.mjs"] [--tier core,lifecycle,git,python-graph,python-impl]
+                      [--since 5.10] [--only PATTERN] [--list]
+--cmd: the command that runs the implementation (default: this docmap.py with the current Python; a port is
+started in the fixture project's root, so give an absolute path); python-impl cases are skipped with it.
+--tier: only these tiers; --since X: only cases added in release X or later; --only: cases whose name matches
+the regular expression (case-insensitive); --list: print the selected cases and exit. Exit 0 = all selected
+cases pass, 1 = a check failed, 2 = usage error or no case selected.
 """
 from __future__ import annotations
 
+import argparse
 import datetime
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -18,6 +29,8 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 DOCMAP = SKILL_DIR / "scripts" / "docmap.py"
+CMD: list[str] = [sys.executable, str(DOCMAP)]   # --cmd replaces this
+TIERS = ("core", "lifecycle", "git", "python-graph", "python-impl")
 FILES = {
     "pyproject.toml": '[project]\nname = "demo"\nversion = "0.1.0"\n\n[[tool.docmap.forbid]]\nsource = "demo.core"\nimports = ["json"]\nreason = "core stays pure"\n',
     "AGENTS.md": "# Demo - agent instructions\n\nA demo project.\n",
@@ -47,8 +60,8 @@ def sh(cwd: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(list(args), cwd=cwd, capture_output=True, text=True)
 
 
-def docmap(cwd: Path, *args: str) -> subprocess.CompletedProcess:
-    return sh(cwd, sys.executable, str(DOCMAP), *args)
+def docmap(cwd: Path, *args: str, input: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run([*CMD, *args], cwd=cwd, capture_output=True, text=True, input=input)
 
 
 FAILURES: list[str] = []
@@ -266,8 +279,7 @@ def worklog_adds_a_dated_entry_in_the():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(text, encoding="utf-8")
         sh(root, "git", "init", "-q")
-        p = subprocess.run([sys.executable, str(DOCMAP), "worklog", "Second step", "-", "--status"], cwd=root,
-                           input="- Changed: x.\n- Next: y.\n", capture_output=True, text=True)
+        p = docmap(root, "worklog", "Second step", "-", "--status", input="- Changed: x.\n- Next: y.\n")
         wl = (root / "docs/WORKLOG.md").read_text()
         first = wl.split("\n## ", 1)[1] if "\n## " in wl else ""
         expect(p.returncode == 0 and first.startswith(f"{today.isoformat()} - Second step\n") and "- Next: y." in first,
@@ -457,7 +469,7 @@ def o14_status_keeps_one_short_line_per():
         expect("status_line_max_words" not in p.stdout, "status_line_max_words can be raised in the configuration", p)
 
 
-@case("core", "5.10.0")
+@case("python-impl", "5.10.0")  # asserts the literal command name "docmap.py ids L" in a hint
 def o15_a_bare_citation_of_an_id():
     """O15: a bare citation of an id that is defined in several folders is ambiguous"""
     with tempfile.TemporaryDirectory() as tmp:  # O15: a bare citation of an id that is defined in several folders is ambiguous
@@ -1799,10 +1811,62 @@ def docmap_version_equals_plugin_version():
     expect(dv == pv, f"DOCMAP_VERSION {dv} equals plugin.json's version {pv} (O35: bump both in every release)")
 
 
-def main() -> int:
-    for _tier, _since, _name, fn in CASES:
+def version_key(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
+
+
+def select(tiers: set[str] | None, since: str | None, only: str | None, external: bool):
+    """Yield (case, skip reason or None) for every registered case that passes the filters."""
+    for c in CASES:
+        tier, ver, name, _fn = c
+        if tiers is not None and tier not in tiers:
+            continue
+        if since and version_key(ver) < version_key(since):
+            continue
+        if only and not re.search(only, name, re.I):
+            continue
+        yield c, ("python-impl: tied to docmap.py itself" if external and tier == "python-impl" else None)
+
+
+def main(argv: list[str] | None = None) -> int:
+    global CMD
+    ap = argparse.ArgumentParser(description="docmap conformance evals (see the module docstring)")
+    ap.add_argument("--cmd", help="command that runs the implementation under test (default: this docmap.py)")
+    ap.add_argument("--tier", help="comma-separated tiers: " + ", ".join(TIERS))
+    ap.add_argument("--since", metavar="X.Y", help="only cases added in release X.Y or later")
+    ap.add_argument("--only", metavar="PATTERN", help="only cases whose name matches this regular expression")
+    ap.add_argument("--list", action="store_true", help="list the selected cases and exit")
+    a = ap.parse_args(argv)
+    tiers = set(t.strip() for t in a.tier.split(",") if t.strip()) if a.tier else None
+    if tiers and tiers - set(TIERS):
+        ap.error(f"unknown tier(s) {', '.join(sorted(tiers - set(TIERS)))}; tiers: {', '.join(TIERS)}")
+    if a.since and not re.fullmatch(r"\d+(\.\d+){0,2}", a.since):
+        ap.error("--since takes a version like 5.10 or 5.17.1")
+    if a.only:
+        try:
+            re.compile(a.only)
+        except re.error as e:
+            ap.error(f"--only: {e}")
+    if a.cmd:
+        CMD = shlex.split(a.cmd, posix=os.name != "nt")
+        if not CMD:
+            ap.error("--cmd is empty")
+    chosen = list(select(tiers, a.since, a.only, bool(a.cmd)))
+    if a.list:
+        for (tier, ver, name, _fn), skip in chosen:
+            print(f"{tier:13} {ver:7} {name}" + (f"   (skipped: {skip})" if skip else ""))
+        return 0
+    ran = 0
+    for (tier, ver, name, fn), skip in chosen:
+        if skip:
+            print(f"SKIP {name} ({skip})")
+            continue
         fn()
-    print(f"project-foundations evals: {len(FAILURES)} failure(s)")
+        ran += 1
+    if not ran:
+        print("project-foundations evals: no case selected")
+        return 2
+    print(f"project-foundations evals: {len(FAILURES)} failure(s)" + (f" ({ran} case(s) run)" if len(chosen) != len(CASES) else ""))
     return 1 if FAILURES else 0
 
 
