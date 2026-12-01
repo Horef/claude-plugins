@@ -1967,6 +1967,26 @@ def tests_for_lists_the_tests_that_reach_a_module():
 
 
 @case("python-graph", "5.24")
+def pack_ranks_source_files_before_test_files():
+    """pack: a test file that matches more words than the source still comes after the source files in Files and Signatures"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {
+            "src/__init__.py": '"""Src."""\n', "src/widget.py": '"""Widget parts."""\n\n\ndef widget():\n    return 1\n',
+            "src/gizmo.py": '"""Gizmo parts."""\n\n\ndef gizmo():\n    return 2\n',
+            "tests/test_widget_gizmo.py": "from src.widget import widget\n\n\ndef test_widget_gizmo_widget():\n    assert widget()\n",
+        })
+        p = docmap(root, "pack", "widget", "gizmo", "--budget", "1500")
+        out = p.stdout
+        files, sigs = out.partition("## Files")[2].partition("## Signatures")[0], out.partition("## Signatures")[2]
+        expect(p.returncode == 0 and "tests/test_widget_gizmo.py" in files and "tests/test_widget_gizmo.py" in sigs
+               and files.index("src/widget.py") < files.index("tests/test_widget_gizmo.py")
+               and files.index("src/gizmo.py") < files.index("tests/test_widget_gizmo.py")
+               and sigs.index("src/widget.py") < sigs.index("tests/test_widget_gizmo.py"),
+               "pack lists source files before test files, in Files and in Signatures", p)
+
+
+@case("python-graph", "5.24")
 def self_attr_calls_resolve_through_init():
     """self.x = Repo(...) in __init__ makes self.x.method() resolve in calls"""
     with tempfile.TemporaryDirectory() as tmp:

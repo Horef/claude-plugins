@@ -3636,10 +3636,10 @@ def cmd_pack(args):
     if seeds:
         chosen_all = sorted(((f, ) for f in files if any(under(f, s_) for s_ in seeds) and Path(f).suffix in CODE_EXT | {".md"}))
         score_of = {r[2]: r[:2] for r in ranked}
-        picked = sorted((f for (f,) in chosen_all), key=lambda f: (-score_of.get(f, (0, 0))[0], -score_of.get(f, (0, 0))[1], f))
+        picked = sorted((f for (f,) in chosen_all), key=lambda f: (is_test_file(f), -score_of.get(f, (0, 0))[0], -score_of.get(f, (0, 0))[1], f))
         matched_files = len(picked)
     else:
-        hits = sorted((r for r in ranked if r[0]), key=lambda r: (-r[0], -r[1], r[2]))
+        hits = sorted((r for r in ranked if r[0]), key=lambda r: (is_test_file(r[2]), -r[0], -r[1], r[2]))   # tests have their own section
         picked, matched_files = [r[2] for r in hits], len(hits)
     cap = 12 if seeds else 6
     chosen = picked[:cap]
@@ -3703,10 +3703,10 @@ def cmd_pack(args):
                 continue
             if d.kind == "def" and "." in d.qual:
                 continue
-            syms.append((-term_score(f"{d.qual} {d.sig}", terms)[0], -refs[d.key], m.path, d))
-    syms.sort(key=lambda x: (x[0], x[1], x[2], x[3].line))
+            syms.append((is_test_file(m.path), -term_score(f"{d.qual} {d.sig}", terms)[0], -refs[d.key], m.path, d))
+    syms.sort(key=lambda x: (x[0], x[1], x[2], x[3], x[4].line))
     slines, last = [], None
-    for _s, _r, path, d in syms:
+    for _t, _s, _r, path, d in syms:
         if path != last:
             slines.append(f"  {path}")
             last = path
