@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scripted evals for herdr-delegate (also account_cases.py, auto_account_cases.py, render_cases.py, direct_cases.py, prelaunch_cases.py): prompt detection on real Copilot screens (captured 2026-11-01), usage read from Kiro and Copilot screens (2026-11-08).
+"""Scripted evals for herdr-delegate (also account_cases.py, auto_account_cases.py, render_cases.py, direct_cases.py, prelaunch_cases.py, wait_cases.py): prompt detection on real Copilot screens (captured 2026-11-01), usage read from Kiro and Copilot screens (2026-11-08).
 
 Exit 0 when every check passes, 1 otherwise.
 """
@@ -172,4 +172,11 @@ failures += pre.returncode != 0
 print(f"{'OK  ' if pre.returncode == 0 else 'FAIL'} prelaunch_cases.py: {tail}")
 if pre.returncode != 0:
     print("\n".join(l for l in pre.stdout.splitlines() if l.startswith("FAIL")))
+# `helpers.py wait` (O37): news only, senders that are gone ignored; own process, temp config dir, fake hc.
+wait = subprocess.run([sys.executable, str(HERE / "wait_cases.py")], capture_output=True, text=True)
+tail = wait.stdout.strip().splitlines()[-1] if wait.stdout.strip() else wait.stderr.strip()[-300:]
+failures += wait.returncode != 0
+print(f"{'OK  ' if wait.returncode == 0 else 'FAIL'} wait_cases.py: {tail}")
+if wait.returncode != 0:
+    print("\n".join(l for l in wait.stdout.splitlines() if l.startswith("FAIL")))
 sys.exit(1 if failures else 0)
