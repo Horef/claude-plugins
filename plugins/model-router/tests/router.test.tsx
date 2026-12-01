@@ -4384,8 +4384,8 @@ test('review fix 7: a started try still says so in the plan; n counts voiced tri
   expect(String((await $.tool.call({ tool: PLAN, done: [] } as never)).result)).toContain('auto: trying one rung below sonnet/medium')
 })
 
-test('review fix 8: VERSION is the plugin version', () => {
-  expect(VERSION).toBe('0.47.0')
+test('review fix 8: VERSION is a plugin version (evals/run.py checks it equals plugin.json, O17)', () => {
+  expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/)
 })
 
 // --- Verdicts asked for at the next turn (0.29.5) ---------------------------------------
@@ -6985,3 +6985,4 @@ test('0.45 a plan saved while awaiting approval loads awaiting approval; a part 
   expect(text).toContain('cannot wait on its own group or parts')
   expect(text).not.toContain('waits on s3')
 })
+
