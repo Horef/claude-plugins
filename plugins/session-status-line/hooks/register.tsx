@@ -1378,26 +1378,54 @@ let idleMinTokens: number = CONFIG.warm.idleMinTokens // CLAUDE_CODE_IDLE_COMPAC
 
 /** Read the options and Claude Code's own idle compaction setting; switch this chat's warmer to match. */
 const loadPrefs = async ($: EngineInterface) => {
-  const [everyChat, idleCompact] = await Promise.all([$.store.get('warmEveryChat'), $.store.get('idleCompact')])
+  const [everyChat, idleCompact, helperChats] = await Promise.all([
+    $.store.get('warmEveryChat'), $.store.get('idleCompact'), $.store.get('warmHelperChats')])
   const cc = await $.settings.read({ key: 'idleCompaction' }).catch(() => undefined)
+  helperChat ??= await isHelperChat($)
   await update($, prefs, p => {
-    const next: Prefs = { everyChat: everyChat === true, idleCompact: idleCompact === true, ccIdle: cc !== false }
-    return p.everyChat === next.everyChat && p.idleCompact === next.idleCompact && p.ccIdle === next.ccIdle ? p : next
+    const next: Prefs = { everyChat: everyChat === true, idleCompact: idleCompact === true, ccIdle: cc !== false,
+      helperChats: helperChats !== false, helperChat }
+    return p.everyChat === next.everyChat && p.idleCompact === next.idleCompact && p.ccIdle === next.ccIdle &&
+      p.helperChats === next.helperChats && p.helperChat === next.helperChat ? p : next
   })
   await applyAuto($)
 }
 
 /**
- * "Every chat": switch on a chat's warmer unless the person switched it off here, or it stopped itself
- * (an error, a lapse) and no message came since; with the option off, switch off what it switched on.
+ * A helper chat: Claude Code started by herdr-delegate for a lead (MODEL_ROUTER_HELPER set, as model-router
+ * reads it). Read once per module load; the environment does not change while the process runs.
+ */
+let helperChat: boolean | undefined
+const isHelperChat = async ($: EngineInterface) => {
+  try {
+    const v = ((await $.env.get('MODEL_ROUTER_HELPER')) ?? '').trim()
+    return v !== '' && v !== '0' && v.toLowerCase() !== 'false'
+  } catch {
+    return false
+  }
+}
+
+/** "Helper chats" holds here: this chat is a helper and the option is on (the default). */
+const helperHolds = (p: Prefs) => !!p.helperChat && p.helperChats !== false
+
+/**
+ * "Every chat" and "Helper chats": switch on a chat's warmer unless the person switched it off here, or it
+ * stopped itself (an error, a lapse) and no message came since; with the option off, switch off what it
+ * switched on. In a helper chat "Helper chats" wins: its warmer never rests, so a helper the lead keeps for
+ * another round stays cached until it is closed.
  */
 const applyAuto = async ($: EngineInterface) => {
   const p = await read($, prefs)
+  const helper = helperHolds(p)
   await update($, warm, w => {
-    if (p.everyChat && !w.on && !w.optedOut && (w.stoppedAt == null || (w.lastReqAt ?? 0) > w.stoppedAt)) {
-      return { ...w, on: true, auto: true, until: null, retryAt: null, count: 0, stoppedAt: null }
+    if ((p.everyChat || helper) && !w.on && !w.optedOut && (w.stoppedAt == null || (w.lastReqAt ?? 0) > w.stoppedAt)) {
+      return { ...w, on: true, auto: !helper, helperAuto: helper, until: null, retryAt: null, count: 0, stoppedAt: null }
     }
-    if (!p.everyChat && w.on && w.auto) return { ...w, on: false, auto: false }
+    if (w.on && (w.auto || w.helperAuto)) {
+      if (helper) return w.helperAuto && !w.auto ? w : { ...w, auto: false, helperAuto: true }
+      if (p.everyChat) return w.auto && !w.helperAuto ? w : { ...w, auto: true, helperAuto: false }
+      return { ...w, on: false, auto: false, helperAuto: false }
+    }
     return w
   })
 }
@@ -1423,6 +1451,9 @@ const noticeDrop = async ($: EngineInterface, tokens: number | undefined, agentl
 /** The options' words for status: what "Every chat" and "Idle compaction" do now, and Claude Code's own. */
 const prefsNote = (p: Prefs): string =>
   (p.everyChat ? ' Every chat: the warmer switches on in each chat (until 12h after its last message).' : '') +
+  (p.helperChat
+    ? helperHolds(p) ? ' Helper chats: this chat is a helper, so its warmer stays on until the helper is closed.' : ' Helper chats: off (this chat is a helper).'
+    : p.helperChats === false ? ' Helper chats: off.' : '') +
   (p.idleCompact
     ? ` Idle compaction on: a quiet chat of ${fmt(idleMinTokens)} tokens or more compacts 5 minutes before its cache lapses, unless the warmer keeps it.`
     : ' Idle compaction off: the mod never compacts a quiet chat.') +
@@ -1491,7 +1522,7 @@ const compactOf = (w: Warm, now: number): string => {
 const warmStatus = (w: Warm, now: number, p?: Prefs): string => {
   const opts = p ? prefsNote(p) : ''
   if (!w.on) return `${cacheStatus(w, now)} Warmer off.${lastOf(w, now)}${compactOf(w, now)}${opts}`
-  const end = w.auto
+  const end = w.helperAuto ? 'for this helper chat, until it is closed' : w.auto
     ? autoRested(w, now) ? 'for every chat, resting (12h since the last message)' : 'for every chat, until 12h after the last message'
     : w.until === null ? 'until switched off' : `until ${fmtClock(w.until)} (${fmtSpan(Math.max(0, w.until - now))} from now)`
   return `${cacheStatus(w, now)} Warmer on ${end}, ${fmtSpan(everyOf(w))}${w.everySet ? '' : ' (default)'} after each request or warm; next warm ${nextOf(w, now)}; ${w.count} sent.${lastOf(w, now)}${compactOf(w, now)}${opts}`
@@ -1518,13 +1549,13 @@ const panelStatus = (w: Warm, now: number, width = Infinity): string[] => {
   const due = compactDue(w, now)
   const compacts = due === null ? [] : [`compacts at ${fmtClock(Math.max(due, now))}`]
   if (!w.on) return wrapStatus([cache, 'warmer off', ...compacts], width)
-  const end = w.auto ? (autoRested(w, now) ? 'resting, 12h since the last message' : 'for every chat') : w.until === null ? 'until switched off' : `until ${fmtClock(w.until)}`
+  const end = w.helperAuto ? 'until the helper is closed' : w.auto ? (autoRested(w, now) ? 'resting, 12h since the last message' : 'for every chat') : w.until === null ? 'until switched off' : `until ${fmtClock(w.until)}`
   const parts = [cache, `warmer on ${end}`, `next warm ${nextOf(w, now)}`]
   if (w.last) parts.push(w.last.reason ? `last: ${w.last.reason}` : `${w.count} sent, last served ${fmt(w.last.read)}`)
   return wrapStatus(parts, width)
 }
 
-const WARM_HELP = '/status-line warm [on | off | now | forever | for 8h | until 07:30 | every 50m | every default | every-chat on|off | idle-compact on|off | skip-compact | status]'
+const WARM_HELP = '/status-line warm [on | off | now | forever | for 8h | until 07:30 | every 50m | every default | every-chat on|off | helpers on|off | idle-compact on|off | skip-compact | status]'
 
 /** `/status-line warm ...`: switch on or off, set the end or the interval, warm once now, or report. */
 const warmCommand = async ($: EngineInterface, args: string): Promise<string> => {
@@ -1535,9 +1566,9 @@ const warmCommand = async ($: EngineInterface, args: string): Promise<string> =>
   // Switching on never invents a request time: with none seen, the warmer waits for the next message.
   // The person's own choice replaces what "Every chat" set; switching off keeps "Every chat" out of this chat.
   const on = (until: number | null) =>
-    update($, warm, w => ({ ...w, on: true, until, retryAt: null, count: w.on ? w.count : 0, auto: false, optedOut: false }))
+    update($, warm, w => ({ ...w, on: true, until, retryAt: null, count: w.on ? w.count : 0, auto: false, helperAuto: false, optedOut: false }))
   const off = async () =>
-    `Warmer off. ${cacheStatus(cur, now)}${debtNote(await update($, warm, w => ({ ...w, on: false, auto: false, optedOut: true })), now)}`
+    `Warmer off. ${cacheStatus(cur, now)}${debtNote(await update($, warm, w => ({ ...w, on: false, auto: false, helperAuto: false, optedOut: true })), now)}`
   const onOff = /^(on|off)$/i.exec(value)?.[1]?.toLowerCase()
   switch (verb.toLowerCase()) {
     case '':
@@ -1558,6 +1589,15 @@ const warmCommand = async ($: EngineInterface, args: string): Promise<string> =>
       return onOff === 'on'
         ? `Every chat: on. Each chat's warmer switches on by itself and warms until 12h after its last message; switching it off in a chat keeps it off there. ${warmStatus(await read($, warm), now)}`
         : 'Every chat: off. Warmers it switched on are off; ones you switched on yourself stay as they are.'
+    }
+    case 'helpers': {
+      if (!onOff) return 'Usage: /status-line warm helpers on | off.'
+      await $.store.set('warmHelperChats', onOff === 'on')
+      if (onOff === 'on') await update($, warm, w => (w.on ? w : { ...w, optedOut: false, stoppedAt: null }))
+      await loadPrefs($)
+      return onOff === 'on'
+        ? `Helper chats: on. A helper chat (started by herdr-delegate) keeps its warmer on until the helper is closed. ${warmStatus(await read($, warm), now)}`
+        : 'Helper chats: off. Helper chats warm only as Every chat or their own switch says.'
     }
     case 'idle-compact': {
       if (!onOff) return 'Usage: /status-line warm idle-compact on | off.'
@@ -1609,7 +1649,7 @@ const warmCommand = async ($: EngineInterface, args: string): Promise<string> =>
     case 'status':
       return warmStatus(await read($, warm), now, await read($, prefs))
     case 'help':
-      return `Cache warmer: ${WARM_HELP}. The 🔥 button switches it on for ${fmtSpan(CONFIG.warm.defaultForMs)} or off; ⓘ opens its options. every-chat: each chat's warmer switches on by itself (until 12h after its last message). idle-compact (off by default): the mod compacts a quiet chat of ${fmt(idleMinTokens)} tokens or more 5 minutes before its cache lapses, in place of Claude Code's idle compaction.`
+      return `Cache warmer: ${WARM_HELP}. The 🔥 button switches it on for ${fmtSpan(CONFIG.warm.defaultForMs)} or off; ⓘ opens its options. every-chat: each chat's warmer switches on by itself (until 12h after its last message). helpers (on by default): a helper chat started by herdr-delegate warms until the helper is closed. idle-compact (off by default): the mod compacts a quiet chat of ${fmt(idleMinTokens)} tokens or more 5 minutes before its cache lapses, in place of Claude Code's idle compaction.`
     default:
       return `Usage: ${WARM_HELP}.`
   }
@@ -2048,6 +2088,9 @@ export const register: Register = on => {
           {label('w-l7', 'Every chat')}
           {choice('w-auto-off', 'Off', 'every-chat off', !p.everyChat)}
           {choice('w-auto-on', 'On', 'every-chat on', p.everyChat)}
+          {label('w-l10', ' Helper chats')}
+          {choice('w-help-off', 'Off', 'helpers off', p.helperChats === false)}
+          {choice('w-help-on', 'On', 'helpers on', p.helperChats !== false)}
           {label('w-l8', ' Idle compaction')}
           {choice('w-idle-off', 'Off', 'idle-compact off', !p.idleCompact)}
           {choice('w-idle-on', 'On', 'idle-compact on', p.idleCompact)}

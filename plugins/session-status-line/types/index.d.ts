@@ -114,7 +114,12 @@ export type Warm = {
   owesCompact?: boolean
   /** Switched on by the "Every chat" option, not by the person: it stops warming 12 h after the last message. */
   auto?: boolean
-  /** The person switched the warmer off in this chat: "Every chat" leaves it off. */
+  /**
+   * Switched on by the "Helper chats" option in a helper chat (MODEL_ROUTER_HELPER set by herdr-delegate): it
+   * never rests and warms until the helper is closed. Absent before 0.16.0.
+   */
+  helperAuto?: boolean
+  /** The person switched the warmer off in this chat: "Every chat" and "Helper chats" leave it off. */
   optedOut?: boolean
   /** When the warmer last switched itself off (an error, a lapse): "Every chat" waits for the next message. */
   stoppedAt?: number | null
@@ -126,6 +131,10 @@ export type Prefs = {
   everyChat: boolean
   /** The mod compacts a quiet chat before its cache lapses, in place of Claude Code's idle compaction. */
   idleCompact: boolean
+  /** Helper chats' warmers are on until the helper is closed (absent: true, the default). */
+  helperChats?: boolean
+  /** This chat is a helper started by herdr-delegate for a lead (MODEL_ROUTER_HELPER set). */
+  helperChat?: boolean
   /** Claude Code's own `idleCompaction` setting is on (absent: true): it compacts whatever the mod says. */
   ccIdle?: boolean
 }
