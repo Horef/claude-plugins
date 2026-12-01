@@ -1494,6 +1494,46 @@ def main() -> int:
         expect("share the number 53" in p.stdout and "share the number 52" not in p.stdout,
                "O44: number_prefix_exempt with a file glob exempts one number, not the folder", p)
 
+    with tempfile.TemporaryDirectory() as tmp:  # one newline-preserving masker: line numbers stay true below a generated index
+        root = Path(tmp)
+        fixture(root, {})
+        docmap(root, "update")  # adds the generated index above the entries
+        lines = (root / "docs/DECISIONS.md").read_text(encoding="utf-8").splitlines()
+        d2 = next(i for i, ln in enumerate(lines, 1) if ln.startswith("## D2."))
+        p = docmap(root, "get", "D2")
+        expect(f"--- docs/DECISIONS.md:{d2}\n" in p.stdout, f"get D2 reports the true line {d2} below the generated index", p)
+        p = docmap(root, "find", "pure", "core")
+        expect(f"docs/DECISIONS.md:{d2}  " in p.stdout, f"find reports the true line {d2} below the generated index", p)
+
+    with tempfile.TemporaryDirectory() as tmp:  # a multi-line fence (``` or ~~~) before a lifecycle finding keeps its line number
+        root = Path(tmp)
+        fixture(root, {
+            "docs/DECISIONS.md": "# Decision log\nDecisions.\n\n## D1. Old (2026-10-30; status: superseded by D2)\n- **Decision:** a.\n\n"
+                                 "## D2. New (2026-10-30; status: accepted)\n- **Decision:** b.\n",
+            "docs/live.md": "Status: current (verified 2999-01-01)\n\n```\nD1 inside a fence\nsecond line\n```\n\n~~~text\nD1 inside a tilde fence\n~~~\n\n"
+                            "Cites D1 here.\n"})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("docs/live.md:12: cites D1, superseded by D2" in p.stdout and "live.md:4:" not in p.stdout and "live.md:9:" not in p.stdout,
+               "lifecycle: line numbers survive multi-line ``` and ~~~ fences, and fenced ids are not reported", p)
+
+    with tempfile.TemporaryDirectory() as tmp:  # rotate leaves link examples inside code fences alone
+        root = Path(tmp)
+        fixture(root, {"docs/WORKLOG.md": "# Work log\n\n## 2026-09-30 - old\nSee [a](../AGENTS.md).\n\n```\n[example](../AGENTS.md)\n```\n\n## 2026-10-30 - new\nNew.\n"})
+        docmap(root, "rotate")
+        rotated = root / "docs/worklog/2026-09.md"
+        text = rotated.read_text(encoding="utf-8") if rotated.exists() else ""
+        expect("[example](../AGENTS.md)" in text and "[a](../AGENTS.md)" not in text,
+               "rotate rewrites a moved entry's relative links but not the examples in its code fences", None)
+
+    with tempfile.TemporaryDirectory() as tmp:  # a misspelled [tool.docmap] key warns (never errors)
+        root = Path(tmp)
+        fixture(root, {"docmap.toml": 'workflow_dir = "docs/wf"\nlifecycle_strict = false\n'})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 0 and "unknown config key" in p.stdout and "workflow_dir" in p.stdout and "lifecycle_strict" not in p.stdout,
+               "check warns about an unknown config key (a typo) and still passes", p)
+
     dv = re.search(r'^DOCMAP_VERSION = "([\d.]+)"', DOCMAP.read_text(encoding="utf-8"), re.M).group(1)
     pv = json.loads((SKILL_DIR.parents[1] / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
     expect(dv == pv, f"DOCMAP_VERSION {dv} equals plugin.json's version {pv} (O35: bump both in every release)")
