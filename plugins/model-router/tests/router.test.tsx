@@ -7076,3 +7076,31 @@ test('0.47.1 a narrow pane: the plan head buttons wrap among themselves, so a lo
   const root = (await pane.find({ type: 'Box', key: 'section:plan' } as never)) as Node
   expect(crampedRows(root, 46)).toEqual([])
 })
+
+test('after /clear (no session.start, only Claude Code\'s SessionStart with source clear) the helper config is read again; a compaction reads nothing', async ($, on) => {
+  const files = new Map<string, string>()
+  const world = helperWorld(on, files)
+  await boot($, on, [HELPERS_ON], [], files, () => {
+    world.setup()
+    on('classic.SessionStart', () => ({}))
+  })
+  const before = world.argsOf('config').length
+  expect(before).toBeGreaterThanOrEqual(1)
+  await $.classic.SessionStart({ source: 'clear' } as never)
+  expect(world.argsOf('config').length).toBe(before + 1)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await openSettings(pane)
+  expect(await pane.find(text(/hc not found/))).toBeFalsy()
+  expect(await pane.find(text(/Direct mode not available/))).toBeFalsy()
+  // a compaction keeps the conversation: nothing to begin again
+  await $.classic.SessionStart({ source: 'compact' } as never)
+  expect(world.argsOf('config').length).toBe(before + 1)
+})
+
+test('with helpers on the helper rule sends steps with waits past the 5-minute subagent cache to a helper', async ($, on) => {
+  const { rows } = await boot($, on, [['settings', { helpers: { enabled: true } }]])
+  await $.turn.start({ text: 'first', turnId: 't0' })
+  const rules = lastRow(rows)
+  expect(rules).toContain('may wait more than ~5 minutes at a time')
+  expect(rules).toContain("subagent's prompt cache lives 5 minutes")
+})

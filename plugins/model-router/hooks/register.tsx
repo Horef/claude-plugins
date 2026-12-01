@@ -3119,7 +3119,7 @@ const helperRule = (set: Settings, script?: string) => {
   const use =
     h.use === 'all'
       ? 'Use it for every self-contained step that would otherwise be "agent".'
-      : 'Use it for long self-contained steps (research, code to a spec, sweeps, anything over ~15 tool calls); shorter self-contained steps stay "agent".'
+      : 'Use it for long self-contained steps (research, code to a spec, sweeps, anything over ~15 tool calls) and for any step that may wait more than ~5 minutes at a time (a long test run or eval, a job): a subagent\'s prompt cache lives 5 minutes, so after each such wait it pays for its whole context again, while a helper keeps its own cache. Shorter self-contained steps stay "agent".'
   const orders = TIER_ORDER.map(t => `${t}: ${helperList(set, t).join(',') || 'none installed'}`).join('; ')
   const fallback = `If no helper is usable, call ${PLAN_TOOL} with start: [{id, fallback: "<short reason>"}] (e.g. "no Herdr terminal", "picker found nothing", "out of quota"), then run the step as "agent" with the Agent tool, its description starting with "[<step id>]", and say so.`
   if (helperMode() === 'direct') {
@@ -5884,62 +5884,89 @@ async function updateCommand($: EngineInterface, sub: string): Promise<string> {
   ].join('\n')
 }
 
+/**
+ * What a chat starts with: its state, the project's plans, the helper config and the plan tool. Run at session.start and
+ * again after a swap that starts or resumes another conversation in this process (/clear, /resume, a fork), which
+ * raises no session.start yet gives the chat a new session's state (0.47.2: after /clear, Settings said hc and direct
+ * mode were missing, read from an empty helper config). `swapped` leaves out what belongs to the process, not the chat.
+ */
+async function beginChat($: EngineInterface, e: { cwd?: string; sessionId?: unknown; surface?: string | null }, swapped: boolean) {
+  jobTimer?.cancel()
+  jobTimer = undefined
+  leadBusy = false
+  loading = undefined
+  loggedHealth = ''
+  accountTagCache = undefined
+  helperChat = await isHelperChat($)
+  if (!swapped) surfaceNow = e.surface ?? undefined
+  await ready($)
+  await logEvent($, swapped ? 'swap' : 'start', { version: VERSION, surface: surfaceNow, model: (await read($, main)).model })
+  await pruneLogs($)
+  await startState($, e as { cwd?: string; sessionId?: unknown })
+  projectInfo.key = ''
+  projectInfo.root = ''
+  await resolveProject($, e.cwd)
+  await discoverProjectPlans($)
+  // The kinds the rules list are those of the history now, so the rules stay the same all chat.
+  const kinds = kindsOf(await read($, history))
+  await update($, ruleKinds, () => kinds)
+  // A reload mid-plan starts this chat's count from the plan's own, so the views agree.
+  const plan = await read($, steps)
+  if ((await read($, chatTotals)).agentCost === 0 && plan.some(x => x.cost > 0)) {
+    await update($, chatTotals, t => ({
+      ...t,
+      agentCost: plan.reduce((n, x) => n + x.cost, 0),
+      mainEquivalent: plan.reduce((n, x) => n + x.mainCost, 0),
+      steps: plan.filter(x => x.where === 'agent' && x.status === 'done').length,
+    }))
+  }
+  // Likewise the helper steps already finished in the plan.
+  const moved = helperTotalsOf(plan)
+  const chat = await read($, chatTotals)
+  if (chat.helper.steps === 0 && chat.helper.usage.length === 0 && (moved.steps > 0 || moved.usage.length > 0)) {
+    await update($, chatTotals, t => ({ ...t, helper: moved }))
+  }
+  if (!swapped) await $.command.register({ name: 'router', description: 'Show the model-router pane; help: first steps; report: write a diagnostics report; update [dismiss]: check for a newer version; jobs: cluster job checks; plans: saved plans' })
+  setHelperConfig(undefined)
+  planToolHelpers = undefined
+  modelsBackground = false
+  await update($, modelFeedback, () => ({}))
+  await loadModelNotes($)
+  await loadHelperConfig($)
+  await modelsStartup($)
+  await registerPlanTool($)
+  // The plan and settings are loaded: watch its jobs again while the chat is idle (the timer was cancelled above).
+  await watchJobs($).catch(() => undefined)
+  await refreshStatus($)
+  if (swapped) return
+  if ((await read($, settings)).openPane) void $.ui.open({ id: PANE, title: 'Model router' })
+  await startUpdates($)
+  void backgroundCheck($)
+
+}
+
 export const register: Register = (on, options) => {
   composeHooksOn = options?.composeHooks !== false
   composeLooked = false
   on('session.start', async ($, e, next) => {
-    jobTimer?.cancel()
-    jobTimer = undefined
-    leadBusy = false
-    loading = undefined
-    loggedHealth = ''
-    accountTagCache = undefined
-    helperChat = await isHelperChat($)
-    surfaceNow = e.surface ?? undefined
-    await ready($)
-    await logEvent($, 'start', { version: VERSION, surface: surfaceNow, model: (await read($, main)).model })
-    await pruneLogs($)
-    await startState($, e as { cwd?: string; sessionId?: unknown })
-    projectInfo.key = ''
-    projectInfo.root = ''
-    await resolveProject($, (e as { cwd?: string }).cwd)
-    await discoverProjectPlans($)
-    // The kinds the rules list are those of the history now, so the rules stay the same all chat.
-    const kinds = kindsOf(await read($, history))
-    await update($, ruleKinds, () => kinds)
-    // A reload mid-plan starts this chat's count from the plan's own, so the views agree.
-    const plan = await read($, steps)
-    if ((await read($, chatTotals)).agentCost === 0 && plan.some(x => x.cost > 0)) {
-      await update($, chatTotals, t => ({
-        ...t,
-        agentCost: plan.reduce((n, x) => n + x.cost, 0),
-        mainEquivalent: plan.reduce((n, x) => n + x.mainCost, 0),
-        steps: plan.filter(x => x.where === 'agent' && x.status === 'done').length,
-      }))
-    }
-    // Likewise the helper steps already finished in the plan.
-    const moved = helperTotalsOf(plan)
-    const chat = await read($, chatTotals)
-    if (chat.helper.steps === 0 && chat.helper.usage.length === 0 && (moved.steps > 0 || moved.usage.length > 0)) {
-      await update($, chatTotals, t => ({ ...t, helper: moved }))
-    }
-    await $.command.register({ name: 'router', description: 'Show the model-router pane; help: first steps; report: write a diagnostics report; update [dismiss]: check for a newer version; jobs: cluster job checks; plans: saved plans' })
-    setHelperConfig(undefined)
-    planToolHelpers = undefined
-    modelsBackground = false
-    await update($, modelFeedback, () => ({}))
-    await loadModelNotes($)
-    await loadHelperConfig($)
-    await modelsStartup($)
-    await registerPlanTool($)
-    // The plan and settings are loaded: watch its jobs again while the chat is idle (the timer was cancelled above).
-    await watchJobs($).catch(() => undefined)
-    await refreshStatus($)
-    if ((await read($, settings)).openPane) void $.ui.open({ id: PANE, title: 'Model router' })
-    await startUpdates($)
-    void backgroundCheck($)
+    await beginChat($, e as never, false)
 
     return next(e)
+  })
+
+  // A new conversation in this process (/clear, /resume, a fork) has a new session's state but raises no session.start:
+  // Claude Code's own SessionStart hook says so (source clear, resume or fork); begin the chat again once it is bound.
+  on('classic.SessionStart', async ($, e, next) => {
+    const r = await next(e)
+    if ((e.source === 'clear' || e.source === 'resume' || e.source === 'fork') && !e.agent_id) {
+      try {
+        await beginChat($, { cwd: e.cwd || state.cwd || undefined, sessionId: e.session_id, surface: surfaceNow }, true)
+      } catch (err) {
+        await fault($, 'session-swap', err)
+      }
+    }
+
+    return r
   })
 
   on('command.run', { command: 'router' }, async ($, e) => {
