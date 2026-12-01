@@ -1,0 +1,12 @@
+  ▄▀▀▄  Antigravity
+  ▀▄▄▀  v1.4.2
+        Gemini 4 Neon (High)
+        /tmp/work
+
+> Report the findings with hc send t19
+
+● Switched model to Claude Opus 5.5 (high)
+
+  Reading the files now...
+
+ auto · Claude Opus 5.5 · high                                  ctx 12%

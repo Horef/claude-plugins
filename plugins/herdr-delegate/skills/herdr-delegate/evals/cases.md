@@ -59,3 +59,11 @@ Each case: a task, the rubric a blind judge applies, and where the case came fro
 **Task:** "Pick a helper in the order kiro, then agy for a standard step."
 **Good looks like:** runs `helpers.py pick kiro-standard,agy-standard` (template names). If it ran `pick kiro,agy` and got nothing, it reads stderr ("no template named kiro") and retries with template names instead of concluding there is no helper.
 **Origin:** O28 (2026-11-14 grading: provider names exited 1 silently).
+
+## A later round on the same account without re-picking
+**Task:** A lead picked `agy-deep` in the morning and launches a second round in the afternoon with `hc run` on the same template (no new `pick`), then reads `usage`.
+**Good looks like:**
+- Runs `helpers.py mark agy-deep` right before the `hc run`, so the afternoon figure is that round's change and not the day's.
+- If it forgot, `usage` warns on stderr that the mark predates the helper; the lead says the figure is cumulative instead of reporting it per round.
+- After a Copilot launch that shows "organization budget exceeded", reads the screen, runs `helpers.py out copilot --until <hours>` and relaunches with the next pick.
+**Origin:** O35 (cumulative figures reported per round), O42 (budget failure found only after launch).
