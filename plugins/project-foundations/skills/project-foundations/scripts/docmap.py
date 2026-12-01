@@ -16,6 +16,15 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
   python tools/docmap.py map [PATH] [--budget TOKENS]
                                        ranked repo map: the most-referenced symbols with signatures, within the budget
                                        (default 2000 tokens). calls/deps/map read Python only.
+  python tools/docmap.py field NAME [PATH] [--writes|--reads] [--limit N]
+                                       every write and read of an attribute or dict key NAME (dotted: training.lr) in the
+                                       Python code, with the enclosing function, plus where JSON/TOML configs define it;
+                                       alias: key. obj.name() is a method call, counted apart (see calls)
+  python tools/docmap.py why TARGET [--limit N]
+                                       why a function, Class.method, file or PATH:START-END exists: the commits that touched
+                                       those lines (git log -L), the D/R ids they cite with titles, ledger entries naming it
+  python tools/docmap.py tests-for PATH...
+                                       the test files that import PATH, directly or through other modules
   python tools/docmap.py get ID...     print only these entries: D12 (DECISIONS), R5 (RESULTS), or a WORKLOG date
   python tools/docmap.py find WORDS    doc entries (decisions, results, worklog, docs) containing all the words;
                                        live docs first, retired docs, kept records and the archive last
@@ -1875,7 +1884,8 @@ class Graph:
     """Definitions, resolved references and import edges of the repository's Python modules, built once per run.
 
     A reference is resolved through the module's imports (re-exports followed), `self`/`cls` in methods (base classes
-    in the repo followed) and `x = Class(...)` in the same function. Anything else is kept by name only, never guessed."""
+    in the repo followed), `x = Class(...)` in the same function and `self.x.method()` where __init__ sets
+    `self.x = Class(...)`. Anything else is kept by name only, never guessed."""
 
     def __init__(self, mods: dict[str, Module]):
         self.mods = mods
@@ -1891,6 +1901,7 @@ class Graph:
                 self._collect(m.tree.body, m.name, "", None)
         self.bases = {k: [b for b in (self._resolve_static(d.mod, x) for x in d.node.bases) if b in self.defs]
                       for k, d in self.defs.items() if d.kind == "class"}
+        self.attr_types = {k: self._init_attrs(d) for k, d in self.defs.items() if d.kind == "class"}
         for m in mods.values():
             if m.tree is not None:
                 self._scan(m.name, m.name, m.tree, None)
@@ -1964,6 +1975,36 @@ class Graph:
                     return k
         return None
 
+    def _init_attrs(self, cls: Def) -> dict[str, str]:
+        """{attribute: repo class} for `self.attr = RepoClass(...)` (also annotated) in the class's __init__."""
+        init = next((n for n in cls.node.body if isinstance(n, FUNC) and n.name == "__init__"), None)
+        out = {}
+        for n in statements(init.body) if init else ():
+            if isinstance(n, ast.Assign):
+                targets, value = n.targets, n.value
+            elif isinstance(n, ast.AnnAssign) and n.value is not None:
+                targets, value = [n.target], n.value
+            else:
+                continue
+            k = self._resolve_static(cls.mod, value.func) if isinstance(value, ast.Call) else None
+            if k and self.defs[k].kind == "class":
+                for t in targets:
+                    if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self":
+                        out[t.attr] = k
+        return out
+
+    def attr_class(self, cls_key: str, attr: str, seen=None) -> str | None:
+        """The repo class `self.attr` holds in `cls_key` or its repo base classes, when __init__ sets it to RepoClass(...)."""
+        if attr in self.attr_types.get(cls_key, {}):
+            return self.attr_types[cls_key][attr]
+        seen = seen or {cls_key}
+        for b in self.bases.get(cls_key, []):
+            if b not in seen:
+                seen.add(b)
+                if k := self.attr_class(b, attr, seen):
+                    return k
+        return None
+
     def _resolve_static(self, mod, expr):
         parts = dotted_parts(expr)
         if not parts or parts[0] not in self.scope.get(mod, {}):
@@ -2031,6 +2072,9 @@ class Graph:
         first, target = parts[0], None
         if first in ("self", "cls") and cls and first in local and len(parts) == 2:
             target = self.method(cls, parts[1])
+        elif first == "self" and cls and first in local and len(parts) == 3:  # self.repo.fetch(): self.repo = Repo() in __init__
+            held = self.attr_class(cls, parts[1])
+            target = self.method(held, parts[2]) if held else None
         elif first in here and first not in local:
             target = here[first] if len(parts) == 1 else self.method(here[first], parts[1]) if len(parts) == 2 else None
         elif first in types and len(parts) == 2:
@@ -3203,7 +3247,303 @@ def cmd_next(args):
     print(f"{nxt:0{width}d}" if width else str(nxt))
 
 
-COMMANDS = {"update": cmd_update, "check": cmd_check, "where": cmd_where, "show": cmd_show, "uses": cmd_uses, "rotate": cmd_rotate, "runs": cmd_runs,
+# ---------------------------------------------------------------- navigation: field, tests-for, why
+def parse_flags(args: list[str], usage: str, valued: tuple = (), bools: tuple = ()):
+    """(positional words, {flag: value or True}); anything else that starts with -- exits with the usage line."""
+    pos, opts, i = [], {}, 0
+    while i < len(args):
+        a = args[i]
+        if a in valued:
+            i += 1
+            if i >= len(args):
+                sys.exit(usage)
+            opts[a] = args[i]
+        elif a in bools:
+            opts[a] = True
+        elif a.startswith("--"):
+            sys.exit(usage)
+        else:
+            pos.append(a)
+        i += 1
+    return pos, opts
+
+
+def limit_opt(opts: dict, default: int, usage: str) -> int:
+    try:
+        n = int(opts.get("--limit", default))
+    except ValueError:
+        sys.exit(usage)
+    if n < 1:
+        sys.exit(usage)
+    return n
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def is_test_file(path: str) -> bool:
+    p = Path(path)
+    return p.name != "conftest.py" and (p.name.startswith("test_") or p.stem.endswith("_test") or any(x in ("tests", "test") for x in p.parts[:-1]))
+
+
+def cmd_tests_for(args):
+    """The test files that import PATH, directly or through other modules: what to run after editing it."""
+    usage = "usage: docmap.py tests-for PATH..."
+    if not args or any(a.startswith("--") for a in args):
+        sys.exit(usage)
+    mods = analyse(tracked_files())
+    imp = importers(mods)
+    starts = []
+    for a in args:
+        m = find_module(a, mods)
+        if not m:
+            sys.exit(f"{a}: not a Python module in the repository")
+        starts.append(m.name)
+    parent = {n: None for n in starts}   # breadth first, so the shortest import chain wins
+    queue = list(starts)
+    for cur in queue:
+        for src in sorted(imp.get(cur, ())):
+            if src not in parent:
+                parent[src] = cur
+                queue.append(src)
+    hits = []
+    for n in parent:
+        if not is_test_file(mods[n].path):
+            continue
+        via, c = [], parent[n]
+        while c is not None and parent[c] is not None:
+            via.append(mods[c].path)
+            c = parent[c]
+        hits.append((len(via), mods[n].path, via))
+    hits.sort()
+    print(f"tests for {', '.join(mods[n].path for n in starts)}: {plural(len(hits), 'test file')}")
+    for _hops, path, via in hits[:20]:
+        print(f"  {path}" + (f"  (via {' -> '.join(via)})" if via else ""))
+    if len(hits) > 20:
+        print(f"  ... +{len(hits) - 20} more")
+    if not hits:
+        print("  none imports it, directly or through other modules (tests that reach it by path, subprocess or config are not seen)")
+
+
+def field_chain(n) -> list:
+    """The keys leading to an expression, root name left out: obj.a["b"].get("c") -> ["a", "b", "c"]; None marks a key that is not a literal."""
+    if isinstance(n, ast.Attribute):
+        return field_chain(n.value) + [n.attr]
+    if isinstance(n, ast.Subscript):
+        k = n.slice
+        return field_chain(n.value) + [str(k.value) if isinstance(k, ast.Constant) and isinstance(k.value, (str, int)) else None]
+    if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "setdefault", "pop") \
+            and n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str):
+        return field_chain(n.func.value) + [n.args[0].value]
+    return []
+
+
+def field_sites(m: Module, parts: list[str]):
+    """Yield (kind, line, owner label, source line) for reads and writes of the attribute or key path `parts` in one module.
+    kind: write (store/del, class-body definition, dict literal key, setdefault/pop/setattr), read (load, .get, `in`, getattr/hasattr)
+    or call (obj.name(...): a method, not a field)."""
+    k = len(parts)
+    lines = (ROOT / m.path).read_text(encoding="utf-8", errors="replace").splitlines()
+
+    def hit(chain):
+        return len(chain) >= k and None not in chain[-k:] and chain[-k:] == parts
+
+    def site(kind, node, qual, in_class):
+        label = "module level" if not qual else (f"class {qual}" if in_class else f"in {qual}")
+        return kind, node.lineno, label, (lines[node.lineno - 1].strip() if node.lineno <= len(lines) else "")[:100]
+
+    callee, prefix, out = set(), {}, []
+    stack = [(m.tree, "", False)]
+    while stack:
+        n, qual, in_class = stack.pop()
+        t = type(n)
+        child_qual, child_class = qual, False
+        if t in DEFS:
+            child_qual, child_class = f"{qual}.{n.name}" if qual else n.name, t is ast.ClassDef
+        elif in_class and t in (ast.AnnAssign, ast.Assign):
+            for tg in [n.target] if t is ast.AnnAssign else n.targets:
+                if isinstance(tg, ast.Name) and hit([tg.id]):
+                    out.append(site("write", n, qual, True))
+        if t is ast.Call:
+            callee.add(id(n.func))
+            f = n.func
+            if isinstance(f, ast.Attribute) and f.attr in ("get", "setdefault", "pop") and hit(field_chain(n)):
+                out.append(site("read" if f.attr == "get" else "write", n, qual, in_class))
+            elif isinstance(f, ast.Name) and f.id in ("getattr", "hasattr", "setattr") and len(n.args) >= 2 \
+                    and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str) \
+                    and hit(field_chain(n.args[0]) + [n.args[1].value]):
+                out.append(site("write" if f.id == "setattr" else "read", n, qual, in_class))
+        elif t in (ast.Attribute, ast.Subscript):
+            if hit(field_chain(n)):
+                if id(n) in callee:
+                    out.append(site("call", n, qual, in_class))
+                else:
+                    out.append(site("write" if isinstance(n.ctx, (ast.Store, ast.Del)) else "read", n, qual, in_class))
+        elif t is ast.Compare and isinstance(n.left, ast.Constant) and isinstance(n.left.value, str) \
+                and isinstance(n.ops[0], (ast.In, ast.NotIn)) and hit(field_chain(n.comparators[0]) + [n.left.value]):
+            out.append(site("read", n, qual, in_class))
+        elif t is ast.Dict:
+            base = prefix.get(id(n), [])
+            for key, val in zip(n.keys, n.values):
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    if hit(base + [key.value]):
+                        out.append(site("write", key, qual, in_class))
+                    if isinstance(val, ast.Dict):
+                        prefix[id(val)] = base + [key.value]
+        for c in ast.iter_child_nodes(n):
+            stack.append((c, child_qual, child_class))
+    return out
+
+
+def config_hits(files: list[str], parts: list[str], scope: str):
+    """(file, dotted path, value) for keys in tracked JSON/TOML files whose path ends with `parts`."""
+    import json
+    k, found = len(parts), []
+
+    def walk(v, path, f):
+        if isinstance(v, dict):
+            for key, val in v.items():
+                if [*path, str(key)][-k:] == parts:
+                    found.append((f, ".".join([*path, str(key)]), json.dumps(val, default=str)[:40]))
+                walk(val, [*path, str(key)], f)
+        elif isinstance(v, list):
+            for item in v[:200]:
+                walk(item, path, f)
+
+    for f in files:
+        if f.endswith((".json", ".toml")) and (not scope or under(f, scope)) and (ROOT / f).stat().st_size < 300_000:
+            data, err = load_structured(f)
+            if err is None:
+                walk(data, [], f)
+    return found
+
+
+def cmd_field(args):
+    """Every read and write of an attribute or dict key NAME (a.b: a dotted path) in the Python code, split into WRITES and READS."""
+    usage = "usage: docmap.py field NAME [PATH] [--writes | --reads] [--limit N]  (alias: key; NAME may be dotted: training.lr)"
+    pos, opts = parse_flags(args, usage, valued=("--limit",), bools=("--writes", "--reads"))
+    if not pos or len(pos) > 2:
+        sys.exit(usage)
+    parts = [x for x in pos[0].split(".") if x]
+    if not parts:
+        sys.exit(usage)
+    scope = (pos[1] if len(pos) > 1 else "").removeprefix("./").rstrip("/")
+    want_w, want_r = opts.get("--writes", False), opts.get("--reads", False)
+    both = not (want_w or want_r) or (want_w and want_r)
+    files = tracked_files()
+    sites = {"write": [], "read": [], "call": []}
+    for m in scope_mods(analyse(files), scope).values():
+        if m.tree is not None:
+            for kind, line, label, text in field_sites(m, parts):
+                sites[kind].append((m.path, line, label, text))
+    cfgs = config_hits(files, parts, scope) if both else []
+    caps = {"write": limit_opt(opts, 30 if both else 100, usage), "read": limit_opt(opts, 50 if both else 100, usage),
+            "config": limit_opt(opts, 10, usage)}
+    for v in sites.values():
+        v[:] = sorted(set(v))
+    nw, nr, nc = len(sites["write"]), len(sites["read"]), len(sites["call"])
+    head = f"field {pos[0]!r}: {plural(nw, 'write')}, {plural(nr, 'read')}"
+    if nc:
+        head += f" (+{plural(nc, 'method call')}; see `python {self_cmd()} calls`)"
+    print(head + (f", {len(cfgs)} config {'entry' if len(cfgs) == 1 else 'entries'}" if cfgs else ""))
+
+    def bucket(title, rows, cap, fmt):
+        print(f"{title}:")
+        for r in rows[:cap]:
+            print(fmt(r))
+        if len(rows) > cap:
+            print(f"  ... +{len(rows) - cap} more (narrow with PATH, --writes or --reads, or raise --limit)")
+
+    if sites["write"] and (want_w or both):
+        bucket("WRITES", sites["write"], caps["write"], lambda r: f"  {r[0]}:{r[1]}  {r[2]}  {r[3]}")
+    if sites["read"] and (want_r or both):
+        bucket("READS", sites["read"], caps["read"], lambda r: f"  {r[0]}:{r[1]}  {r[2]}  {r[3]}")
+    if cfgs:
+        bucket("CONFIGS", sorted(cfgs), caps["config"], lambda r: f"  {r[0]}  {r[1]} = {r[2]}")
+
+
+def ledger_entries() -> list[tuple[str, str, int, str, str, str | None]]:
+    """(label, file, line, title, text, superseded by) for every entry of the configured indexes; results are labelled R<n>."""
+    gone = superseded_ids()
+    out = []
+    for ix in CFG["indexes"]:
+        if not (ROOT / ix["file"]).exists():
+            continue
+        pat = re.compile(ix["pattern"])
+        for ln, head, body in doc_entries(ix["file"]):
+            m = pat.match(body.splitlines()[0])
+            if not m:
+                continue
+            title = re.sub(r"\s*\([^()]*\)\s*$", "", (m.group(2) if m.lastindex and m.lastindex >= 2 else head).strip())
+            label = f"R{m.group(1)}" if "ids" not in ix and "RESULTS" in ix["file"] else m.group(1)
+            out.append((label, ix["file"], ln, title, body, gone.get(m.group(1))))
+    return out
+
+
+def cmd_why(args):
+    """Why a symbol, file or line range exists: the commits that touched exactly those lines (git log -L), the decisions and
+    results those commits cite, and ledger entries that mention it without being cited."""
+    usage = "usage: docmap.py why TARGET [--limit N]  (TARGET: a function, Class.method, path.py:name, a file, or path:START-END)"
+    pos, opts = parse_flags(args, usage, valued=("--limit",))
+    if len(pos) != 1:
+        sys.exit(usage)
+    limit, target = limit_opt(opts, 8, usage), pos[0].removeprefix("./")
+    path, span, label, symbol = None, None, None, None
+    if (m := re.fullmatch(r"(.+?):(\d+)(?:-(\d+))?", target)) and (ROOT / m.group(1)).is_file():
+        path, a = m.group(1), int(m.group(2))
+        span = (a, max(a, int(m.group(3) or a)))
+        label = f"{path}:{span[0]}-{span[1]}"
+    elif (ROOT / target).is_file():
+        path, label = target, f"{target}  (whole file)"
+    else:
+        g = Graph(analyse(tracked_files()))
+        found = find_defs(g, target)
+        if not found:
+            sys.exit(f"why: {target!r} is not a file, a PATH:START-END range or a Python definition in the repository")
+        if len(found) > 1:
+            print(f"{len(found)} definitions match {target!r}; qualify it (module.name, Class.method or path.py:name):")
+            for d in found[:10]:
+                print(f"  {d.key}  {g.mods[d.mod].path}:{d.line}")
+            return
+        d = found[0]
+        path, span, symbol = g.mods[d.mod].path, (d.line, d.end), d.qual.split(".")[-1]
+        label = f"{path}:{d.line}-{d.end}  {d.sig}"
+    print(label)
+    fmt = "--date=short", "--format=%h%x1f%ad%x1f%s%x1f%b%x1e"
+    r = git_run("log", "-s", "--no-merges", "-n", str(limit + 1), *fmt, "-L", f"{span[0]},{span[1]}:{path}") if span else None
+    if r is None or r.returncode != 0 or not r.stdout.strip():  # a file, an untracked or unreadable span: the file's own history
+        r = git_run("log", "-s", "--no-merges", "-n", str(limit + 1), *fmt, "--", path)
+    commits = [c.strip("\n").split("\x1f") for c in (r.stdout.split("\x1e") if r is not None and r.returncode == 0 else []) if c.strip()]
+    ledger = ledger_entries()
+    by_label = {e[0]: e for e in ledger}
+    cited = set()
+    what = "this span" if span else "this file"
+    if commits:
+        print(f"Commits touching {what} ({min(len(commits), limit)} shown" + ("; more in git log" if len(commits) > limit else "") + "):")
+    else:
+        print("No commits found for it (untracked or new?).")
+    for short, date, subject, *rest in commits[:limit]:
+        print(f"  {date}  {short}  {subject[:100]}")
+        for ident in dict.fromkeys(re.findall(r"\b[A-Z]{1,4}-?\d+[a-z]?\b", subject + "\n" + (rest[0] if rest else ""))):
+            if ident in by_label:
+                cited.add(ident)
+                e = by_label[ident]
+                print(f"{'':25}{ident}: {e[3][:90]}" + (f" (superseded by {e[5]})" if e[5] else ""))
+    needles = [re.compile(re.escape(path))]
+    if symbol and len(symbol) >= 5:   # a short name ("run", "step") would match every decision that uses the word
+        needles.append(re.compile(rf"(?<![\w.]){re.escape(symbol)}(?!\w)"))
+    more = [e for e in ledger if e[0] not in cited and any(n.search(e[4]) for n in needles)][-5:]
+    if more:
+        print(f"Ledgers mentioning {symbol + ' / ' if symbol else ''}{path} (not cited in commits):")
+        for lab, f, ln, title, _t, by in more:
+            print(f"  {lab}" + (f" (superseded by {by})" if by else "") + f": {title[:90]}  [{f}:{ln}]")
+    sh_ = git_run("rev-parse", "--is-shallow-repository")
+    if sh_ is not None and sh_.stdout.strip() == "true":
+        print("(shallow clone: history is incomplete; `git fetch --unshallow` for all of it)")
+
+
+COMMANDS = {"field": cmd_field, "why": cmd_why, "key": cmd_field, "tests-for": cmd_tests_for, "update": cmd_update, "check": cmd_check, "where": cmd_where, "show": cmd_show, "uses": cmd_uses, "rotate": cmd_rotate, "runs": cmd_runs,
             "calls": cmd_calls, "deps": cmd_deps, "map": cmd_map,
             "get": cmd_get, "find": cmd_find, "depends": cmd_depends, "stats": cmd_stats, "worklog": cmd_worklog,
             "local": cmd_local, "docs": cmd_docs, "ids": cmd_ids, "worktrees": cmd_worktrees, "archive": cmd_archive,
@@ -3212,6 +3552,6 @@ COMMANDS = {"update": cmd_update, "check": cmd_check, "where": cmd_where, "show"
 if __name__ == "__main__":
     import gc
     gc.disable()  # a short run that keeps every parsed tree: the cyclic collector only costs time (about 2x on parsing)
-    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or (sys.argv[1] in {"where", "show", "uses", "calls", "get", "find", "worklog"} and len(sys.argv) < 3):
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or (sys.argv[1] in {"where", "show", "uses", "calls", "get", "find", "worklog", "field", "key", "tests-for", "why"} and len(sys.argv) < 3):
         sys.exit(__doc__.replace("python tools/docmap.py", f"python {self_cmd()}"))
     COMMANDS[sys.argv[1]](sys.argv[2:])

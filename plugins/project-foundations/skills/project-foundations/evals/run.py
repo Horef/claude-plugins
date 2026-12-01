@@ -1803,6 +1803,142 @@ def a_misspelled_tool_docmap_key_warns_never():
                "check warns about an unknown config key (a typo) and still passes", p)
 
 
+FIELD_FILES = {
+    "f/__init__.py": '"""F."""\n',
+    "f/state.py": ('"""State."""\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass Trial:\n    valid: bool = True\n    score: float = 0.0\n\n'
+                   '    def reset(self):\n        self.valid = True\n'),
+    "f/filt.py": ('"""Filter."""\n\n\ndef mark(rec):\n    rec["valid"] = False\n    return rec\n\n\ndef keep(rec):\n'
+                  '    if not rec.get("valid", True):\n        return None\n    if "valid" in rec:\n        pass\n    return getattr(rec, "valid")\n\n\n'
+                  'def check(obj):\n    return obj.valid()\n\n\ndef settle(rec):\n    rec.setdefault("valid", True)\n'),
+    "f/conf.py": ('"""Config readers."""\n\n\ndef lr(cfg, obj):\n    a = cfg["training"]["lr"]\n    b = cfg.get("training", {}).get("lr")\n'
+                  '    c = obj.training.lr\n    d = cfg.get("training", {}).get("mu")\n    return a, b, c, d\n'),
+    "configs/base.json": '{"filter": {"valid": true}, "training": {"lr": 0.1}}\n',
+}
+
+
+def line_of(text: str, needle: str) -> int:
+    return text[: text.index(needle)].count("\n") + 1
+
+
+@case("python-graph", "5.24")
+def o46_field_lists_writes_and_reads_of_a_name():
+    """field NAME: attribute and dict-key writes and reads, dotted paths, PATH scope, caps (O46)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, FIELD_FILES)
+        filt = FIELD_FILES["f/filt.py"]
+        p = docmap(root, "field", "valid")
+        out = p.stdout
+        w, r = out.partition("READS:")[0], out.partition("READS:")[2]
+        expect(p.returncode == 0 and "WRITES:" in out and "READS:" in out, "field prints a WRITES and a READS bucket", p)
+        expect(f"f/filt.py:{line_of(filt, 'rec[\"valid\"] = False')}" in w and "in mark" in w, "field: a dict-key store is a write, with its enclosing function", p)
+        expect(f"f/filt.py:{line_of(filt, 'setdefault')}" in w, "field: setdefault(\"name\", ...) is a write", p)
+        expect("f/state.py:7" in w and "class Trial" in w and "f/state.py:11" in w, "field: a class-body annotation and self.x = ... are writes", p)
+        for needle in ('rec.get("valid"', '"valid" in rec', 'getattr(rec, "valid")'):
+            expect(f"f/filt.py:{line_of(filt, needle)}" in r, f"field: {needle} is a read", p)
+        expect(f"f/filt.py:{line_of(filt, 'obj.valid()')}" not in out and "1 method call" in out and "docmap.py calls" in out,
+               "field: obj.valid() is a method call, not a field read; the header points to calls", p)
+        p = docmap(root, "key", "valid", "--writes")
+        expect(p.returncode == 0 and "WRITES:" in p.stdout and "READS:" not in p.stdout, "key is an alias of field; --writes drops the READS bucket", p)
+        p = docmap(root, "field", "valid", "f/state.py")
+        expect("f/state.py" in p.stdout and "f/filt.py" not in p.stdout, "field NAME PATH only looks under PATH", p)
+        conf = FIELD_FILES["f/conf.py"]
+        p = docmap(root, "field", "training.lr")
+        expect(all(f"f/conf.py:{line_of(conf, n)}" in p.stdout for n in ('cfg["training"]["lr"]', 'cfg.get("training", {}).get("lr")', "obj.training.lr"))
+               and f"f/conf.py:{line_of(conf, '.get(\"mu\")')}" not in p.stdout,
+               "field takes a dotted path: subscripts, .get chains and attributes all match, a sibling key does not", p)
+        expect("configs/base.json" in p.stdout and "training.lr" in p.stdout, "field lists where the key is defined in a JSON config", p)
+        p = docmap(root, "field", "valid", "--limit", "1")
+        expect("more" in p.stdout and "--writes" in p.stdout, "field caps each bucket at --limit and says how to narrow", p)
+        p = docmap(root, "field", "no_such_name")
+        expect(p.returncode == 0 and "0 writes, 0 reads" in p.stdout, "field on an unknown name says there is none", p)
+
+
+WHY_FILES = {
+    "docs/DECISIONS.md": ("# Decision log\nDecisions.\n\n## D1. Fixed clip (2026-10-30; status: superseded by D2)\n- **Decision:** clip_step clips at 1.0.\n\n"
+                          "## D2. Adaptive clip (2026-10-31; status: accepted)\n- **Decision:** scale the threshold.\n\n"
+                          "## D3. Plain words (2026-10-31; status: accepted)\n- **Decision:** we run the nightly job.\n"),
+    "docs/RESULTS.md": "# Results\n\n## 1. Grad bug (2026-10-31)\nFinding.\n",
+    "w/__init__.py": '"""W."""\n',
+    "w/mod.py": '"""Mod."""\n\n\ndef clip_step(x):\n    return x\n\n\ndef other_fn(x):\n    return x + 1\n\n\ndef run(x):\n    return x\n',
+    "w/tool.sh": "#!/bin/sh\n# tool\necho one\necho two\n",
+}
+
+
+@case("git", "5.24")
+def o47_why_shows_the_commits_and_decisions_behind_a_symbol():
+    """why TARGET: git log -L commits, the D/R titles they cite, ledger entries that mention it (O47)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, WHY_FILES)
+
+        def commit(rel: str, old: str, new: str, msg: str):
+            f = root / rel
+            f.write_text(f.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+            sh(root, "git", "commit", "-q", "-am", msg)
+
+        commit("w/mod.py", "def clip_step(x):\n    return x\n", "def clip_step(x):\n    return x * 2\n", "Zero grad first (R1)")
+        commit("w/mod.py", "return x + 1", "return x + 2", "tweak other_fn")
+        commit("w/mod.py", "return x * 2", "return min(x, 9)", "Adaptive clip per D2")
+        commit("w/tool.sh", "echo two", "echo three", "tool: say three")
+        p = docmap(root, "why", "clip_step")
+        out = p.stdout
+        expect(p.returncode == 0 and "w/mod.py:4-5" in out and "Adaptive clip per D2" in out and "Zero grad first" in out, "why SYMBOL lists the commits that touched its lines", p)
+        expect("tweak other_fn" not in out, "why SYMBOL leaves out commits that touched only another function", p)
+        expect("D2: Adaptive clip" in out and "R1: Grad bug" in out, "why resolves the D/R ids the commits cite to their titles", p)
+        expect("D1" in out and "superseded by D2" in out and "Fixed clip" in out, "why lists a ledger entry that names the symbol, with its supersession", p)
+        p = docmap(root, "why", "run")
+        expect(p.returncode == 0 and "D3" not in p.stdout, "why does not match short symbol names against ledger prose", p)
+        p = docmap(root, "why", "w/tool.sh:3-4")
+        expect(p.returncode == 0 and "tool: say three" in p.stdout, "why PATH:A-B works for a file of any language", p)
+        p = docmap(root, "why", "w/mod.py", "--limit", "2")
+        expect(p.returncode == 0 and p.stdout.count("\n  20") <= 2, "why --limit caps the commits shown", p)
+        p = docmap(root, "why", "no_such_symbol")
+        expect(p.returncode != 0, "why on an unknown target fails", p)
+        clone = Path(tmp) / "clone"
+        sh(Path(tmp), "git", "clone", "-q", "--depth", "1", f"file://{root}", str(clone))
+        p = docmap(clone, "why", "w/mod.py")
+        expect(p.returncode == 0 and "shallow" in p.stdout, "why says when the clone is shallow", p)
+
+
+@case("python-graph", "5.24")
+def tests_for_lists_the_tests_that_reach_a_module():
+    """tests-for PATH...: transitive importers that are test files"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {
+            "p/__init__.py": '"""P."""\n', "p/core.py": '"""Core."""\n\n\ndef core():\n    return 1\n',
+            "p/pipe.py": '"""Pipe."""\nfrom p.core import core\n\n\ndef pipe():\n    return core()\n',
+            "p/other.py": '"""Other."""\n\n\ndef other():\n    return 2\n',
+            "tests/test_core.py": "from p.core import core\n\n\ndef test_core():\n    assert core()\n",
+            "tests/test_pipe.py": "from p.pipe import pipe\n\n\ndef test_pipe():\n    assert pipe()\n",
+            "tests/test_other.py": "from p.other import other\n\n\ndef test_other():\n    assert other()\n",
+        })
+        p = docmap(root, "tests-for", "p/core.py")
+        expect(p.returncode == 0 and "tests/test_core.py" in p.stdout and "tests/test_pipe.py" in p.stdout and "p/pipe.py" in p.stdout
+               and "tests/test_other.py" not in p.stdout, "tests-for follows importers transitively and keeps only test files (test_pipe via p/pipe.py)", p)
+        p = docmap(root, "tests-for", "p/core.py", "p/other.py")
+        expect("tests/test_other.py" in p.stdout and "tests/test_core.py" in p.stdout, "tests-for takes several paths", p)
+        p = docmap(root, "tests-for", "AGENTS.md")
+        expect(p.returncode != 0, "tests-for on a non-Python file fails like uses", p)
+
+
+@case("python-graph", "5.24")
+def self_attr_calls_resolve_through_init():
+    """self.x = Repo(...) in __init__ makes self.x.method() resolve in calls"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {
+            "s/__init__.py": '"""S."""\n', "s/repo.py": '"""Repo."""\n\n\nclass Repo:\n    def fetch(self):\n        return 1\n',
+            "s/svc.py": ('"""Svc."""\nfrom s.repo import Repo\n\n\nclass Svc:\n    def __init__(self):\n        self.repo = Repo()\n\n'
+                         '    def go(self):\n        return self.repo.fetch()\n'),
+        })
+        p = docmap(root, "calls", "Svc.go")
+        expect(p.returncode == 0 and "s.repo.Repo.fetch  s/repo.py:5" in p.stdout, "calls resolves self.repo.fetch() to Repo.fetch when __init__ sets self.repo = Repo()", p)
+        p = docmap(root, "calls", "Repo.fetch")
+        expect("s/svc.py:10  in Svc.go\n" in p.stdout, "calls lists Svc.go as a caller of Repo.fetch", p)
+
+
 @case("python-impl", "5.17.0")
 def docmap_version_equals_plugin_version():
     """docmap version equals plugin version"""

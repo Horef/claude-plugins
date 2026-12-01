@@ -16,7 +16,7 @@ python evals/run.py --cmd "node /abs/path/docmap.mjs" [--tier core,lifecycle,git
 
 ## Command line contract
 
-`<cmd> SUBCOMMAND [ARGS]`, working directory = repository root. Subcommands of the reference: `update check where show uses rotate runs calls deps map get find depends stats worklog local docs ids worktrees archive next merge-fix merge-driver`. Their arguments are in the usage text printed by running with no or an unknown subcommand (that text exits with status 1 and lists every command).
+`<cmd> SUBCOMMAND [ARGS]`, working directory = repository root. Subcommands of the reference: `update check where show uses rotate runs calls deps map field key why tests-for get find depends stats worklog local docs ids worktrees archive next merge-fix merge-driver`. Their arguments are in the usage text printed by running with no or an unknown subcommand (that text exits with status 1 and lists every command).
 
 Exit codes:
 
@@ -67,8 +67,8 @@ Each case in `evals/run.py` is registered `@case(tier, since)`; `--list` shows t
 
 1. **core**: `update` / `check` / `where` / `show` / `uses` / `get` / `find` / `depends` / `stats` / `ids` / `next` / `worklog` / `runs` / `rotate`: the map and folder tables, ledger indexes, link and id checks, forbidden imports, `Status:` and STATUS-table rules, facts, config warnings, provenance and workflow-card checks. Everything an agent needs from the docs side.
 2. **lifecycle**: `docs` and `archive` (dry run, `--apply`, `--dir`, `--legacy`, path rewriting, never rewriting data and config files), retired-document handling in `check`.
-3. **git**: behaviour that reads or changes git state: `worktrees`, `merge-fix`, `merge-driver --install`, worklog rotation on the default branch only, `next` scanning branches and worktrees, numbered-script prefix warnings.
-4. **python-graph**: `calls`, `deps`, `map`, and the Python-aware `where` / `show` / `uses`. Python source is read by a Python parser; a port in another language needs one for Python too, or declares this tier unsupported. Other languages are never guessed at: the commands say they read Python only.
+3. **git**: behaviour that reads or changes git state: `why`, `worktrees`, `merge-fix`, `merge-driver --install`, worklog rotation on the default branch only, `next` scanning branches and worktrees, numbered-script prefix warnings.
+4. **python-graph**: `calls`, `deps`, `map`, `field` / `key`, `tests-for`, and the Python-aware `where` / `show` / `uses`. Python source is read by a Python parser; a port in another language needs one for Python too, or declares this tier unsupported. Other languages are never guessed at: the commands say they read Python only.
 5. **python-impl**: not portable; skipped by `--cmd`.
 
 A port may declare which tiers it supports and the release (`--since`) it matches, and must say so in its own README; running without those filters and failing is the honest result for anything it leaves out.
