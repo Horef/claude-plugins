@@ -2,6 +2,17 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-01: lessons pass (all open lessons), project-foundations 5.24 from a Neon review, router pane fix, agy groups in the band
+Owner request: go over all open lessons, priority project-foundations, herdr-delegate, model-router; Neon to advise on project-foundations' architecture and spec; fix the router pane's text overlap (screenshot); later: agy groups and reset in the status line; mid-session: Claude usage tight, prefer Kiro/Copilot.
+- model-router 0.47.1 (PR #152, lead): the plan head's buttons wrap; a test walks the element tree at 48 columns (fails on 0.47.0); evals check VERSION = plugin.json and `claude plugin validate` (O17).
+- herdr-delegate 0.17.0 (PR #153; helpers.py by a Copilot Sonnet helper, 106.8 AIC): pre-launch checks in pick, `out --until`, `mark`, agy usage by on-screen model, daily_share; SKILL text for O29-O32, O38, O40, O43.
+- session-status-line 0.15.0 (PR #154; Sonnet subagent): agy per model group with resets, headless runs quiet, readers side by side (O5, O17); guide page updated.
+- PR #155 (lead): gui-design 0.6.2, course-lecture-notes 1.10.0, scientific-figures 7.5.2, research-assistant 0.6.0; strange-loop §8 restructure (O30) reverted after its blind judged run (old better 2 of 3, O31).
+- project-foundations 5.24.0 (PR #156): Neon (agy-deep, Gemini 4 Neon high, 2.06% of the Gemini weekly) reviewed architecture and specs (evals/reviews/2026-12-01-neon-architecture.md); owner chose fixes, field, why, tests-for, pack, conformance evals, a project-name check, the Audit move; built by a Copilot Sonnet helper (46.7 + 349.4 AIC) in phases, reviewed by the lead. Split of docmap.py deferred to the owner.
+- Commands: `claude plugin test` model-router 247 pass, session-status-line 88 pass; `loop.py eval` exit 0 for every changed unit except scientific-figures (exit 2, no matplotlib); project-foundations evals 278 ok; `loop.py check --base origin/main` 0 errors on every PR; `docmap.py check` 0 errors; CI green on #152-#156. Blind judged runs: 6 old/new pairs, 6 judges (Claude subagents).
+- Installed: both accounts updated to the merged versions.
+- Not verified: the router wrap in a real narrow terminal; the new agy band segments live; helpers.py pre-launch checks against real quota outages; field/why/pack beyond one read-only try on simple_complex_v1.
+
 ## 2026-11-30: model-router 0.45-0.47 and herdr-delegate 0.16, soundness pass of the 0.31-0.44 work
 Owner report: the personal and uni Claude accounts now share settings, which breaks using each as the other's helper; asked to look for other unsound things since the Hydrogen helper work. Cause: both accounts wrote the whole settings to `~/.config/model-router/settings.json`, and from 0.37 each read the other's writes as hand edits (dozens of `mirror-read` log events since 11-28; both stores ended with the `uni-*` helper order). Two Opus subagents reviewed 0.31-0.44 (plans/gates/capture; jobs/mirror/parity); the lead checked the main claims in the code. Owner chose: shared settings with per-account helper parts, an env marker for helper chats, lead-set job commands need an OK (auto-approve still works), fix all confirmed groups.
 - herdr-delegate 0.16.0 (PR #147): `MODEL_ROUTER_HELPER=1` on every Claude helper (templates, direct mode); D11 contract row. Two existing eval cases updated in their own commit before the change.
