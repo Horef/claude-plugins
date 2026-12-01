@@ -83,7 +83,7 @@ GOOD = ("# Verdicts\n\n## A1: NMDA ratio sweep\n- rule: " + RULE + "\n"
 def project(t):
     root = Path(t) / "proj"
     (root / "docs" / "literature" / "nmda").mkdir(parents=True)
-    (root / "docs" / "RESULTS.md").write_text("# Results\n\n## 55. NMDA sweep\nbody\n\n### 8b. sub\n")
+    (root / "docs" / "RESULTS.md").write_text("# Results\n\n## 55. NMDA sweep\nbody\n- Run: mel_nmda_sweep_a; Commit: abc1234; Config: configs/nmda.json; Command: `python run.py`; Date: 2026-11-15; Output: outputs/mel_nmda_sweep_a/\n\n### 8b. sub\n- Run: mel_nmda_sweep_a; Commit: abc1234; Config: configs/nmda.json; Command: `python run.py`; Date: 2026-11-15; Output: outputs/mel_nmda_sweep_a/\n")
     (root / "docs" / "RUNS.md").write_text("| run | x |\n| mel_nmda_sweep_a | y |\n")
     return root, root / "docs" / "research" / "nmda"
 
@@ -424,6 +424,18 @@ def main() -> int:
         want(run("check", d).returncode == 0, "failed analysis with error numbers flagged:\n" + out)
         (d / "plan.md").write_text((d / "plan.md").read_text().replace("status: failed", "status: done"))
         (d / "verdict.md").write_text(GOOD)
+
+        # O13: a RESULTS section without provenance (run or commit, config, command, date, output) fails check
+        res_md = d.parents[2] / "docs" / "RESULTS.md"
+        res_saved = res_md.read_text()
+        res_md.write_text(res_saved + "\n## 57. Bare result\ngOSI 0.4\n")
+        (d / "plan.md").write_text((d / "plan.md").read_text().replace("§55", "§57"))
+        out = run("check", d).stdout
+        want("RESULTS §57 lacks provenance" in out and "config" in out and "command" in out,
+             "a RESULTS section without provenance not reported:\n" + out)
+        (d / "plan.md").write_text((d / "plan.md").read_text().replace("§57", "§55"))
+        res_md.write_text(res_saved)
+        want("lacks provenance" not in run("check", d).stdout, "provenance reported for a section that has it")
 
         # bad RESULTS section and unknown run
         (d / "plan.md").write_text((d / "plan.md").read_text().replace("§55", "§56").replace("`mel_nmda_sweep_a`",

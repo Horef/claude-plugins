@@ -89,6 +89,13 @@ The guide itself covers streaming output, not panes. These rules apply its signa
 - Keep the layout stable: fixed columns, fixed status row, so the eye finds things in the same place each time *(transfer)*.
 - Collapse lists to counts with a key to expand ("3 warnings"), as in disclosure.md layer 2.
 
+### Claude Code mod panes in the terminal (measured on model-router, 2026-11 and 12)
+
+- **Bold means semibold or bold.** The terminal draws only those two weights as bold; `medium` looks like regular. Names in a settings list are semibold, the control sits on the name's line, and the one-line why goes dim under it; with medium names, names, help and values looked alike and the owner called Settings "a wall of text".
+- **No blank rows between list rows.** Separate rows by weight, a first-line glyph and indentation; an empty line between plan rows made the list harder to scan.
+- **Every row of several buttons wraps** (`flexWrap="wrap"` on the row). A row that cannot wrap and is wider than the pane squeezes its last item to one cell, and that label then runs down one letter a line over the rows below. Labels that carry state ("↻ Jobs (route down, next try in 7 min)") grow at run time, so check the longest state at the narrowest width (48 columns on a phone).
+- **What a test can see:** the mod test harness's `find`/`findAll` return the element tree (type, props, text, children), not the drawn frame. A test can walk it and flag rows of buttons that cannot wrap and are wider than the pane (model-router's `crampedRows` test); the frame itself still needs a pty or the person's screenshot.
+
 ## 7. Conversation and discovery
 
 - Treat the session as a conversation: show the intermediate state of a multi-step process, confirm before something scary, suggest corrections (CLIG, Philosophy: Conversation as the norm).

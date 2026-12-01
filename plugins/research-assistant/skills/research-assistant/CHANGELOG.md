@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.6.0 (2026-12-01)
+- ra.py check fails a done analysis whose RESULTS section lacks provenance (run or commit, config, command, date, output; the fields of project-foundations' RESULTS template) (O13)
+
 ## 0.5.4 (2026-11-15)
 - Learning loop footer shortened to the self-contained template (restructure R2, owner-approved 2026-11-15, D12); skill-specific hints kept under '### Observations'.
 

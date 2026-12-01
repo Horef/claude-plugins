@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 7.5.2 (2026-12-01)
+- a figure drawn from a model checks its numbers show the message first (a toy saturating at a noise ceiling taught nothing) (O14)
+
 ## 7.5.1 (2026-11-15)
 - Learning loop footer shortened to the self-contained template (restructure R2, owner-approved 2026-11-15, D12); skill-specific hints kept under '### Observations'.
 
