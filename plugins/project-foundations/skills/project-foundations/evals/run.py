@@ -212,6 +212,35 @@ def o12_rotate_keep_n_moves_older_entries():
         expect(p.returncode != 0, "rotate rejects a bad --keep value", p)
 
 
+@case("core", "5.24")
+def skill_text_names_no_project():
+    """the skill must work in any project: no repo name from the LEARNINGS context tails appears in SKILL.md, references/ or templates/"""
+    harness = re.compile(r"^(claude|copilot|codex|cursor|owner)\b", re.I)
+    names = set()
+    for line in (SKILL_DIR / "LEARNINGS.md").read_text(encoding="utf-8").splitlines():
+        m = re.match(r"- O\d+ .*\(([^()]*)\)(?: \u2192 [\w.]+)?\s*$", line)
+        if not m:
+            continue
+        tail = m.group(1).split(",")[-1].strip()
+        if harness.match(tail):
+            continue
+        for tok in re.findall(r"[\w-]+", tail):
+            repo_like = tail == tok or re.search(r"[_-]", tok) or re.search(r"[a-z][A-Z]", tok) or re.fullmatch(r"\d{5,}", tok)
+            if repo_like and not re.fullmatch(r"[\d.-]+", tok) or re.fullmatch(r"\d{5,}", tok):
+                names.add(tok)
+                names.add(re.sub(r"-fork$", "", tok))
+    plugins = {d.name for d in SKILL_DIR.parents[2].iterdir()}   # sibling skills are not projects
+    names = {n for n in names if len(n) >= 4 and n not in plugins}
+    expect(len(names) >= 3, f"found project names in the LEARNINGS context tails ({sorted(names)})")
+    files = [SKILL_DIR / "SKILL.md", *sorted((SKILL_DIR / "references").rglob("*.md")), *sorted((SKILL_DIR / "templates").rglob("*"))]
+    hits = []
+    for f in files:
+        if f.is_file():
+            text = f.read_text(encoding="utf-8")
+            hits += [f"{f.relative_to(SKILL_DIR)}: {n}" for n in sorted(names) if re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", text, re.I)]
+    expect(not hits, "SKILL.md, references/ and templates/ name no project from LEARNINGS (use a generic example)" + (f": {hits}" if hits else ""))
+
+
 @case("python-impl", "5.3.0")
 def an_older_project_copy_warns_when_the():
     """an older project copy warns when the person's skill clone is newer"""
