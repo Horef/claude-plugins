@@ -6,6 +6,7 @@ Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen 
 
 ## Open
 - O11 2026-11-25 [misled] pane, inline seat: $.ui.open({ rows }) does not make the inline pane taller than about a third of the terminal: in a 48-column pty (main screen) rows: 30 gave the same frame as no rows (15 rows at 46, 10 at 32), on a first open and on a re-open, so Show all on a phone cannot enlarge the pane. Mouse-wheel events (SGR 64/65) over the pane do scroll it, unfocused: a phone app that sends a swipe as wheel events scrolls the pane with a finger (claude-code, owner's phone through Herdr, 2026-11-25)
+- O18 2026-12-01 [friction] routing: model-router's history says eval-run on standard: 4 of 7 weak; it suggests raising eval-run to opus/high. 2026-12-01 blind judges for verbatim restructures were mostly subagent start-up (~56k tokens read each for a one-file packet), which a fresh context needs by design (claude-code, model-router history)
 
 ## Resolved
 - O17 2026-11-30 [failure] Release checks: from 0.31 to 0.44 (helper-built versions) claude plugin validate failed (11 undeclared state values) and VERSION in logic.ts stayed 0.30.0 (its test asserted 0.30.0), unnoticed because worklogs ran only claude plugin test; an eval check that VERSION equals plugin.json and a validate step before each bump would have caught both (claude-code, 2026-11-30 review of 0.31-0.44) → 0.47.1
