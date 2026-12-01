@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,15 @@ GRAPH = {  # a small package for the code-graph commands
     "g/cyc_b.py": '"""Cycle B."""\nfrom g import cyc_a\nfrom g.core import helper\n\n\ndef b():\n    return helper(cyc_a)\n',
     "web/app.js": "// Web.\nfunction jsOnly() { return 1; }\n",
 }
+
+
+def install_docmap(dest: Path) -> None:
+    """Copy docmap into a project folder the way the skill installs it: docmap.py and, when the skill has one, the docmap/ package (never __pycache__)."""
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(DOCMAP, dest / "docmap.py")
+    pkg = DOCMAP.with_name("docmap")
+    if pkg.is_dir():
+        shutil.copytree(pkg, dest / "docmap", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
 
 
 def sh(cwd: Path, *args: str) -> subprocess.CompletedProcess:
@@ -252,8 +262,7 @@ def an_older_project_copy_warns_when_the():
         (newer / "docmap.py").write_text('DOCMAP_VERSION = "99.0.0"\n', encoding="utf-8")
         (home / ".config/strange-loop").mkdir(parents=True)
         (home / ".config/strange-loop/genome").write_text(str(genome), encoding="utf-8")
-        (root / "tools").mkdir(parents=True)
-        (root / "tools/docmap.py").write_text(DOCMAP.read_text(encoding="utf-8"), encoding="utf-8")
+        install_docmap(root / "tools")
         (root / "AGENTS.md").write_text("# P\n\nA project.\n", encoding="utf-8")
         sh(root, "git", "init", "-q")
         env = dict(os.environ, HOME=str(home)); env.pop("CI", None)
@@ -908,8 +917,7 @@ def o24_root_code_files_appear_in_docs():
 
         stale = Path(tmp) / "stale_repo"
         sh(SKILL_DIR, "bash", str(SKILL_DIR / "evals/fixtures/make_stale_status_repo.sh"), str(stale))
-        (stale / "tools").mkdir(exist_ok=True)
-        (stale / "tools/docmap.py").write_text(DOCMAP.read_text(encoding="utf-8"), encoding="utf-8")
+        install_docmap(stale / "tools")
         docmap(stale, "update")
         p_stale = docmap(stale, "check")
         expect("pkg/export.py" in p_stale.stdout and "STATUS.md" in p_stale.stdout,
@@ -922,8 +930,7 @@ def map_md_and_usage_text_reflect_docmap():
     with tempfile.TemporaryDirectory() as tmp:  # MAP.md and usage text reflect docmap.py's actual repo-relative path
         root = Path(tmp)
         (root / "AGENTS.md").write_text("# Genome demo\n", encoding="utf-8")
-        (root / "scripts").mkdir()
-        (root / "scripts/docmap.py").write_text(DOCMAP.read_text(encoding="utf-8"), encoding="utf-8")
+        install_docmap(root / "scripts")
         for a in (("init", "-q", "-b", "main"), ("config", "user.email", "t@t"), ("config", "user.name", "t")):
             sh(root, "git", *a)
         p_upd2 = subprocess.run([sys.executable, "scripts/docmap.py", "update"], cwd=root, capture_output=True, text=True)
