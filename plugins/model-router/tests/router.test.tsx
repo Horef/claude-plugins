@@ -4384,8 +4384,8 @@ test('review fix 7: a started try still says so in the plan; n counts voiced tri
   expect(String((await $.tool.call({ tool: PLAN, done: [] } as never)).result)).toContain('auto: trying one rung below sonnet/medium')
 })
 
-test('review fix 8: VERSION is the plugin version', () => {
-  expect(VERSION).toBe('0.47.0')
+test('review fix 8: VERSION is a plugin version (evals/run.py checks it equals plugin.json, O17)', () => {
+  expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/)
 })
 
 // --- Verdicts asked for at the next turn (0.29.5) ---------------------------------------
@@ -6984,4 +6984,46 @@ test('0.45 a plan saved while awaiting approval loads awaiting approval; a part 
   })
   expect(text).toContain('cannot wait on its own group or parts')
   expect(text).not.toContain('waits on s3')
+})
+
+// --- Narrow panes (0.47.1, owner's screenshot 2026-12-01) ---
+type Node = { type: string; props?: Record<string, unknown>; text?: string; children?: (Node | string)[] }
+const labelOf = (n: Node): string =>
+  n.type === 'Button' ? String(n.props?.label ?? n.text ?? '') : (n.children ?? []).map(c => (typeof c === 'string' ? c : labelOf(c))).join('')
+/** Rows of buttons that cannot wrap and are wider than the pane: the last button is squeezed and its label runs down the rows below. */
+function crampedRows(root: Node, columns: number): string[] {
+  const out: string[] = []
+  const walk = (n: Node) => {
+    const kids = (n.children ?? []).filter((c): c is Node => typeof c !== 'string')
+    if (n.type === 'Box' && n.props?.flexDirection === 'row' && n.props?.flexWrap !== 'wrap') {
+      const buttons = kids.filter(k => k.type === 'Button')
+      const width = kids.reduce((w, k) => w + labelOf(k).length, 0) + 2 * Math.max(0, kids.length - 1)
+      if (buttons.length >= 2 && width > columns) out.push(`${String(n.props?.key ?? '?')}: ${kids.map(labelOf).join(' | ')}`)
+    }
+    kids.forEach(walk)
+  }
+  walk(root)
+  return out
+}
+
+test('0.47.1 a narrow pane: the plan head buttons wrap among themselves, so a long ↻ Jobs label cannot squeeze Expand all into one column', async ($, on) => {
+  const projKey = projectKeyOf('default')
+  let clock!: ReturnType<typeof mock.clock>
+  await boot($, on, [['settings', { ...DEFAULT_SETTINGS, jobCheckByProject: { [projKey]: { command: 'sq {ids}', intervalSec: 600 } } }]], [], new Map(), () => {
+    clock = mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+    on('process.run', () => ({ value: { exitCode: 255, stdout: '', stderr: 'ssh: connect to host cluster port 22: Network is unreachable' } }))
+  })
+  await $.tool.call({
+    tool: PLAN,
+    steps: [{ id: 'fresh', title: 'Pre-registered fresh test of the frozen v8.4p: 15 runs (f1/f3/o8 x seeds 30-34), sequential judge', tier: 'standard', where: 'here', kind: 'run-pipeline', links: { jobs: ['482910'] } }],
+  } as never)
+  await $.turn.start({ text: 'go', turnId: 't0' })
+  await clock.settle()
+  const pane = await $.ui.mount({ ...TERMINAL, props: { ...(TERMINAL as { props: object }).props, bodyColumns: 48 } } as never)
+  const jobs = (await pane.find({ type: 'Button', key: 'check-jobs' } as never)) as { text?: string } | undefined
+  expect(jobs?.text).toMatch(/^↻ Jobs \(route down/)
+  const head = (await pane.find({ type: 'Box', key: 'plan-head-buttons' } as never)) as Node | undefined
+  expect(head?.props?.flexWrap).toBe('wrap')
+  const root = (await pane.find({ type: 'Box', key: 'section:plan' } as never)) as Node
+  expect(crampedRows(root, 46)).toEqual([])
 })

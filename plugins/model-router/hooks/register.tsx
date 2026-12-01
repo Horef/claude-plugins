@@ -4307,7 +4307,8 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
               {`${activePlanName ? `Plan: ${activePlanName}` : 'Plan'} · ${done} of ${work.length} done`}
               {status === 'pending' ? <Text color="warning">{' · awaiting your approval'}</Text> : null}
             </Text>
-            <Box flexDirection="row" columnGap="sm">
+            {/* The buttons wrap among themselves: one long label (a route-down note) must not squeeze the others to one cell. */}
+            <Box key="plan-head-buttons" flexDirection="row" flexWrap="wrap" columnGap="sm">
               {jobIds.length > 0 && jobCheckCfg.command.trim() ? (
                 <Button key="check-jobs" plain onPress={() => void runJobCheck($, true)}>
                   {jobsState.routeDown ? `↻ Jobs (${routeDownText(jobsState, nowT)})` : '↻ Jobs'}
@@ -4354,7 +4355,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
             </Text>
           ) : null}
           {savedPlans.map(p => (
-            <Box key={`plan-item:${p.name}`} flexDirection="row" columnGap="sm" alignItems="center">
+            <Box key={`plan-item:${p.name}`} flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center">
               <Text weight={p.name === activePlanName ? 'semibold' : undefined} size="footnote">
                 {`${p.name === activePlanName ? '● ' : ''}${p.name} · ${p.done}/${p.total}`}
               </Text>
@@ -4375,7 +4376,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
           ) : null}
           {closedOpen
             ? closedSaved.map(p => (
-                <Box key={`plan-closed:${p.name}`} flexDirection="row" columnGap="sm" alignItems="center" paddingLeft={2}>
+                <Box key={`plan-closed:${p.name}`} flexDirection="row" flexWrap="wrap" columnGap="sm" alignItems="center" paddingLeft={2}>
                   <Text dimColor size="footnote">{`${p.name} · ${p.done}/${p.total} · ${p.updatedAt.slice(0, 10)}`}</Text>
                   <Button key={`plan-reopen:${p.name}`} plain onPress={() => planActionFromPerson($, 'open', p.name)}>
                     Reopen
