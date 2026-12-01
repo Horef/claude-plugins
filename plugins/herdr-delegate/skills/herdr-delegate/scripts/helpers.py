@@ -8,6 +8,10 @@
   helpers.py back <provider>                    clear either mark
   helpers.py status                             providers, quota marks, template drift, models no longer offered
   helpers.py prompt <name> [<name> ...]         print any permission prompt a helper's screen is waiting on
+  helpers.py wait [--timeout SECONDS]           wait (default 180) for NEWS only: a helper that stopped working, exited, or a message
+                                                to you from the person or a live helper; one JSON line {reason: child|message|timeout,
+                                                children|from|working, ignored}; exit 0 for news, 1 for timeout. Use it instead of
+                                                `hc wait --children any`, which returns at once for every idle child
   helpers.py usage <name>                       the helper's session usage as JSON {provider, amount, unit}; run before hc kill
   helpers.py mark <template>                    record a fresh usage mark (Claude account, Codex, agy) right before an `hc run` that was not just picked
 
@@ -641,6 +645,178 @@ def prompts(names):
         else:
             print(f"{name}: no prompt")
     return 0 if found else 1
+
+
+# Waiting for helpers (O37). `hc wait --children any` returns at once while any child is idle or done, and a lead with
+# 5-6 helpers re-armed it ~20 times in one night. `wait` ends only for news the lead has not been told: a child that
+# stopped working (idle, done, blocked, error), exited or was lost since the last report, or a message to the lead
+# from the person or from a helper that still exists (a note from a killed helper is skipped; its text still reaches the
+# lead's input). Told news is remembered in wait-seen.json beside quota.json, so the next wait ignores it.
+# Blocking comes from hc, not from a sleep: `hc events --children-of` wakes it on a child's change, and `hc wait <me>`
+# (a plain wait on the lead's own terminal, which stays "working") ends on a message to the lead.
+WAKE_EVENTS = {"status", "turn", "finished", "lost", "removed"}
+
+
+def wait_seen_file():
+    return cfg_home() / "herdr-delegate" / "wait-seen.json"
+
+
+def hc_ls():
+    """Addresses of the live terminals (`hc ls` rows are compact: no parent, status a plain word)."""
+    r = subprocess.run(["hc", "ls", "--json"], capture_output=True, text=True)
+    try:
+        return {t["address"] for t in json.loads(r.stdout).get("terminals", [])}
+    except (ValueError, AttributeError, KeyError):
+        return set()
+
+
+def hc_children(me, told):
+    """My live children as full records (the first line of `hc events --children-of` is a snapshot of them), plus any child
+    in `told` that has left it but still exists, finished (`hc get`)."""
+    p = subprocess.Popen(["hc", "events", "--children-of", me, "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        children = json.loads(p.stdout.readline()).get("terminals", [])
+    except (ValueError, AttributeError):
+        children = []
+    finally:
+        p.terminate()
+    here = {t["address"] for t in children}
+    for addr in told:
+        if addr not in here:
+            r = subprocess.run(["hc", "get", addr, "--json"], capture_output=True, text=True)
+            try:
+                t = json.loads(r.stdout)
+            except ValueError:
+                continue
+            if t.get("state") == "finished" and t.get("parent") == me:
+                children.append(t)
+    return children
+
+
+def status_word(t):
+    s = t.get("status")
+    return s.get("state") if isinstance(s, dict) else s
+
+
+def child_key(t):
+    """(key, stopped): key identifies one state change of a terminal (finish time, or turn and status time)."""
+    if t.get("state") == "finished":
+        return f"exit:{t.get('finished_ms')}", True
+    return f"{t.get('turn', 0)}:{t.get('status_ms')}", status_word(t) not in (None, "working")
+
+
+def child_news(children, seen):
+    """(news, seen2): the children that stopped or exited since `seen` (address -> key of the last state told).
+    A child met for the first time is a baseline, news only if it already finished a turn (turn >= 1) or exited:
+    idle at startup (turn 0) is not."""
+    news, out = [], {}
+    for t in children:
+        addr = t["address"]
+        key, stopped = child_key(t)
+        old = seen.get(addr)
+        if stopped and old != key and (old is not None or t.get("state") == "finished" or t.get("turn", 0) >= 1):
+            news.append(t)
+            out[addr] = key
+        else:
+            out[addr] = key if old is None else old
+    return news, out
+
+
+def child_view(t):
+    view = {"terminal": t["address"], "name": t.get("name"), "status": status_word(t), "turn": t.get("turn", 0)}
+    if t.get("state") == "finished":
+        view.update(exited=True, exit_code=t.get("exit_code"))
+    return view
+
+
+def wait_cmd(args):
+    timeout = 180.0
+    try:
+        if args and args[0] == "--timeout":
+            timeout = float(args[1])
+        elif args:
+            raise ValueError
+    except (ValueError, IndexError):
+        print("usage: helpers.py wait [--timeout SECONDS]", file=sys.stderr)
+        return 2
+    me = os.environ.get("HC_TERMINAL_ID")
+    if not me:
+        print("helpers.py wait needs HC_TERMINAL_ID (you are not in an hc terminal): use direct mode instead", file=sys.stderr)
+        return 2
+    import queue
+    import threading
+    seen_all = read_json(wait_seen_file(), {})
+    deadline = time.monotonic() + timeout
+    ignored, procs, q = [], [], queue.Queue()
+
+    def take_news():
+        children = hc_children(me, seen_all.get(me, {}))
+        news, seen_all[me] = child_news(children, seen_all.get(me, {}))
+        write_json(wait_seen_file(), seen_all)
+        return children, news
+
+    def report(**fields):
+        print(json.dumps({**fields, **({"ignored": ignored} if ignored else {})}))
+
+    def pump_events():
+        p = subprocess.Popen(["hc", "events", "--children-of", me, "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        procs.append(p)
+        for line in p.stdout:
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if "terminals" in obj or obj.get("method") == "missed" or (obj.get("method") == "event" and obj.get("params", {}).get("type") in WAKE_EVENTS):
+                q.put(("wake", None))  # the first line is a snapshot: it also covers a change between the check and the subscription
+
+    def pump_messages():
+        while True:
+            left = deadline - time.monotonic()
+            if left < 1:
+                return
+            p = subprocess.Popen(["hc", "wait", me, "--json", "--timeout", str(int(left))], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            procs.append(p)
+            try:
+                data = json.loads(p.communicate()[0])
+            except ValueError:
+                return
+            if data.get("reason") != "message":
+                return
+            parts = (data.get("from") or "").split()
+            sender = parts[0] if parts else None
+            if sender is None or sender in hc_ls():
+                q.put(("message", sender))
+                return
+            ignored.append(sender)  # a helper that is gone (killed, removed): its note still reaches the lead's input, but is no reason to stop
+
+    try:
+        children, news = take_news()
+        if news:
+            report(reason="child", children=[child_view(t) for t in news])
+            return 0
+        for target in (pump_events, pump_messages):
+            threading.Thread(target=target, daemon=True).start()
+        while True:
+            try:
+                kind, sender = q.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                working = [t["address"] for t in children if t.get("state") != "finished" and not child_key(t)[1]]
+                report(reason="timeout", working=working)
+                return 1
+            if kind == "message":
+                report(reason="message", **{"from": sender})
+                return 0
+            children, news = take_news()
+            if news:
+                report(reason="child", children=[child_view(t) for t in news])
+                return 0
+    except FileNotFoundError:
+        print("hc is not on PATH", file=sys.stderr)
+        return 2
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.terminate()
 
 
 # What a helper used. A provider's `usage_source` says how: "screen" (default when it has a
@@ -1952,6 +2128,8 @@ def main(argv, today=None):
         return 0
     if cmd == "prompt" and args:
         return prompts(args)
+    if cmd == "wait":
+        return wait_cmd(args)
     if cmd == "usage" and len(args) == 1:
         return usage_cmd(args[0])
     if cmd == "mark" and len(args) == 1:
