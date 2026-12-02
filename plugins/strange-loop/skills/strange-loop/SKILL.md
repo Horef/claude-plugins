@@ -92,7 +92,7 @@ Changes only to `evals/`, `LEARNINGS.md` or `CHANGELOG.md` take no version bump 
 Do one unit per pass. Work on the genome checkout, on a branch if the repository uses PRs.
 
 1. **Gather.** `loop.py status <unit>`; read its `LEARNINGS.md` (open and the last few resolved), `SKILL.md`, `CHANGELOG.md` and `evals/`. Read the WORKLOG or chat notes the observations cite if they are available. `status <unit>` lists fixes that did not hold: read their history (`show`); never repeat a remedy that missed. When a requested observation does not match the file (wrong id, already resolved, another count), check it with `loop.py show <unit> O<n>`, say so, and work from what is recorded.
-2. **Baseline.** `loop.py eval <unit>` and note the result. No evals yet? Write the first cases now, from the observations (section 5), before changing anything.
+2. **Baseline.** `loop.py eval <unit>` and note the result (`eval --changed -j 4` runs every unit with changed files in parallel, `--all` every unit). No evals yet? Write the first cases now, from the observations (section 5), before changing anything.
 3. **Triage** each open observation into exactly one outcome:
    - *codify*: becomes code (a helper, a lint, a `check`) - preferred whenever the lesson is mechanical, because instructions are advisory and code is not ("a rule broken twice becomes a check");
    - *rule*: becomes or sharpens one instruction, written where the agent will be when it matters; a rule that misled in one context but still holds elsewhere is narrowed ("only when ..."), not deleted;
