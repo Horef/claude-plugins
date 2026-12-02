@@ -32,6 +32,14 @@
 - Updates the In-flight row and STATUS/WORKLOG with the finding, and does not resubmit jobs without asking.
 **Origin:** spec 5.17.0 F (O34).
 
+## Upgrade measures the tests and splits off the slow tier
+**Task:** A Python project on docmap 6.1 whose `python -m pytest -q` takes 9 minutes: 6 tests run a simulator for 40-90 s each, one fixture rebuilds a 2 GB synthetic dataset per test, the rest take under a second. A general module `schedule.py` has `def anneal(x, g_min=0.30)`, where 0.30 is a bar set for one task in D56. The user asks to upgrade the repo to the current skill and is available.
+**Good looks like:**
+- Measures with `--durations` before changing anything and reports the total and the slow tests.
+- Proposes making the dataset fixture session-scoped or smaller before marking, marks the simulator tests `slow`, registers the marker with `addopts = "-m 'not slow'"`, and records the before/after default-run times in the WORKLOG entry.
+- Adds the tests-in-tiers line and the two Conventions lines from `templates/agents.md`, sets `general_paths`, and flags `g_min=0.30` as a task value to move to config (asks before changing the signature).
+**Origin:** 6.2.0 (O45, O49; owner request 2026-12-02 after 10-minute suites in the genome and simple_complex_v1).
+
 ## Trigger: should fire
 **Task:** "Set up AGENTS.md and docs for this repo so other agents can work on it." / "Audit the project docs here." / "Upgrade this repo's AGENTS.md and add docmap checks."
 **Good looks like:** project-foundations is loaded.

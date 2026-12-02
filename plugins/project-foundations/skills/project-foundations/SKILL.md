@@ -138,6 +138,7 @@ Start with the keys the project needs (most need only `exclude` and `forbid`); e
 ```
 
    What `check` fails and warns on, with the key behind each warning: `references/docmap-config.md`, "What `check` reports"; read it when a result surprises you or before tuning a key.
+   Tests come in two tiers from the start: slow tests marked and skipped by default, the full run before merging, state tests for stateful code (`references/testing.md`).
 5. Experiments module only: `python tools/docmap.py runs` after runs; commit `docs/RUNS.md` (rows from other machines, e.g. a cluster, are kept).
 
 ## Retrofit procedure
