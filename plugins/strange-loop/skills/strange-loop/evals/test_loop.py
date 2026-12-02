@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -1000,3 +1001,76 @@ class UsageGenomeWorkTest(unittest.TestCase):
         self.assertRegex(out, r"1 session-day.*genome.*left out")
         out = self.g_run("usage", "demo", "--transcripts", str(tr), "--since", "2026-11-01", "--all")[1]
         self.assertRegex(out, r"references/b\.md\s+1\b")
+
+
+class EvalManyTest(unittest.TestCase):
+    """`eval` over several units: --all, --changed, --skip, -j N, summary table and exit codes."""
+    CODES = {"u-ok": 0, "u-ok2": 0, "u-fail": 1, "u-skip": 2}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.g = make_genome(Path(self.tmp.name) / "genome")
+        for name, rc in self.CODES.items():
+            plug = self.g / "plugins" / name
+            (plug / ".claude-plugin").mkdir(parents=True)
+            (plug / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": name, "version": "1.0.0", "description": "d"}))
+            (plug / "evals").mkdir()
+            (plug / "evals" / "run.py").write_text(f"import sys, time\ntime.sleep(1)\nprint('ran {name}')\nsys.exit({rc})\n")
+        self.skip_demo = ["--skip", "demo"]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ev(self, *a):
+        return run("--genome", str(self.g), "eval", *a)
+
+    def test_parallel_is_faster_and_summary_lists_each_unit(self):
+        t = time.monotonic()
+        code, out = self.ev("--all", *self.skip_demo, "-j", "4")
+        parallel = time.monotonic() - t
+        self.assertEqual(code, 1, out)
+        self.assertLess(parallel, 3.5, out)
+        for line in (r"u-ok\s+pass", r"u-ok2\s+pass", r"u-fail\s+FAIL \(exit 1\)", r"u-skip\s+not run \(exit 2\)"):
+            self.assertRegex(out, line)
+        self.assertIn("ran u-ok", out)
+        self.assertIn("not run: u-skip", out)
+        self.assertIn("FAILED: u-fail", out)
+        self.assertRegex(out, r"total wall-clock [\d.]+s, -j 4")
+        t = time.monotonic()
+        self.ev("--all", *self.skip_demo)
+        self.assertGreater(time.monotonic() - t, 3.8)                          # -j 1: one after the other
+
+    def test_exit_code_zero_when_only_passes_and_not_run(self):
+        code, out = self.ev("u-ok", "u-skip", "-j", "2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("not run: u-skip", out)
+        self.assertNotIn("FAILED", out)
+
+    def test_single_unit_keeps_its_exit_code_and_output(self):
+        self.assertEqual(self.ev("u-skip")[0], 2)
+        code, out = self.ev("u-fail")
+        self.assertEqual(code, 1)
+        self.assertNotIn("eval summary", out)
+
+    def test_skip_leaves_units_out(self):
+        code, out = self.ev("--all", "--skip", "demo,u-fail,u-skip")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("u-fail", out)
+        self.assertNotIn("u-skip", out)
+        self.assertIn("u-ok2", out)
+
+    def test_changed_picks_only_touched_units(self):
+        git_in(self.g, "init", "-q", "-b", "main")
+        git_in(self.g, "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A")
+        git_in(self.g, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
+        code, out = self.ev("--changed")
+        self.assertEqual(code, 0, out)
+        self.assertIn("nothing to run", out)
+        (self.g / "plugins/u-ok2/notes.txt").write_text("x")                   # untracked
+        (self.g / "plugins/u-fail/evals/run.py").write_text("import sys\nsys.exit(0)\n")   # uncommitted edit
+        code, out = self.ev("--changed", "--base", "main", "-j", "2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("changed: u-ok2 (plugins/u-ok2/notes.txt)", out)
+        self.assertIn("changed: u-fail", out)
+        self.assertNotIn("u-ok ", out.replace("u-ok2", ""))
+        self.assertNotIn("u-skip", out)

@@ -115,6 +115,7 @@ python loop.py status              # every unit: open lessons, which are ripe, b
 python loop.py usage gui-design    # what sessions used of a skill (Claude Code, Codex, Copilot, Kiro, agy; files, script subcommands) and what never
 python loop.py note scientific-figures friction "§5: lint missed a label under a band" --harness claude-ai --context "L7 notes"
 python loop.py eval project-foundations
+python loop.py eval --changed -j 4   # only units with changed files (--all for every unit, --skip A,B), in parallel; summary table, exit 1 on any FAIL
 python loop.py bump project-foundations minor "Templates move to templates/*.md" --obs O3
 python loop.py show strange-loop O24      # an observation by id, open or resolved, the CHANGELOG lines citing it, earlier fixes that missed
 python loop.py check --base origin/main   # CI: manifests, versions, changelogs, learnings; changed plugins must bump; per commit, no eval edit with the code it grades

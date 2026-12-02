@@ -38,7 +38,7 @@ Design and rationale: `plugins/strange-loop/README.md`; research behind it: `doc
 | change what a plugin does for its users | its README and the root `README.md` table; for a mod also its guide page `site/<mod>.html` (D13) |
 | write or revise a doc in `docs/` | its `Status:` line |
 
-- Before every commit: `loop.py check`, `docmap.py update` + `check`, the evals of the units you changed, `git diff --check`.
+- Before every commit: `loop.py check`, `docmap.py update` + `check`, the evals of the units you changed (`loop.py eval --changed -j 4`; `loop.py eval --all -j 4` for a full pass), `git diff --check`.
 - Never describe planned or partial work as done; say how it was verified.
 
 ## Git

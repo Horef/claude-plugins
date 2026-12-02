@@ -27,6 +27,11 @@ A "unit" is a skill folder or a plugin root that holds a LEARNINGS.md; its versi
                                              edit existing eval lines together with the code they grade, and no
                                              LEARNINGS id or CHANGELOG version may disappear
   python loop.py eval UNIT                   run UNIT's evals/run.py (if present) and list its cases
+  python loop.py eval [UNIT ...] [--all | --changed [--base REF]] [--skip A,B] [-j N]
+                                             several units: --all = every unit, --changed = units with files changed since
+                                             the merge base with REF (default origin/main, else main; committed, uncommitted,
+                                             untracked), -j N in parallel; one output block per unit, then a summary table
+                                             (pass / not run (exit 2) / FAIL); exit 1 if any FAIL, else 0
   python loop.py judge UNIT CASE --old FILE --new FILE [--out DIR]
                                              write a blind A/B packet for one judged case; the key goes to a separate file
   python loop.py bump UNIT patch|minor|major "SUMMARY" [--obs O3,O4] [--obs O5]
@@ -832,6 +837,8 @@ def cmd_check(args):
 
 def cmd_eval(args):
     g = need_genome(args)
+    if args.units or args.all or args.changed or args.skip or args.jobs != 1:
+        return eval_many(g, args)
     d = need_unit(g, args.unit)
     ev = d / "evals"
     cases = ev / "cases.md"
@@ -846,6 +853,95 @@ def cmd_eval(args):
         sys.exit(subprocess.run([sys.executable, str(runner)], cwd=str(d)).returncode)
     if not cases.exists():
         sys.exit(f"{args.unit}: no evals/ yet; write at least one case before changing the skill's behaviour")
+
+
+def changed_units(g: Path, base: str | None) -> tuple[dict[str, str], str]:
+    """Unit -> first changed file, for units with files changed between the merge base with `base` and the working
+    tree (committed, uncommitted, untracked). A file outside every unit folder but inside a plugin counts for each
+    unit of that plugin."""
+    def rev(r):
+        return subprocess.run(["git", "-C", str(g), "rev-parse", "--verify", "-q", r + "^{commit}"], capture_output=True, text=True).returncode == 0
+    ref = next((r for r in ([base] if base else ["origin/main", "main"]) if rev(r)), None)
+    if ref is None:
+        sys.exit(f"strange-loop: no base commit {base or 'origin/main or main'} to compare with (use --base REF)")
+    mb = git(g, "merge-base", ref, "HEAD").strip() or ref
+    top = Path(git(g, "rev-parse", "--show-toplevel").strip()).resolve()
+    files = git(g, "diff", "--name-only", "--no-renames", mb).splitlines() + git(g, "ls-files", "--others", "--exclude-standard").splitlines()
+    us = {n: d.resolve() for n, d in units(g).items()}
+    out: dict[str, str] = {}
+    for f in files:
+        path = (top / f).resolve()
+        hits = [(n, d) for n, d in us.items() if d == path or d in path.parents]
+        # a skill folder inside a plugin root that is itself a unit: the deepest folder owns the file
+        hits = [h for h in hits if not any(o[1] != h[1] and h[1] in o[1].parents for o in hits)]
+        if not hits:
+            plug = plugin_of(path.parent)
+            hits = [(n, d) for n, d in us.items() if plug and (d == plug or plug in d.parents)]
+        for n, _ in hits:
+            out.setdefault(n, f)
+    return out, ref
+
+
+def eval_many(g: Path, args):
+    """Several units, optionally in parallel: each runs as `loop.py eval UNIT` in a subprocess, its output is printed
+    as one block when it finishes, then a summary table. Exit 1 if any unit failed, else 0 (not-run units, exit 2,
+    are listed and never count as passes)."""
+    import concurrent.futures as cf
+    import time
+    known = units(g)
+    for n in args.units:
+        need_unit(g, n)
+    names = list(dict.fromkeys(args.units))
+    if args.all:
+        names += [n for n in known if n not in names]
+    if args.changed:
+        ch, ref = changed_units(g, args.base)
+        if not ch:
+            print(f"eval --changed: no unit has files changed since {ref}; nothing to run")
+        for n, f in ch.items():
+            print(f"changed: {n} ({f})")
+        names += [n for n in known if n in ch and n not in names]
+    skip = {s.strip() for a in (args.skip or []) for s in a.split(",") if s.strip()}
+    for s_ in sorted(skip - set(known)):
+        sys.exit(f"strange-loop: --skip names unknown unit {s_!r}; known: {', '.join(known)}")
+    names = [n for n in names if n not in skip]
+    if not names:
+        if not args.changed:
+            print("eval: no units to run")
+        return
+    jobs = max(1, args.jobs)
+    script = str(Path(__file__).resolve())
+    t0 = time.monotonic()
+
+    def one(n):
+        t = time.monotonic()
+        r = subprocess.run([sys.executable, script, "--genome", str(g), "eval", n], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env={**os.environ, "PYTHONUNBUFFERED": "1"})
+        return n, r.returncode, r.stdout + r.stderr, time.monotonic() - t
+
+    results = {}
+    with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
+        for fut in cf.as_completed([ex.submit(one, n) for n in names]):
+            n, rc, text, secs = fut.result()
+            results[n] = (rc, secs)
+            print(f"===== eval {n} (exit {rc}, {secs:.0f}s) =====")
+            print(text.rstrip())
+            sys.stdout.flush()
+    label = {0: "pass", 2: "not run (exit 2)"}
+    print("\neval summary")
+    w = max(len(n) for n in names)
+    for n in names:
+        rc, secs = results[n]
+        print(f"  {n:<{w}}  {label.get(rc, f'FAIL (exit {rc})'):<18} {secs:5.1f}s")
+    wall = time.monotonic() - t0
+    failed = [n for n in names if results[n][0] not in (0, 2)]
+    notrun = [n for n in names if results[n][0] == 2]
+    print(f"  total wall-clock {wall:.1f}s, -j {jobs}")
+    if notrun:
+        print(f"not run: {' '.join(notrun)}")
+    if failed:
+        print(f"FAILED: {' '.join(failed)}")
+        sys.exit(1)
 
 
 def changelog_citing(log: list[str], oid: str) -> list[tuple[str | None, str]]:
@@ -1674,7 +1770,9 @@ def main(argv: list[str]) -> None:
     p = sub.add_parser("status"); p.add_argument("unit", nargs="?")
     sub.add_parser("digest")
     p = sub.add_parser("check"); p.add_argument("--base")
-    p = sub.add_parser("eval"); p.add_argument("unit")
+    p = sub.add_parser("eval"); p.add_argument("units", nargs="*", metavar="unit")
+    p.add_argument("--all", action="store_true"); p.add_argument("--changed", action="store_true"); p.add_argument("--base")
+    p.add_argument("--skip", action="append"); p.add_argument("-j", "--jobs", type=int, default=1)
     p = sub.add_parser("bump"); p.add_argument("unit"); p.add_argument("part", choices=["patch", "minor", "major"])
     p.add_argument("summary"); p.add_argument("--obs", action="append")
     p = sub.add_parser("show"); p.add_argument("unit"); p.add_argument("ids", nargs="+")
@@ -1695,6 +1793,14 @@ def main(argv: list[str]) -> None:
     p.add_argument("--from", dest="source"); p.add_argument("--mod", action="store_true")
     p.add_argument("--exclude", action="append"); p.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
+    if args.cmd == "eval":
+        args.unit = args.units[0] if len(args.units) == 1 else None
+        if not (args.units or args.all or args.changed):
+            ap.error("eval: give a unit, several units, --all or --changed")
+        if args.base and not args.changed:
+            ap.error("eval: --base only goes with --changed")
+        if len(args.units) == 1 and not (args.all or args.changed or args.skip or args.jobs != 1):
+            args.units = []
     {"where": cmd_where, "note": cmd_note, "status": cmd_status, "digest": cmd_digest, "check": cmd_check,
      "eval": cmd_eval, "bump": cmd_bump, "show": cmd_show, "usage": cmd_usage, "judge": cmd_judge, "absorb": cmd_absorb, "pack": cmd_pack, "link": cmd_link, "new": cmd_new,
      "sync": lambda a: sys.exit(cmd_sync(a)), "hook": cmd_hook}[args.cmd](args)
