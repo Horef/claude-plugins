@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.2.2 (2026-12-02)
+- testing reference: capped xdist workers from AGENTS.local.md (never -n auto), one thread per worker, xdist in the dependencies, pin device/dtype in bit-exact tests (simple_complex_v1, 2 Dec)
+
 ## 6.2.1 (2026-12-02)
 - docmap package passes ruff's pyflakes rules (projects that lint tools/ failed on the 6.x copy: star re-exports, an unused variable in pack); eval case, CI installs ruff
 

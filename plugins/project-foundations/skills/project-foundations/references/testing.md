@@ -14,7 +14,14 @@ A suite everyone runs on every change must stay fast; once a run takes minutes, 
    ```
    Target: the default run under about a minute. `python -m pytest -m slow` (or `-m ''` for everything) runs the rest.
 3. **Cheap wins first.** Before marking, check whether a slow test only repeats expensive setup: a `scope="session"` fixture for read-only data, a smaller synthetic size, a shorter simulated duration often turn a slow test fast without losing what it checks.
-4. **Parallel.** With `pytest-xdist` installed, `-n auto` for the full run, once tests write only under `tmp_path` (shared output paths break parallel runs).
+4. **Parallel, capped.** With `pytest-xdist`, run on a fixed number of workers, never `-n auto` (it takes every core of a machine the person is still using): the cap is a machine fact in `AGENTS.local.md` (e.g. at most 8 of 12 cores). Once three default runs in a row pass on workers, make it the default (`addopts = "-m 'not slow' -n 8 --dist loadfile"`; `--dist loadfile` keeps module fixtures built once; `-n 0` runs serially, e.g. for pdb), and add `pytest-xdist` to the dev dependencies and the environment lock, or `-n` breaks the run elsewhere. Give each worker one BLAS/torch thread, set before numpy or torch is imported (top of `conftest.py`), or N workers times the default thread count oversubscribe the machine:
+   ```python
+   import os
+   if os.environ.get("PYTEST_XDIST_WORKER"):
+       for _var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+           os.environ.setdefault(_var, "1")
+   ```
+   Tests must write only under `tmp_path` (shared output paths break parallel runs). A test that fails only under parallel load is real information: find what reads the load (wall-clock timing, automatic device or thread choice) instead of retrying it.
 5. **When each tier runs**, written into AGENTS.md (`templates/agents.md`, Environment and commands):
    - while working: the tests the change reaches, `python -m pytest $(python tools/docmap.py tests-for --base main --paths)` (imports only: tests that reach code by path, subprocess or config are not seen, so this is never the last run);
    - before committing: the default (fast) suite;
@@ -27,6 +34,8 @@ Bugs of omission (a gradient never zeroed, a buffer never reset, a running mean 
 - **Two-step repeatability**: from a fixed state and seed, one step run twice from that same state gives identical results, and two consecutive steps match a hand-computed or reference sequence on a toy problem (a few parameters, under a second). Accumulation and stale state fail it at once.
 - **Early asserts in the real pipeline**, always on for the first few steps (`if step < 3: assert ...`), not behind a debug flag nobody turns on: gradients are None or zero before backward, buffers have the expected shape and range, state was reset at an episode or run boundary. They cost nothing and run on every real experiment and every variant.
 - **A smoke run per experiment variant**: adding a variant (to a variant registry, `templates/other-docs.md`) includes a 3-step run of the real entry point with that variant's config, so the asserts execute on its path.
+
+- **Pin what a bit-exact test depends on**: device and dtype, not an automatic choice. A `device="auto"` that times CPU against an accelerator picks differently under machine load (MPS in float32 broke a bit-exact repeat test 1 run in 6 under parallel load); test the selection rule itself with given timings.
 
 Other cheap checks worth having where they apply: a known analytic case; conservation, units and shapes; seed determinism; monotonicity in a parameter that must be monotone.
 
