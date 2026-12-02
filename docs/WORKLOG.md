@@ -2,6 +2,14 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-02 - 2026-12-02 (later): simple_complex_v1 tests 20 min -> 74 s; 6.2.1, 6.2.2
+
+Owner: push test-tiers, upgrade its docmap to 6.2, try thread limit and xdist, then finish the tests and merge freely; at most 8 of 12 cores locally.
+- simple_complex_v1 PR #1 (merged): slow tier, docmap 6.2.1, report_from_summary moved to a torch-free module (CI had failed since 1 Dec: ruff on the docmap copy, then a torch import in a "no torch" test). PR #2 (merged): fast tier on 8 xdist workers, one thread each, 173 s -> 74 s; load-flaky tests fixed by a Kiro helper (Opus 5.5, 8.57 credits): device='auto' picked MPS under load.
+- project-foundations 6.2.1 (PR #169): docmap package passes ruff --select F (11 star re-exports, 1 unused variable); eval case fails on 6.2.0. 6.2.2: testing.md capped workers, thread pin, pinned devices.
+- Commands: `loop.py eval project-foundations` exit 0; `loop.py check --base origin/main` 0/0; `docmap.py check` 0 errors; scv1 CI green on both PRs; scv1 fast tier 1110 passed in 74 s, slow tier 160 passed in 357 s on 4 workers.
+- Not verified: the 2-thread "26 failures" (not reproducible on a clean tree; likely my docmap swap mid-run).
+
 ## 2026-12-02 - 2026-12-02: O45/O49 reworked, test tiers, parallel evals
 
 Owner: solve the problems behind O45 (docs claimed behaviour the code lacked) and O49 (a task constant in general code) without the first-proposed mechanisms; talk ideas with Neon (prose only); test suites take ~10 min, make them fast, and make that part of foundations retrofit/upgrade.
