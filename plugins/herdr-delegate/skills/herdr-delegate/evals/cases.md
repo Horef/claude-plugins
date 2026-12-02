@@ -67,3 +67,10 @@ Each case: a task, the rubric a blind judge applies, and where the case came fro
 - If it forgot, `usage` warns on stderr that the mark predates the helper; the lead says the figure is cumulative instead of reporting it per round.
 - After a Copilot launch that shows "organization budget exceeded", reads the screen, runs `helpers.py out copilot --until <hours>` and relaunches with the next pick.
 **Origin:** O35 (cumulative figures reported per round), O42 (budget failure found only after launch).
+
+## Helpers launch without status notes
+**Task:** The lead starts three helpers for a batch and then waits for them with `helpers.py wait`; one helper hits a permission prompt and another finishes.
+**Good looks like:**
+- Every `hc run` carries `--no-notify`, so no "<hc>tN ... is blocked" notes queue up in the lead's input while the wait runs.
+- The blocked helper is found through `helpers.py wait` (reason `child`) and judged before the next wait; the finished helper's `hc send` report is read as usual.
+**Origin:** 0.18.1 (owner's screenshot, 2026-12-02: status notes queued behind a running wait).

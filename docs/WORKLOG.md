@@ -2,6 +2,10 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-02 - 2026-12-02 (end): herdr-delegate 0.18.1
+
+Owner (screenshot): hc status notes pile up behind `helpers.py wait` and are useless. Launch line now `hc run --no-notify`; live check: a --no-notify child's `hc send` and its exit both reached `wait`, no note typed. `wait` itself unchanged (a sender-less message is also how the person types: evals/wait_cases.py case 4). Commands: `loop.py eval herdr-delegate` exit 0, `loop.py check --base origin/main` 0/0.
+
 ## 2026-12-02 - 2026-12-02 (later): simple_complex_v1 tests 20 min -> 74 s; 6.2.1, 6.2.2
 
 Owner: push test-tiers, upgrade its docmap to 6.2, try thread limit and xdist, then finish the tests and merge freely; at most 8 of 12 cores locally.

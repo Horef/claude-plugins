@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.18.1 (2026-12-02)
+- launch helpers with hc run --no-notify: helpers.py wait reads states from hc, so hc's typed status notes only queued as duplicate turns behind a running wait (owner screenshot)
+
 ## 0.18.0 (2026-12-01)
 - helpers.py wait: ends only for news (a helper that stopped, blocked or exited, a message from the person or a live helper), skips notes from killed helpers; SKILL.md step 4 uses it instead of hc wait --children any (O37) (O37)
 - Steps that may wait more than ~5 minutes at a time go to a helper, not a Claude subagent (5-minute subagent caches; owner request 2026-12-01)
