@@ -16,7 +16,9 @@ jobs:
       - name: strange-loop unit tests
         run: python plugins/strange-loop/skills/strange-loop/scripts/loop.py eval strange-loop
       - name: project-foundations evals (docmap on a fixture project)
-        run: python plugins/strange-loop/skills/strange-loop/scripts/loop.py eval project-foundations
+        run: |
+          python -m pip install -q ruff
+          python plugins/strange-loop/skills/strange-loop/scripts/loop.py eval project-foundations
       - name: scientific-figures evals (build, lint and render every worked example)
         run: |
           sudo apt-get install -y -q graphviz >/dev/null
