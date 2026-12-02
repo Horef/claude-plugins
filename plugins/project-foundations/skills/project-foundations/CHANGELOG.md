@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.2.1 (2026-12-02)
+- docmap package passes ruff's pyflakes rules (projects that lint tools/ failed on the 6.x copy: star re-exports, an unused variable in pack); eval case, CI installs ruff
+
 ## 6.2.0 (2026-12-02)
 - docmap tests-for --base/--paths, pack tested-by, check --base drift and general-code constant hints; references/testing.md (test tiers, state tests, numbers from outside, claims-first debugging); retrofit 8a and upgrade 6c measure and split slow tests (O45, O49)
 

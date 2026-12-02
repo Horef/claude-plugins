@@ -2245,6 +2245,17 @@ def experiments_template_suggests_a_variant_registry():
     expect("Variant registry" in text and "one row per variant" in text, "templates/other-docs.md describes the variant registry")
     expect("variant registry" in (SKILL_DIR / "references/modules.md").read_text(encoding="utf-8"), "the experiments row of modules.md points to it")
 
+@case("python-impl", "6.2.1")
+def package_passes_pyflakes_rules():
+    """Projects lint their tools/ folder (ruff, pyflakes rules): the copied docmap package must pass `ruff check --select F` (skipped when ruff is missing)"""
+    probe = subprocess.run([sys.executable, "-m", "ruff", "--version"], capture_output=True, text=True)
+    if probe.returncode != 0:
+        print("    (ruff not installed: skipped)")
+        return
+    p = subprocess.run([sys.executable, "-m", "ruff", "check", "--no-cache", "--select", "F", str(DOCMAP.parent / "docmap"), str(DOCMAP)], capture_output=True, text=True)
+    expect(p.returncode == 0, "the docmap package passes ruff's pyflakes rules", p)
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 

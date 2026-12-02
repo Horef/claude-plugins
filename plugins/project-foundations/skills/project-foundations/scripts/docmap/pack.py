@@ -197,7 +197,7 @@ def cmd_pack(args):
     sections.append(("Decisions, results, docs, facts (live first)", 0.30, [it[3] for it in items] + facts))
 
     tl = []
-    tests, seen_t = [], set()
+    tests = []
     queue = [m.name for m in sel_mods]
     parent = {n: None for n in queue}
     for cur in queue:
