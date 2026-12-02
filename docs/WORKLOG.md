@@ -2,6 +2,17 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-02 - 2026-12-02: O45/O49 reworked, test tiers, parallel evals
+
+Owner: solve the problems behind O45 (docs claimed behaviour the code lacked) and O49 (a task constant in general code) without the first-proposed mechanisms; talk ideas with Neon (prose only); test suites take ~10 min, make them fast, and make that part of foundations retrofit/upgrade.
+- Design: two prose rounds with agy Gemini 4 Neon high (0.3 % of the weekly Gemini limit); dropped invariant tags, docstring-claim coverage, literal provenance, constant duplicates, AST field lifecycle (autograd writes .grad), scale-invariance tests (a bar on a normalised index is scale-free).
+- project-foundations 6.2.0 (PR #166): docmap tests-for --base/--paths, pack tested-by/[untested], check --base info hints (docstring drift; new defaults/module constants in general_paths); references/testing.md; Retrofit 8a, Upgrade 6c; template lines; judged case. Code by Copilot helper (Sonnet 5.5, 102 AIC), guidance by the lead.
+- strange-loop 2.9.0 (PR #167): loop.py eval several units / --all / --changed / --skip / -j; CI one call. Copilot helper (38 AIC).
+- Profiles (Kiro Haiku helpers, 0.18 + 0.32 credits): genome evals 291 s sequential (gui-design 74, research-writing 70, local-run-queue 51); recorded as gui-design O20, local-run-queue O3, research-writing O39. simple_complex_v1: 1199 s, 1270 tests.
+- simple_complex_v1 branch `test-tiers` (Copilot helper, 59 AIC; not pushed or merged, owner's call): slow marker + addopts, 161 tests marked, CI -m ''; default run 173 s.
+- Commands: `loop.py eval` exit 0 for project-foundations and strange-loop; `loop.py check --base origin/main` 0/0; `docmap.py check` 0 errors; CI green on #166 and #167; installed in both accounts.
+- Not verified: hints and tested-by used in a real session; simple_complex_v1's docmap copy still older (tests-for --base needs its upgrade); pytest-xdist and thread limits there untried.
+
 ## 2026-12-01 - 2026-12-01 (late): split merged, bump sets version constants, variant registry
 
 Owner: merge the split; do O32 and O50; explain O45 and O49 again (the first explanation was easy to miss).
