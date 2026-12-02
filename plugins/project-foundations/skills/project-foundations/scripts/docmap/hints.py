@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ast
+import builtins
+import re
 import sys
 
 from . import ctx
@@ -63,11 +65,19 @@ def functions(tree) -> dict[str, ast.AST]:
     return out
 
 
+PLAIN_METHODS = {"get", "items", "keys", "values", "append", "extend", "add", "update", "pop", "setdefault", "join", "format",
+                 "split", "strip", "startswith", "endswith", "lower", "upper", "copy", "sort", "sorted", "read", "write"}
+
+
 def called_names(fn) -> set[str]:
+    """The dotted names a function calls (`helper`, `self.step`, `np.mean`), without builtins, generic container and string
+    methods, and calls on an expression (`d["k"].get`), which say little about what the function does."""
     names = set()
     for n in ast.walk(fn):
         if isinstance(n, ast.Call) and isinstance(n.func, (ast.Name, ast.Attribute)):
-            names.add(ast.unparse(n.func))
+            name = ast.unparse(n.func)
+            if re.fullmatch(r"[\w.]+", name) and not hasattr(builtins, name) and name.split(".")[-1] not in PLAIN_METHODS:
+                names.add(name)
     return names
 
 
