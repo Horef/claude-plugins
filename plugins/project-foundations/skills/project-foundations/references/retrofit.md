@@ -13,4 +13,5 @@ Templates: read one only when you create that file or restructure an existing on
 6a. **Id clashes**: if the existing docs already use bare `D<n>` ids of another ledger (a lab's or a fork's own decision numbers), give the new decision ledger a free prefix (`TD`, `PD`) through `indexes` (`references/docmap-config.md`, Ids) instead of numbering it `D1...`; otherwise `check` warns about every old citation. Exempt files only with `id_missing_exempt`.
 7. **Check claims against the code**: STATUS or old instructions often describe work that doesn't exist. Correct the snapshot and say so.
 8. Then do Step 4.
+8a. **Test tiers**: measure the suite (`--durations`) and, if the default run takes over about a minute, mark the slow tier and set the default to skip it (`references/testing.md`, section 1); record the before/after times in the WORKLOG entry. Add the tier lines to AGENTS.md (`templates/agents.md`).
 9. **Commit in reviewable steps**, each leaving the repo consistent (docs before the instruction file that references them).

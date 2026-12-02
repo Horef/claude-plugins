@@ -26,7 +26,7 @@ Exit codes:
 | 1 | `check` found at least one `error:` line; any usage error or refused request (the message goes to stderr, or is the whole output of an unknown command) |
 | other | not used; a crash is a failure |
 
-Standard streams: results on stdout, reasons for a refusal on stderr. `check` prints `warning: ...` lines, then `error: ...` lines, then exactly one summary `docmap check: E error(s), W warning(s)`. Cases match on the substance of the message (a file name, a config key, an id), not on the whole sentence; keep those tokens when rewording.
+Standard streams: results on stdout, reasons for a refusal on stderr. `check` prints `warning: ...` lines, then `error: ...` lines, then exactly one summary `docmap check: E error(s), W warning(s)`. With `check --base REF`, `info: ...` lines (docstring drift, new constants in `general_paths`; see `docmap-config.md`) come before the warnings; they are in neither count and never change the exit code. Cases match on the substance of the message (a file name, a config key, an id), not on the whole sentence; keep those tokens when rewording.
 
 `update` is idempotent: a second run changes nothing and `check` is green right after it. `check` fails when anything generated is stale (map, folder tables, ledger indexes, facts), never when only warnings exist.
 
@@ -57,6 +57,7 @@ Read from `[tool.docmap]` in `pyproject.toml`, or from the top level of `docmap.
 | `runs_id_pattern` | none: only `Run:` values matching it whole are checked against the run index |
 | `facts`, `facts_out` | none, `docs/FACTS.md` |
 | `workflows_dir`, `workflow_churn_lines` | `docs/workflows`, 50 |
+| `general_paths` | `[]` (globs): `check --base REF` lists new numeric defaults and module-level constants in matching files; empty: off |
 | `indexes` | decisions (`^## (D\d+)\.\s*(.+)$`) and results (`^#{2,3} (\d+[a-z]?)\.(?!\d)\s*(.+)$`) |
 
 Globs are `fnmatch` style on repo-relative POSIX paths (`*` crosses `/`).

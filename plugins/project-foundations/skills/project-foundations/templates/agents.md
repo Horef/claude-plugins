@@ -23,6 +23,7 @@ Goal, scope and open questions: `docs/BRIEF.md`. Scaffolding: the project-founda
 ## Environment and commands
 - `python` means the interpreter named by `python` in `AGENTS.local.md` (<how the env is built, e.g. `conda env create -f env/environment.yml`>); never the base interpreter. (Python projects only; for another toolchain name its key instead.)
 - Install: `<command>`. Tests (offline, fast): `<command>`. Docs check: `python tools/docmap.py check`.
+- [python-graph] Tests in tiers (`references/testing.md` in the project-foundations skill): while working, the tests the change reaches: `python -m pytest $(python tools/docmap.py tests-for --base main --paths)`; before committing, the default run (slow tests skipped); before merging, everything (`-m ''`). A test that is slow by nature gets `@pytest.mark.slow` in the same commit.
 - [compute] Limits: stay within `memory_budget` (AGENTS.local.md); ask before <heavy work>; heavy jobs run on <where; access details under `compute` in AGENTS.local.md>.
 
 ## Boundaries
@@ -34,6 +35,8 @@ Goal, scope and open questions: `docs/BRIEF.md`. Scaffolding: the project-founda
 ## Conventions
 - **Design for what will vary next.** Before building something that will keep being used (a screen, a config schema, a file format, a function's signature, a report or figure layout), ask what it will have to hold next: new parameters, conditions, item kinds, tests. Make it handle them from the data (iterate over fields, diff an item against its siblings, name values from their keys and units) rather than from a hand-written list of today's cases; where a special case stays, anything it does not list must still show or fail loudly, never vanish.
 - **One id, one meaning.** A bare id such as `H1` or `A3` must mean one thing across the repo. Project-wide families (D decisions, R results) are numbered once; ids local to one folder (a plan's steps, a ledger's rows, a question's hypotheses) carry that folder's short tag when cited from outside it (`NB-H1`, not `H1`). `docmap.py check` warns when a file cites an id bare that is defined in several places; `docmap.py ids` lists the families and where each is defined.
+- **General code takes its numbers from outside.** Task-scale values (thresholds, bars, sizes chosen for one task) are required arguments with no default, set in config next to the decision behind them; only the method's own constants stay in code.
+- **Surprising result: check the claims first.** Docstrings and comments are claims: before theorising, check the few on the critical path in a short run, and leave the check behind as a test or an early assert. Code that carries state across steps (training loops, simulations) gets a two-step repeatability test and always-on asserts for the first steps.
 <Only project-wide rules an agent would get wrong. Folder-specific rules live in that folder's README.>
 
 ## Keeping the project maintained

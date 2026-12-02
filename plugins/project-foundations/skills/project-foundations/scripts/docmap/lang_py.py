@@ -169,6 +169,19 @@ def importers(mods):
     return by
 
 
+def reach(imp, starts: list[str]) -> dict[str, str | None]:
+    """Every module that imports one of `starts`, directly or through others, with the module it was found from (None for a start);
+    breadth first, so the shortest import chain wins."""
+    parent = {n: None for n in starts}
+    queue = list(starts)
+    for cur in queue:
+        for src in sorted(imp.get(cur, ())):
+            if src not in parent:
+                parent[src] = cur
+                queue.append(src)
+    return parent
+
+
 # ---------------------------------------------------------------- summaries
 def file_summary(path: str, mods_by_path: dict[str, Module]) -> str:
     if path in mods_by_path:

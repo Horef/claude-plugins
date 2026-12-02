@@ -14,6 +14,7 @@ from .ctx import (
 )
 from .docs import code_dirs, generated, read_whole_costs
 from .git_ops import conflicted, merged_worktrees, numbered_prefix, old_worklog_entries
+from .hints import diff_hints
 from .ids import id_warnings, typed_id_warnings
 from .lang_py import file_summary
 from .lifecycle import (
@@ -124,7 +125,8 @@ def row_dates(text: str, today) -> list:
     return out
 
 
-def cmd_check(_args):
+def cmd_check(args):
+    base = args[args.index("--base") + 1] if "--base" in args[:-1] else None
     cmd = self_cmd()
     files = tracked_files()
     gen, mods = generated(files)
@@ -335,6 +337,8 @@ def cmd_check(_args):
             errors.append(f"{msg}; idle {idle:.0f} day(s), over worktree_stale_days = {ctx.CFG['worktree_stale_days']}")
         else:
             warn(2, msg)
+    for line in diff_hints(base) if base else []:   # info only: not counted, never changes the exit code
+        print(line)
     for _rank, w in sorted(warnings, key=lambda x: x[0]):
         print(f"warning: {w}")
     for e in errors:

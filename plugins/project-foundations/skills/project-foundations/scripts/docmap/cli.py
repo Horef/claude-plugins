@@ -3,7 +3,9 @@
 Installed by the project-foundations skill (source: its scripts/docmap.py; see DOCMAP_VERSION). Commands (run from the repository root):
   python tools/docmap.py update        regenerate docs/MAP.md, the generated block in every folder
                                        README.md, and the indexes in DECISIONS.md / RESULTS.md
-  python tools/docmap.py check         CI gate: exit 1 if anything generated is stale or docs are broken
+  python tools/docmap.py check [--base REF]
+                                       CI gate: exit 1 if anything generated is stale or docs are broken; --base REF adds
+                                       info-only hints about Python files changed since REF (docstring drift, new constants)
   python tools/docmap.py where NAME    where a class/function is defined, who imports it, where it is used
   python tools/docmap.py show PATH     a file's docstring, public symbols with signatures, importers
   python tools/docmap.py uses PATH     what a module imports from the repo and what imports it
@@ -22,8 +24,10 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
   python tools/docmap.py why TARGET [--limit N]
                                        why a function, Class.method, file or PATH:START-END exists: the commits that touched
                                        those lines (git log -L), the D/R ids they cite with titles, ledger entries naming it
-  python tools/docmap.py tests-for PATH...
-                                       the test files that import PATH, directly or through other modules
+  python tools/docmap.py tests-for [PATH...] [--base REF] [--paths]
+                                       the test files that import PATH, directly or through other modules; --base REF:
+                                       the Python files changed since REF (merge base, working tree) as PATHs;
+                                       --paths: only the test paths on one line, for `pytest $(... --paths)`
   python tools/docmap.py pack QUERY... [--files PATH...] [--budget TOKENS]
                                        one budgeted orientation brief for a topic: files, signatures, field flow, live
                                        decisions/results/facts, tests, recent commits; never over the budget
