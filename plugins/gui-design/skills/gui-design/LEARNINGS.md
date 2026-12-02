@@ -6,6 +6,7 @@ Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen 
 
 ## Open
 - O3 2026-11-01 [wish] 6 Surfaces: Claude Code mod panes (terminal, desktop) cannot be rendered by the agent; a text dump of the drawn pane from the mod test harness would close the look loop for mods. (claude-code, first release; model-router 0.8-0.11 reworks)
+- O20 2026-12-02 [friction] evals: run.py takes ~72 s, 45 s of it lint_ui.py started 15 times with a fresh headless Chrome each (~3 s); batch lint calls per Chrome start or drop duplicate calls (expected -20-30 s; it is the floor of loop.py eval --all -j 4) (claude-code, genome eval profile 2026-12-02)
 
 ## Resolved
 - O19 2026-12-01 [win] terminal.md: owner's screenshot of model-router showed a no-wrap row of buttons wider than the pane squeezing 'Expand all' into one column that ran down over the step rows; the element tree from findAll (type, props, text, children) let a test flag such rows at 48 columns (claude-code, model-router 0.47.1) → 0.6.2

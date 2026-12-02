@@ -5,6 +5,7 @@ One line each: `- O<n> <date> [<kind>] <section>: <what happened, what would hav
 Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen N times; ` → <version>` = resolved there.
 
 ## Open
+- O3 2026-12-02 [friction] evals: ~51 s; 35 fixed sleeps (6.6 s) and real process trees in test_est_override_and_peak, test_admission_budget, test_kill_requeue; poll with wait_for instead of fixed sleeps (~5 s saved); do not parallelise its cases (ps checks) (claude-code, genome eval profile 2026-12-02)
 
 ## Resolved
 - O2 2026-11-14 [failure] A job that exits before its first memory sample records peak_gb 0 (runq.py:489-490) and runq.py:270 then estimates 0 GB, admitting a whole batch; docstring runq.py:19-21 says peaks only raise the estimate (eval grading 2026-11-14) → 0.3.0
