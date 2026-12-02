@@ -1993,6 +1993,127 @@ def pack_ranks_source_files_before_test_files():
                "pack lists source files before test files, in Files and in Signatures", p)
 
 
+@case("python-graph", "6.2.0")
+def tests_for_base_selects_tests_of_changed_files():
+    """tests-for --base REF [--paths]: tests reaching the files changed since the merge base (committed, uncommitted, untracked)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        mod = lambda name: f'"""{name}."""\n\n\ndef {name}():\n    return 1\n'
+        test = lambda name: f"from p.{name} import {name}\n\n\ndef test_{name}():\n    assert {name}()\n"
+        fixture(root, {
+            "p/__init__.py": '"""P."""\n', **{f"p/{n}.py": mod(n) for n in ("core", "other", "gone", "main_only", "idle")},
+            "p/pipe.py": '"""Pipe."""\nfrom p.core import core\n\n\ndef pipe():\n    return core()\n',
+            **{f"tests/test_{n}.py": test(n) for n in ("core", "other", "gone", "main_only", "idle")},
+            "tests/test_pipe.py": "from p.pipe import pipe\n\n\ndef test_pipe():\n    assert pipe()\n",
+        })
+        sh(root, "git", "checkout", "-q", "-b", "feat")
+        (root / "p/other.py").write_text(mod("other") + "\n\ndef more():\n    return 2\n", encoding="utf-8")
+        sh(root, "git", "commit", "-qam", "committed change")
+        sh(root, "git", "checkout", "-q", "main")
+        (root / "p/main_only.py").write_text(mod("main_only") + "\n\ndef more():\n    return 2\n", encoding="utf-8")
+        sh(root, "git", "commit", "-qam", "main moved on")
+        sh(root, "git", "checkout", "-q", "feat")
+        (root / "p/core.py").write_text(mod("core") + "\n\ndef more():\n    return 2\n", encoding="utf-8")   # uncommitted
+        (root / "p/fresh.py").write_text(mod("fresh"), encoding="utf-8")                                    # untracked
+        (root / "tests/test_fresh.py").write_text(test("fresh"), encoding="utf-8")                          # an untracked test file
+        (root / "p/gone.py").unlink()                                                                         # deleted: skipped
+        p = docmap(root, "tests-for", "--base", "main", "--paths")
+        expect(p.returncode == 0 and p.stdout == "tests/test_core.py tests/test_fresh.py tests/test_other.py tests/test_pipe.py\n",
+               "tests-for --base main --paths prints one line of the tests reaching changed files (merge base, uncommitted, untracked; not main's own change, not a deleted file)", p)
+        p = docmap(root, "tests-for", "--base", "main")
+        expect(p.returncode == 0 and "tests/test_pipe.py  (via p/pipe.py)" in p.stdout and "tests/test_idle.py" not in p.stdout
+               and "tests/test_main_only.py" not in p.stdout, "tests-for --base keeps the human output with import chains", p)
+        sh(root, "git", "checkout", "-q", "--", "p/core.py")
+        sh(root, "git", "clean", "-fdq")
+        p = docmap(root, "tests-for", "--base", "feat", "--paths")
+        expect(p.returncode == 0 and p.stdout == "", "tests-for --paths prints nothing and exits 0 when no test is reached", p)
+        p = docmap(root, "tests-for", "--base", "no-such-ref", "--paths")
+        expect(p.returncode != 0, "tests-for --base on an unknown revision fails", p)
+
+
+@case("python-graph", "6.2.0")
+def pack_shows_which_tests_reach_modules_and_functions():
+    """pack: tested-by per module (importers, transitive) and per function (name used in those tests); [untested] otherwise"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {
+            "src/__init__.py": '"""Src."""\n',
+            "src/widget.py": '"""Widget parts."""\n\n\ndef covered_widget():\n    return 1\n\n\ndef bare_widget():\n    return 2\n',
+            "src/widget_api.py": '"""Widget api."""\nfrom src.widget import covered_widget\n\n\ndef api():\n    return covered_widget()\n',
+            "src/widget_lonely.py": '"""Widget with no tests."""\n\n\ndef lonely_widget():\n    return 3\n',
+            "tests/test_widget.py": "from src.widget import covered_widget\n\n\ndef test_it():\n    assert covered_widget()\n",
+            "tests/test_api.py": "from src.widget_api import api\n\n\ndef test_api():\n    assert api()\n",
+        })
+        p = docmap(root, "pack", "widget", "--budget", "3000")
+        sigs = p.stdout.partition("## Signatures")[2].partition("\n## ")[0]
+        expect("src/widget.py  [tested by tests/test_api.py, tests/test_widget.py]" in sigs and "src/widget_lonely.py  [untested]" in sigs,
+               "pack marks a module with the tests importing it directly or transitively, and [untested] when none does", p)
+        expect(re.search(r"def covered_widget\(\).*\[tests: tests/test_widget.py\]", sigs) and re.search(r"def bare_widget\(\).*\[untested\]", sigs)
+               and re.search(r"def lonely_widget\(\)(?!.*untested)", sigs),
+               "pack marks a function with the tests that use its name, [untested] if its module has tests and none uses it", p)
+        p = docmap(root, "pack", "widget", "--budget", "400")
+        expect(p.returncode == 0 and len(p.stdout) // 4 <= 400, "pack with tested-by stays within a small budget", p)
+
+
+@case("python-graph", "6.2.0")
+def check_base_hints_docstring_drift():
+    """check --base REF: info line for a documented function whose parameters or calls changed but docstring did not; exit code and counts unchanged"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        body = ('"""Pure arithmetic core."""\n\n\ndef add(a, b):\n    """Add two numbers."""\n    return a + b\n\n\n'
+                'def sub(a, b):\n    """Subtract."""\n    return a - b\n\n\ndef mul(a, b):\n    """Multiply."""\n    return a * b\n\n\n'
+                'def neg(a):\n    return -a\n')
+        fixture(root, {"demo/core.py": body}, commit=False)
+        docmap(root, "update")
+        sh(root, "git", "add", "-A"); sh(root, "git", "commit", "-qm", "base")
+        new = (body.replace("def add(a, b):", "def add(a, b, c=0):").replace("return a + b", "return int(a + b + c)")
+               .replace('"""Subtract."""', '"""Subtract b from a."""').replace("return a - b", "return abs(a - b)")
+               .replace("def neg(a):", "def neg(a, k):").replace("return -a", "return -a * k"))
+        (root / "demo/core.py").write_text(new, encoding="utf-8")
+        docmap(root, "update")
+        plain = docmap(root, "check")
+        p = docmap(root, "check", "--base", "HEAD")
+        info = [ln for ln in p.stdout.splitlines() if ln.startswith("info:")]
+        expect(len(info) == 1 and "demo/core.py:" in info[0] and " add: " in info[0] and "docstring unchanged" in info[0],
+               "check --base prints one info line: add changed parameters and calls under an unchanged docstring (not sub, whose docstring changed; not neg, which has none)", p)
+        expect(p.returncode == 0 and plain.returncode == 0 and p.stdout.splitlines()[-1] == plain.stdout.splitlines()[-1]
+               and "0 error(s)" in p.stdout, "the info line counts as neither an error nor a warning and leaves the exit code alone", p)
+        p = docmap(root, "check", "--base", "no-such-ref")
+        expect(p.returncode == plain.returncode and "info:" not in p.stdout, "check --base on an unknown revision skips the hints and still checks", p)
+        p = docmap(root, "check")
+        expect("info:" not in p.stdout, "check without --base prints no info lines", p)
+
+
+@case("python-graph", "6.2.0")
+def check_base_hints_new_constants_in_general_code():
+    """check --base REF with general_paths: new numeric parameter defaults and module-level constants (not 0/1/-1/2, not in bodies)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        cfg = FILES["pyproject.toml"].replace("[[tool.docmap.forbid]]", '[tool.docmap]\ngeneral_paths = ["lib/*.py"]\n\n[[tool.docmap.forbid]]')
+        base_lib = '"""Library."""\nG_MIN = 0.3\n\n\ndef fit(x, tol=1e-3):\n    return x\n'
+        fixture(root, {"pyproject.toml": cfg, "lib/__init__.py": '"""Lib."""\n', "lib/README.md": "# lib/\n\nGeneral library code.\n", "lib/model.py": base_lib,
+                       "demo/other.py": '"""Task code."""\n\n\ndef run(x, k=7):\n    return x\n'}, commit=False)
+        docmap(root, "update")
+        sh(root, "git", "add", "-A"); sh(root, "git", "commit", "-qm", "base")
+        (root / "lib/model.py").write_text(
+            '"""Library."""\nG_MIN = 0.3\nG_MAX = 0.9\nSPAN = (-0.5, 3)\nPAIR = 2\nWORDS = ("a", 5.5 * 2)\n\n\n'
+            'def fit(x, tol=1e-3, g_min=0.25, n=1, k=2, cap=None):\n    y = 0.77\n    return x * y\n', encoding="utf-8")
+        (root / "demo/other.py").write_text('"""Task code."""\n\n\ndef run(x, k=7, q=0.4):\n    return x\n', encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check", "--base", "HEAD")
+        info = [ln for ln in p.stdout.splitlines() if ln.startswith("info:")]
+        text = "\n".join(info)
+        expect(all(s in text for s in ("default g_min=0.25", "constant G_MAX=0.9", "constant SPAN=(-0.5, 3)")) and "lib/model.py:" in text,
+               "check --base lists new numeric defaults and module-level constants (negative numbers and tuples included) in general_paths files", p)
+        expect(not any(s in text for s in ("G_MIN", "tol=", "n=1", "k=2", "PAIR", "WORDS", "0.77", "q=0.4")),
+               "check --base leaves out unchanged constants, 0/1/-1/2, expressions, literals in bodies and files outside general_paths", p)
+        plain = docmap(root, "check")
+        expect(p.returncode == 0 and "0 error(s)" in p.stdout and p.stdout.splitlines()[-1] == plain.stdout.splitlines()[-1], "the constant hints are info only: counts and exit code unchanged", p)
+        (root / "pyproject.toml").write_text(FILES["pyproject.toml"], encoding="utf-8")
+        p = docmap(root, "check", "--base", "HEAD")
+        expect("info:" not in p.stdout, "without general_paths the constant hint is off", p)
+
+
 @case("python-graph", "5.24")
 def self_attr_calls_resolve_through_init():
     """self.x = Repo(...) in __init__ makes self.x.method() resolve in calls"""

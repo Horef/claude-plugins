@@ -79,6 +79,7 @@ DEFAULTS = {
     "id_resolve": [],                   # typed id prefixes to verify resolve to a definition in docs, e.g. ["O", "R", "RULE"] (O26)
     "workflows_dir": "docs/workflows",  # folder of workflow cards whose file paths, line ranges and churn are checked (O40)
     "workflow_churn_lines": 50,         # warn when a file cited by a workflow card changed by more lines since the card's date (O40)
+    "general_paths": [],                # globs of general (not task-specific) code: `check --base REF` lists new numeric defaults and constants there; empty: off
 }
 STATUS_LINE = re.compile(r"^(?:>\s*)?\**Status\**:?\**:?\s*(current|proposal|superseded|historical)\b(.*)$", re.I)
 DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")

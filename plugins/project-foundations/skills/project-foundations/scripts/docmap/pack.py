@@ -1,6 +1,7 @@
 """The `pack` command: a token-budgeted reading list for a question."""
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from collections import defaultdict
@@ -10,7 +11,7 @@ from . import ctx
 from .ctx import CODE_EXT, git_run, plural, self_cmd, stem, tokens, tracked_files, under
 from .docs import doc_entries, find_tier, readme_description
 from .git_ops import ledger_entries
-from .lang_py import Graph, analyse, field_sites, file_summary, importers, is_test_file
+from .lang_py import Graph, analyse, field_sites, file_summary, importers, is_test_file, reach
 
 
 PACK_STOP = {"the", "and", "for", "how", "does", "what", "where", "why", "with", "from", "into", "this", "that", "is", "are", "of", "to", "in", "on", "a"}
@@ -95,6 +96,19 @@ def cmd_pack(args):
     sel_mods = [path_mod[f] for f in chosen if f in path_mod]
     imp = importers(mods)
     cmd = self_cmd()
+    tested = {m.name: sorted(mods[n].path for n in reach(imp, [m.name]) if is_test_file(mods[n].path))
+              for m in sel_mods if not is_test_file(m.path)}   # source module -> the test files that import it, directly or not
+    test_names = {}
+
+    def names_in(test_path: str) -> set[str]:
+        if test_path not in test_names:
+            tree = path_mod[test_path].tree
+            test_names[test_path] = set() if tree is None else {n.id if isinstance(n, ast.Name) else n.attr
+                                                                for n in ast.walk(tree) if isinstance(n, (ast.Name, ast.Attribute))}
+        return test_names[test_path]
+
+    def test_list(paths: list[str], limit: int) -> str:
+        return ", ".join(paths[:limit]) + (f" +{len(paths) - limit}" if len(paths) > limit else "")
 
     ledger = ledger_entries()
     items = []   # (distinct, tf, live, text)
@@ -132,7 +146,8 @@ def cmd_pack(args):
         m = path_mod.get(f)
         n = len(imp.get(m.name, ())) if m else 0
         summary = file_summary(f, path_mod)
-        flines.append(f"  {f}" + (f"  {summary[:80]}" if summary else "") + (f"  [imported by {n}]" if n else ""))
+        flines.append(f"  {f}" + (f"  {summary[:80]}" if summary else "") + (f"  [imported by {n}]" if n else "")
+                      + ("" if not m or m.name not in tested else f"  [tested by {len(tested[m.name])}]" if tested[m.name] else "  [untested]"))
     dirs = list(dict.fromkeys(str(Path(f).parent) for f in chosen if str(Path(f).parent) != "."))
     for d_ in dirs[:3]:
         if desc := readme_description(d_):
@@ -156,10 +171,12 @@ def cmd_pack(args):
     syms.sort(key=lambda x: (x[0], x[1], x[2], x[3], x[4].line))
     slines, last = [], None
     for _t, _s, _r, path, d in syms:
+        tests = tested.get(d.mod)
         if path != last:
-            slines.append(f"  {path}")
+            slines.append(f"  {path}" + ("" if tests is None else f"  [tested by {test_list(tests, 3)}]" if tests else "  [untested]"))
             last = path
-        slines.append(f"    {d.line:>5}  {d.sig}")
+        hit = [t for t in tests or () if d.qual.split(".")[-1] in names_in(t)]
+        slines.append(f"    {d.line:>5}  {d.sig}" + ("" if not tests else f"  [tests: {test_list(hit, 2)}]" if hit else "  [untested]"))
     sections.append(("Signatures (read the lines before editing)", 0.33, slines))
 
     flds = []

@@ -10,9 +10,10 @@ from pathlib import Path
 from . import ctx
 from .ctx import CODE_EXT, limit_opt, parse_flags, plural, self_cmd, tokens, tracked_files, under
 from .docs import load_structured
+from .hints import changed_py_files, merge_base
 from .lang_py import (
     Graph, TYPE_METHODS, analyse, edges_via, field_sites, file_summary, find_defs, find_module, importer_list,
-    importers, internal_edges, is_test_file, owner_label, sccs, scope_mods, stub_targets,
+    importers, internal_edges, is_test_file, owner_label, reach, sccs, scope_mods, stub_targets,
 )
 
 
@@ -290,24 +291,24 @@ def cmd_map(args):
 
 def cmd_tests_for(args):
     """The test files that import PATH, directly or through other modules: what to run after editing it."""
-    usage = "usage: docmap.py tests-for PATH..."
-    if not args or any(a.startswith("--") for a in args):
+    usage = "usage: docmap.py tests-for [PATH...] [--base REF] [--paths]"
+    pos, opts = parse_flags(args, usage, valued=("--base",), bools=("--paths",))
+    if not pos and "--base" not in opts:
         sys.exit(usage)
     mods = analyse(tracked_files())
     imp = importers(mods)
     starts = []
-    for a in args:
+    for a in pos:
         m = find_module(a, mods)
         if not m:
             sys.exit(f"{a}: not a Python module in the repository")
         starts.append(m.name)
-    parent = {n: None for n in starts}   # breadth first, so the shortest import chain wins
-    queue = list(starts)
-    for cur in queue:
-        for src in sorted(imp.get(cur, ())):
-            if src not in parent:
-                parent[src] = cur
-                queue.append(src)
+    if base := opts.get("--base"):
+        if (mb := merge_base(base)) is None:
+            sys.exit(f"--base {base}: not a git revision")
+        starts += [m.name for p in changed_py_files(mb) if (m := find_module(p, mods))]
+        starts = list(dict.fromkeys(starts))
+    parent = reach(imp, starts)
     hits = []
     for n in parent:
         if not is_test_file(mods[n].path):
@@ -318,7 +319,15 @@ def cmd_tests_for(args):
             c = parent[c]
         hits.append((len(via), mods[n].path, via))
     hits.sort()
-    print(f"tests for {', '.join(mods[n].path for n in starts)}: {plural(len(hits), 'test file')}")
+    if opts.get("--paths"):
+        if hits:
+            print(" ".join(sorted(h[1] for h in hits)))
+        return
+    what = ", ".join(mods[n].path for n in starts[:6]) + (f" (+{len(starts) - 6})" if len(starts) > 6 else "")
+    if not starts:
+        print(f"tests for changes since {base}: no changed Python files")
+        return
+    print(f"tests for {what}: {plural(len(hits), 'test file')}")
     for _hops, path, via in hits[:20]:
         print(f"  {path}" + (f"  (via {' -> '.join(via)})" if via else ""))
     if len(hits) > 20:
