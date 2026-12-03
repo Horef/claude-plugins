@@ -127,8 +127,10 @@ export type Warm = {
 
 /** Options that hold for every chat, kept in the mod's store and read again each minute. */
 export type Prefs = {
-  /** Every chat's warmer is on (until 12 h after its last message) unless switched off in that chat. */
+  /** Every chat's warmer is on (until `everyChatFor` after its last message) unless switched off in that chat. */
   everyChat: boolean
+  /** How long after a chat's last message an "Every chat" warmer rests, in ms; 0 = never (absent: 12 h). */
+  everyChatFor?: number
   /** The mod compacts a quiet chat before its cache lapses, in place of Claude Code's idle compaction. */
   idleCompact: boolean
   /** Helper chats' warmers are on until the helper is closed (absent: true, the default). */

@@ -133,6 +133,7 @@ const CONFIG = {
   },
   dropOrder: [
     'session', 'files', 'lastTurn', 'resetacct', 'resetcodex', 'resetargon', 'resetagy', 'resetcopilot', 'resetkiro', 'cost', 'compactions', 'ctxTokens',
+    'paceacct', 'pacecodex', 'paceargon', 'paceagy', 'pacecopilot', 'pacekiro',
     'warmOff', 'acct', 'codex', 'agy', 'argon', 'copilot', 'kiro', 'reset7d', 'pace7d', 'limit7d', 'resetOther', 'paceOther', 'limitOther',
     'reset5h', 'hint', 'pace5h', 'extra', 'warm', 'limit5h',
   ],
@@ -220,15 +221,33 @@ const level = (pct: number) => {
  * Time until a window hits 100% at its average pace so far, when that comes
  * before the window resets; null when the pace is fine or unknowable.
  */
-const timeToLimit = (lim: Limit, now: number): number | null => {
-  const win = CONFIG.limits[lim.kind]?.ms
-  const resets = lim.resetsAt ? Date.parse(lim.resetsAt) : NaN
-  if (!win || Number.isNaN(resets) || resets <= now || lim.percentUsed <= 0) return null
+const timeToLimit = (lim: Limit, now: number): number | null =>
+  paceLeft(lim.percentUsed, lim.resetsAt, CONFIG.limits[lim.kind]?.ms, now)
+
+/** The same for any window: its share used, its reset and its length. */
+const paceLeft = (percent: number | undefined, resetsAt: string | undefined, win: number | undefined, now: number): number | null => {
+  const resets = resetsAt ? Date.parse(resetsAt) : NaN
+  if (!win || percent === undefined || Number.isNaN(resets) || resets <= now || percent <= 0) return null
   const elapsed = win - (resets - now)
   if (elapsed < win * CONFIG.paceMinElapsed) return null
-  if (lim.percentUsed >= 100) return 0
-  const left = ((100 - lim.percentUsed) * elapsed) / lim.percentUsed
+  if (percent >= 100) return 0
+  const left = ((100 - percent) * elapsed) / percent
   return left < resets - now - win * CONFIG.paceMargin ? left : null
+}
+
+/** A window's length from its label: "5h", "7d", "30m" (Codex, agy, the other Claude accounts). */
+const labelMs = (label: string): number | undefined => {
+  const m = /^(\d+)([mhd])$/.exec(label.trim())
+  return m ? Number(m[1]) * { m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as 'm' | 'h' | 'd'] : undefined
+}
+
+/** A monthly budget's length (Kiro, Copilot): from the same time a calendar month before its reset. */
+const monthBefore = (resetsAt: string | undefined): number | undefined => {
+  const r = resetsAt ? Date.parse(resetsAt) : NaN
+  if (Number.isNaN(r)) return undefined
+  const d = new Date(r)
+  d.setUTCMonth(d.getUTCMonth() - 1)
+  return r - d.getTime()
 }
 
 // A segment is a few styled pieces; `id` ties it to CONFIG.dropOrder.
@@ -264,6 +283,16 @@ const bindingReset = (id: string, wins: (Win | undefined)[], now: number, ic: Ic
   const r = w?.resetsAt ? Date.parse(w.resetsAt) : NaN
   return !Number.isNaN(r) && r > now ? [{ id, glue: true, pieces: [{ text: ` ${ic.reset}${fmtSpan(r - now)}`, dim: true }] }] : []
 }
+
+/** The window that runs out first at its pace so far, before it resets, as a glued ` ⚠2h` segment; nothing when none will. */
+const paceSegment = (id: string, wins: { percent?: number; resetsAt?: string; ms?: number }[], now: number, ic: Icons): Segment[] => {
+  // A budget already used up says so in red; ⚠ is for one still to run out.
+  const left = wins.filter(w => (w.percent ?? 0) < 100).map(w => paceLeft(w.percent, w.resetsAt, w.ms, now)).filter((x): x is number => x !== null)
+  if (!left.length) return []
+  const soonest = Math.min(...left)
+  return [{ id, glue: true, pieces: [{ text: ` ${ic.pace}${fmtSpan(soonest)}`, color: CONFIG.colors[soonest < 3_600_000 ? 'crit' : 'high'] }] }]
+}
+const withMs = (w: Win) => ({ ...w, ms: labelMs(w.label) })
 
 /** A group of one named Gemini model (`Gemini 4 Argon`), as against the shared `Gemini Models`. */
 const OWN_MODEL = /gemini\s+\d[\d.]*\s+\w/i
@@ -313,6 +342,7 @@ const quotaSegments = (q: Quotas, u: Usage, now: number, ic: Icons): Segment[] =
         if (!wins.length) continue
         out.push({ id: 'agy', pieces: [{ text: `agy ${tag}`, dim: true }, ...wins.flatMap(w => winPieces(w.label, w.percent, old))] })
         out.push(...bindingReset('resetagy', wins, now, ic))
+        out.push(...paceSegment('paceagy', wins.map(withMs), now, ic))
       }
       for (const g of own) {
         if (g.week === undefined) continue
@@ -324,6 +354,7 @@ const quotaSegments = (q: Quotas, u: Usage, now: number, ic: Icons): Segment[] =
         ] })
         const r = g.weekResetsAt ? Date.parse(g.weekResetsAt) : NaN
         if (!Number.isNaN(r) && r > now) out.push({ id: 'resetargon', glue: true, pieces: [{ text: ` ${ic.reset}${fmtSpan(r - now)}`, dim: true }] })
+        out.push(...paceSegment('paceargon', [{ percent: g.week, resetsAt: g.weekResetsAt, ms: CONFIG.limits.seven_day.ms }], now, ic))
       }
       continue
     }
@@ -332,6 +363,7 @@ const quotaSegments = (q: Quotas, u: Usage, now: number, ic: Icons): Segment[] =
       if (!wins.length) continue
       out.push({ id: 'codex', pieces: [{ text: 'Codex', dim: true }, ...wins.flatMap(w => winPieces(w.label, w.percent, old))] })
       out.push(...bindingReset('resetcodex', wins, now, ic))
+      out.push(...paceSegment('pacecodex', wins.map(withMs), now, ic))
       continue
     }
     const label = item.label ?? (item.id === 'kiro' ? 'Kiro' : 'Copilot')
@@ -352,6 +384,7 @@ const quotaSegments = (q: Quotas, u: Usage, now: number, ic: Icons): Segment[] =
     if (!Number.isNaN(resets) && resets > now) {
       out.push({ id: `reset${item.id}`, glue: true, pieces: [{ text: ` ${ic.reset}${fmtSpan(resets - now)}`, dim: true }] })
     }
+    out.push(...paceSegment(`pace${item.id}`, [{ percent: item.percent, resetsAt: item.resetsAt, ms: monthBefore(item.resetsAt) }], now, ic))
   }
   // Other Claude accounts: 'uni 5h 21% 7d 30% ⟳3d4h', dimmed when the reading is old.
   for (const a of q.accounts ?? []) {
@@ -360,6 +393,7 @@ const quotaSegments = (q: Quotas, u: Usage, now: number, ic: Icons): Segment[] =
     if (!wins.length) continue
     out.push({ id: 'acct', pieces: [{ text: a.label, dim: true }, ...wins.flatMap(w => winPieces(w.label, w.percent, old))] })
     out.push(...bindingReset('resetacct', [a.five, a.week].map(w => liveWin(w, now)), now, ic))
+    out.push(...paceSegment('paceacct', wins.map(withMs), now, ic))
   }
   if (extra) out.push(extra)
   return out
@@ -1177,9 +1211,15 @@ const warmDue = (w: Warm, now: number): number | null => {
   return Math.max(renewedAt(w) + Math.min(everyOf(w), ttlOf(w) - CONFIG.warm.minEveryMs), w.retryAt ?? 0)
 }
 
-/** An "Every chat" warmer has rested: 12 h (defaultForMs) since the chat's last message. */
+/** How long after a chat's last message an "Every chat" warmer rests (the person's choice, read with the
+ * options each minute; 12 h by default); 0: never. */
+let restMs: number = CONFIG.warm.defaultForMs
+const restSpan = () => (restMs % 3_600_000 === 0 ? `${restMs / 3_600_000}h` : fmtSpan(restMs))
+const restText = () => (restMs > 0 ? `until ${restSpan()} after its last message` : 'until the chat is closed')
+
+/** An "Every chat" warmer has rested: `restMs` since the chat's last message. */
 const autoRested = (w: Warm, now: number) =>
-  !!w.auto && w.lastReqAt !== null && now - w.lastReqAt >= CONFIG.warm.defaultForMs
+  !!w.auto && restMs > 0 && w.lastReqAt !== null && now - w.lastReqAt >= restMs
 
 /** The warmer keeps the cache now: on, before its end time, and (switched on for every chat) not rested. */
 const keeps = (w: Warm, now: number) => w.on && (w.until === null || now < w.until) && !autoRested(w, now)
@@ -1378,14 +1418,15 @@ let idleMinTokens: number = CONFIG.warm.idleMinTokens // CLAUDE_CODE_IDLE_COMPAC
 
 /** Read the options and Claude Code's own idle compaction setting; switch this chat's warmer to match. */
 const loadPrefs = async ($: EngineInterface) => {
-  const [everyChat, idleCompact, helperChats] = await Promise.all([
-    $.store.get('warmEveryChat'), $.store.get('idleCompact'), $.store.get('warmHelperChats')])
+  const [everyChat, idleCompact, helperChats, everyChatFor] = await Promise.all([
+    $.store.get('warmEveryChat'), $.store.get('idleCompact'), $.store.get('warmHelperChats'), $.store.get('warmEveryChatFor')])
+  restMs = typeof everyChatFor === 'number' && everyChatFor >= 0 ? everyChatFor : CONFIG.warm.defaultForMs
   const cc = await $.settings.read({ key: 'idleCompaction' }).catch(() => undefined)
   helperChat ??= await isHelperChat($)
   await update($, prefs, p => {
     const next: Prefs = { everyChat: everyChat === true, idleCompact: idleCompact === true, ccIdle: cc !== false,
-      helperChats: helperChats !== false, helperChat }
-    return p.everyChat === next.everyChat && p.idleCompact === next.idleCompact && p.ccIdle === next.ccIdle &&
+      helperChats: helperChats !== false, helperChat, everyChatFor: restMs }
+    return p.everyChat === next.everyChat && p.everyChatFor === next.everyChatFor && p.idleCompact === next.idleCompact && p.ccIdle === next.ccIdle &&
       p.helperChats === next.helperChats && p.helperChat === next.helperChat ? p : next
   })
   await applyAuto($)
@@ -1450,7 +1491,7 @@ const noticeDrop = async ($: EngineInterface, tokens: number | undefined, agentl
 
 /** The options' words for status: what "Every chat" and "Idle compaction" do now, and Claude Code's own. */
 const prefsNote = (p: Prefs): string =>
-  (p.everyChat ? ' Every chat: the warmer switches on in each chat (until 12h after its last message).' : '') +
+  (p.everyChat ? ` Every chat: the warmer switches on in each chat (${restText()}).` : '') +
   (p.helperChat
     ? helperHolds(p) ? ' Helper chats: this chat is a helper, so its warmer stays on until the helper is closed.' : ' Helper chats: off (this chat is a helper).'
     : p.helperChats === false ? ' Helper chats: off.' : '') +
@@ -1523,7 +1564,7 @@ const warmStatus = (w: Warm, now: number, p?: Prefs): string => {
   const opts = p ? prefsNote(p) : ''
   if (!w.on) return `${cacheStatus(w, now)} Warmer off.${lastOf(w, now)}${compactOf(w, now)}${opts}`
   const end = w.helperAuto ? 'for this helper chat, until it is closed' : w.auto
-    ? autoRested(w, now) ? 'for every chat, resting (12h since the last message)' : 'for every chat, until 12h after the last message'
+    ? autoRested(w, now) ? `for every chat, resting (${restSpan()} since the last message)` : `for every chat, ${restText().replace('its', 'the')}`
     : w.until === null ? 'until switched off' : `until ${fmtClock(w.until)} (${fmtSpan(Math.max(0, w.until - now))} from now)`
   return `${cacheStatus(w, now)} Warmer on ${end}, ${fmtSpan(everyOf(w))}${w.everySet ? '' : ' (default)'} after each request or warm; next warm ${nextOf(w, now)}; ${w.count} sent.${lastOf(w, now)}${compactOf(w, now)}${opts}`
 }
@@ -1549,13 +1590,13 @@ const panelStatus = (w: Warm, now: number, width = Infinity): string[] => {
   const due = compactDue(w, now)
   const compacts = due === null ? [] : [`compacts at ${fmtClock(Math.max(due, now))}`]
   if (!w.on) return wrapStatus([cache, 'warmer off', ...compacts], width)
-  const end = w.helperAuto ? 'until the helper is closed' : w.auto ? (autoRested(w, now) ? 'resting, 12h since the last message' : 'for every chat') : w.until === null ? 'until switched off' : `until ${fmtClock(w.until)}`
+  const end = w.helperAuto ? 'until the helper is closed' : w.auto ? (autoRested(w, now) ? `resting, ${restSpan()} since the last message` : 'for every chat') : w.until === null ? 'until switched off' : `until ${fmtClock(w.until)}`
   const parts = [cache, `warmer on ${end}`, `next warm ${nextOf(w, now)}`]
   if (w.last) parts.push(w.last.reason ? `last: ${w.last.reason}` : `${w.count} sent, last served ${fmt(w.last.read)}`)
   return wrapStatus(parts, width)
 }
 
-const WARM_HELP = '/status-line warm [on | off | now | forever | for 8h | until 07:30 | every 50m | every default | every-chat on|off | helpers on|off | idle-compact on|off | skip-compact | status]'
+const WARM_HELP = '/status-line warm [on | off | now | forever | for 8h | until 07:30 | every 50m | every default | every-chat on|off | every-chat for 12h|24h|forever | helpers on|off | idle-compact on|off | skip-compact | status]'
 
 /** `/status-line warm ...`: switch on or off, set the end or the interval, warm once now, or report. */
 const warmCommand = async ($: EngineInterface, args: string): Promise<string> => {
@@ -1581,13 +1622,21 @@ const warmCommand = async ($: EngineInterface, args: string): Promise<string> =>
     case 'off':
       return off()
     case 'every-chat': {
-      if (!onOff) return 'Usage: /status-line warm every-chat on | off.'
+      const forArg = /^for\s+(.+)$/i.exec(value)?.[1]?.trim() ?? (/^(forever|never)$/i.test(value) ? 'forever' : undefined)
+      if (forArg !== undefined) {
+        const span = /^(forever|never|∞|inf|0)$/i.test(forArg) ? 0 : parseSpan(forArg, 'h')
+        if (span === null || (span > 0 && span < CONFIG.warm.ttlMs)) return 'Usage: /status-line warm every-chat for <span> | forever, e.g. "for 24h" (at least 1h).'
+        await $.store.set('warmEveryChatFor', span)
+        await loadPrefs($)
+        return `Every chat: each chat's warmer warms ${restText()}.${(await read($, prefs)).everyChat ? '' : ' (Every chat is off: /status-line warm every-chat on.)'}`
+      }
+      if (!onOff) return 'Usage: /status-line warm every-chat on | off | for <span> | forever.'
       await $.store.set('warmEveryChat', onOff === 'on')
       // Asked for here, so it holds here too, whatever this chat's own switch said before.
       if (onOff === 'on') await update($, warm, w => (w.on ? w : { ...w, optedOut: false, stoppedAt: null }))
       await loadPrefs($)
       return onOff === 'on'
-        ? `Every chat: on. Each chat's warmer switches on by itself and warms until 12h after its last message; switching it off in a chat keeps it off there. ${warmStatus(await read($, warm), now)}`
+        ? `Every chat: on. Each chat's warmer switches on by itself and warms ${restText()}; switching it off in a chat keeps it off there. ${warmStatus(await read($, warm), now)}`
         : 'Every chat: off. Warmers it switched on are off; ones you switched on yourself stay as they are.'
     }
     case 'helpers': {
@@ -1649,7 +1698,7 @@ const warmCommand = async ($: EngineInterface, args: string): Promise<string> =>
     case 'status':
       return warmStatus(await read($, warm), now, await read($, prefs))
     case 'help':
-      return `Cache warmer: ${WARM_HELP}. The 🔥 button switches it on for ${fmtSpan(CONFIG.warm.defaultForMs)} or off; ⓘ opens its options. every-chat: each chat's warmer switches on by itself (until 12h after its last message). helpers (on by default): a helper chat started by herdr-delegate warms until the helper is closed. idle-compact (off by default): the mod compacts a quiet chat of ${fmt(idleMinTokens)} tokens or more 5 minutes before its cache lapses, in place of Claude Code's idle compaction.`
+      return `Cache warmer: ${WARM_HELP}. The 🔥 button switches it on for ${fmtSpan(CONFIG.warm.defaultForMs)} or off; ⓘ opens its options. every-chat: each chat's warmer switches on by itself (${restText()}; every-chat for 24h or forever changes that). helpers (on by default): a helper chat started by herdr-delegate warms until the helper is closed. idle-compact (off by default): the mod compacts a quiet chat of ${fmt(idleMinTokens)} tokens or more 5 minutes before its cache lapses, in place of Claude Code's idle compaction.`
     default:
       return `Usage: ${WARM_HELP}.`
   }
@@ -2070,7 +2119,8 @@ export const register: Register = on => {
           {choice('w-4h', '4h', 'for 4h')}
           {choice('w-8h', '8h', 'for 8h')}
           {choice('w-12h', '12h', 'for 12h')}
-          {choice('w-inf', '∞', 'forever', w.on && w.until === null)}
+          {/* ∞ only for a warmer the person set to forever: an Every-chat or helper warmer has no end time either, but rests or ends. */}
+          {choice('w-inf', '∞', 'forever', w.on && w.until === null && !w.auto && !w.helperAuto)}
           <Button key="w-until" plain onPress={() => $.prompt.fill({ text: '/status-line warm until ' })}><Text dimColor>until…</Text></Button>
           {label('w-l3', ' ')}
           {choice('w-now', 'Warm now', 'now')}
@@ -2088,6 +2138,9 @@ export const register: Register = on => {
           {label('w-l7', 'Every chat')}
           {choice('w-auto-off', 'Off', 'every-chat off', !p.everyChat)}
           {choice('w-auto-on', 'On', 'every-chat on', p.everyChat)}
+          {p.everyChat && label('w-l11', ' rests after')}
+          {p.everyChat && [12, 24].map(h => choice(`w-rest${h}`, `${h}h`, `every-chat for ${h}h`, restMs === h * 3_600_000))}
+          {p.everyChat && choice('w-rest-inf', '∞', 'every-chat forever', restMs === 0)}
           {label('w-l10', ' Helper chats')}
           {choice('w-help-off', 'Off', 'helpers off', p.helperChats === false)}
           {choice('w-help-on', 'On', 'helpers on', p.helperChats !== false)}

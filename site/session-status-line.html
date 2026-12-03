@@ -41,7 +41,7 @@
   <li><span class="n">1</span><span><strong>State and model.</strong> ⏳ means a turn is running, ✅ means idle. Then the model and its thinking level (<code>·H</code> for high). A <code>⇄</code> in magenta for a few turns means you just switched model.</span></li>
   <li><span class="n">2</span><span><strong>Context.</strong> How full the chat's memory is. The bar is green under 50%, then yellow, orange, and red from 90% with a hint to type <code>/compact</code>.</span></li>
   <li><span class="n">3</span><span><strong>5h and 7d limits.</strong> Your usage in the current five-hour and seven-day windows, with the time until each resets (⟳). Subscription accounts only. A ⚠ appears only when, at your pace so far, you would run out well before the reset.</span></li>
-  <li><span class="n">4</span><span><strong>Helpers row.</strong> How much of your other subscriptions' quotas you have used (Kiro, Copilot, Codex, Antigravity as <code>agy G</code> for its Gemini models and <code>agy C</code> for its Claude and GPT models, each with its own reset), and the limits of your other Claude accounts (here <code>uni</code>). A part with no data is hidden.</span></li>
+  <li><span class="n">4</span><span><strong>Helpers row.</strong> How much of your other subscriptions' quotas you have used (Kiro, Copilot, Codex, Antigravity as <code>agy G</code> for its Gemini models and <code>agy C</code> for its Claude and GPT models, each with its own reset), and the limits of your other Claude accounts (here <code>uni</code>). Like your own limits, a part shows ⚠ and the time left when at your pace it would run out well before its reset. A part with no data is hidden.</span></li>
   <li><span class="n">5</span><span><strong>Session row.</strong> The chat's cost, how long the last turn took (⏱), how many times it was compacted (🗜), files edited (✎), the prompt cache's time left (<code>cache 42m</code>), the cache warmer's switch (🔥), then turns and age.</span></li>
 </ol>
 <p class="muted small">Colour only shows fullness: things go gold, orange, then bold red as they fill. Labels and the session row stay dim. Dimmed figures with a <code>~</code> are old readings.</p>
@@ -116,7 +116,7 @@
 <ol class="steps">
   <li>Press 🔥 in the band (on for 12 hours), or type <code>/status-line warm</code>.</li>
   <li>For other lengths: <code>/status-line warm for 8h</code>, <code>/status-line warm until 07:30</code> or <code>/status-line warm forever</code>.</li>
-  <li>To have it on in every chat, type <code>/status-line warm every-chat on</code>. It warms until 12 hours after the chat's last message.</li>
+  <li>To have it on in every chat, type <code>/status-line warm every-chat on</code>. It warms until 12 hours after the chat's last message; <code>/status-line warm every-chat for 24h</code> or <code>every-chat forever</code> changes that (also in the ⓘ options: <em>rests after 12h 24h ∞</em>).</li>
   <li>Helper chats (Claude Code sessions that herdr-delegate starts for a lead) keep their warmer on until the helper is closed. This is on by default; <code>/status-line warm helpers off</code> turns it off.</li>
 </ol>
 <h4>Check it works</h4>

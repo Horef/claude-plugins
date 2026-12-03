@@ -206,7 +206,7 @@ test('Antigravity limits and the grouped rows', async ($, on) => {
   expect((dbg as any).text).toContain('4 line(s)')
   // Dim separators between budgets fall on the column boundaries, so they line up down the helper rows.
   expect(split).toContain('7d 30% ⟳3d16h │ extra $12.40/$50helpers  Kiro    103% +$2.37 ⟳12h00m │ Copilot 100% ⟳12h00m        │ agy')
-  expect(split).toContain('agy C   5h 0% 7d 0% ⟳3h00m  │ Argon   36% ⟳5d4hsession  $35.3')
+  expect(split).toContain('agy C   5h 0% 7d 0% ⟳3h00m  │ Argon   36% ⟳5d4h ⚠3d6hsession  $35.3')
   // Every drawn line fits the band.
   const widths = /of ([\d + ]+) columns/.exec((dbg as any).text)![1].split(' + ').map(Number)
   expect(Math.max(...widths)).toBeLessThanOrEqual(119)

@@ -2,6 +2,15 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-03 - 2026-12-03: session-status-line 0.17.0
+
+Owner: pace estimate (⚠) for the other accounts too; the warmer "unreliable" overnight (two chats, ∞ in the options row, both lapsed by morning). Diagnosis: both were Every-chat warmers, which rest 12h after the last message (last message 16:50, rest ~04:50, then the mod's idle compaction); 'For ∞' was lit for them only because an Every-chat warmer also has no end time (O19, O20). Not a Claude Code regression.
+- ⚠ time-to-limit on the helpers row: other Claude accounts, Codex, agy groups, Argon (week), Kiro/Copilot (month before the reset); a spent budget shows none (O18).
+- Every chat rests after 12h (default), 24h, any span >= 1h or never: `warm every-chat for <span>|forever`, options row `rests after 12h 24h ∞` (owner's choice).
+- ∞ lit only for a warmer set to forever (new test fails on the old line).
+Commands: `claude plugin test plugins/session-status-line` 95 pass; `loop.py eval session-status-line` exit 0; `loop.py check --base origin/main` 0/0; `docmap.py check` 0 errors; `claude plugin validate` passes. One Render expectation (Argon now carries ⚠3d6h) changed in its own commit.
+Next: install 0.17.0 in both accounts; owner picks `every-chat forever` (or 24h) in the options row.
+
 ## 2026-12-02 - 2026-12-02 (end): herdr-delegate 0.18.1
 
 Owner (screenshot): hc status notes pile up behind `helpers.py wait` and are useless. Launch line now `hc run --no-notify`; live check: a --no-notify child's `hc send` and its exit both reached `wait`, no note typed. `wait` itself unchanged (a sender-less message is also how the person types: evals/wait_cases.py case 4). Commands: `loop.py eval herdr-delegate` exit 0, `loop.py check --base origin/main` 0/0.
