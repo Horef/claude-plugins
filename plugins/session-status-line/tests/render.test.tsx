@@ -68,7 +68,7 @@ test('renders and drops segments when narrow', async ($, on) => {
 // Outside budgets: Kiro over its limit with overage, Copilot used up, Claude's
 // 5h window full so its extra usage shows. The test's hooks stand for sqlite3,
 // gh and the two HTTP services; no real call leaves the test.
-const quotaEngine = (on: any, opts: { kiroStatus?: number; whoamiFails?: boolean; tokenExpired?: boolean; path?: string;
+const quotaEngine = (on: any, opts: { copilotUsed?: number; copilotReset?: string; kiroStatus?: number; whoamiFails?: boolean; tokenExpired?: boolean; path?: string;
   agyMissing?: boolean; runs?: string[][] } = {}) => {
   const now = Date.parse('2026-10-31T12:00:00Z')
   mock.clock(on, { now })
@@ -95,8 +95,8 @@ const quotaEngine = (on: any, opts: { kiroStatus?: number; whoamiFails?: boolean
       return {
         exitCode: 0, stderr: '',
         stdout: JSON.stringify({
-          quota_reset_date_utc: '2026-11-01T00:00:00.000Z',
-          quota_snapshots: { premium_interactions: { entitlement: 30000, credits_used: 30000, remaining: 0, unlimited: false } },
+          quota_reset_date_utc: opts.copilotReset ?? '2026-11-01T00:00:00.000Z',
+          quota_snapshots: { premium_interactions: { entitlement: 30000, credits_used: opts.copilotUsed ?? 30000, remaining: 30000 - (opts.copilotUsed ?? 30000), unlimited: false } },
         }),
       }
     }
@@ -150,6 +150,15 @@ test('shows Kiro, Copilot and Claude extra usage', async ($, on) => {
   const off = await $.command.run({ command: 'status-line', args: 'quotas off' } as any)
   expect((off as any).text).toContain('off')
   expect(await draw($, 'terminal', 220)).not.toContain('Kiro')
+})
+
+test('a monthly budget warns from its second day: Copilot at 30% 2.5 days into its month', async ($, on) => {
+  // Reset 29 Nov: the month began 29 Oct, 2.5 days ago; 10% of a month would be 3.1 days, too long to wait.
+  quotaEngine(on, { copilotUsed: 9000, copilotReset: '2026-11-29T00:00:00.000Z' })
+  await $.command.run({ command: 'status-line', args: 'quotas on' } as any)
+  const line = await draw($, 'terminal', 220)
+  console.log('monthly pace:', line)
+  expect(line).toMatch(/Copilot 30% ⟳28d\d+h ⚠5d\d+h/)
 })
 
 test('a stale Kiro login asks to log in', async ($, on) => {

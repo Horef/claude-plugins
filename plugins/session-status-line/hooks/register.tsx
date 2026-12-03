@@ -80,6 +80,8 @@ const CONFIG = {
   } as Record<string, { label: string; ms: number }>,
   // Pace warning: only once this share of a window has elapsed (early readings are noisy).
   paceMinElapsed: 0.1,
+  // ...but never more than a day of it: a monthly budget (Kiro, Copilot, Codex) would wait 3 days otherwise.
+  paceMinElapsedMs: 86_400_000,
   // ...and only when the limit would be hit at least this share of the window before it resets.
   paceMargin: 0.1,
   critHint: '/compact',
@@ -229,7 +231,7 @@ const paceLeft = (percent: number | undefined, resetsAt: string | undefined, win
   const resets = resetsAt ? Date.parse(resetsAt) : NaN
   if (!win || percent === undefined || Number.isNaN(resets) || resets <= now || percent <= 0) return null
   const elapsed = win - (resets - now)
-  if (elapsed < win * CONFIG.paceMinElapsed) return null
+  if (elapsed < Math.min(win * CONFIG.paceMinElapsed, CONFIG.paceMinElapsedMs)) return null
   if (percent >= 100) return 0
   const left = ((100 - percent) * elapsed) / percent
   return left < resets - now - win * CONFIG.paceMargin ? left : null

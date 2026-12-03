@@ -2,6 +2,11 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-03 - 2026-12-03 (later): session-status-line 0.17.1; agy argon-low -> carbon-low
+
+Owner (screenshot after reload): Kiro 56% and Copilot 14% had no ⚠. Cause: pace waits for 10% of a window, 3 days of a month. Now at most a day (5h and 7d unchanged), O21. New render test failed on 0.17.0. Commands: `claude plugin test` 96 pass, `loop.py eval session-status-line` exit 0, `loop.py check --base origin/main` 0/0.
+Machine: the owner's custom agy helper gemini-4-argon-low (no longer offered) replaced by gemini-4-carbon-low in ~/.config/herdr-delegate/helpers.json; `helpers.py render` wrote agy-gemini-4-carbon-low and removed the argon template.
+
 ## 2026-12-03 - 2026-12-03: session-status-line 0.17.0
 
 Owner: pace estimate (⚠) for the other accounts too; the warmer "unreliable" overnight (two chats, ∞ in the options row, both lapsed by morning). Diagnosis: both were Every-chat warmers, which rest 12h after the last message (last message 16:50, rest ~04:50, then the mod's idle compaction); 'For ∞' was lit for them only because an Every-chat warmer also has no end time (O19, O20). Not a Claude Code regression.
