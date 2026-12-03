@@ -166,6 +166,36 @@ test('an "Every chat" warmer rests 12 hours after the last message', async ($, o
   expect(forks.length).toBe(sent + 1)
 })
 
+test('"Every chat" rests after the span the person chose: 24h, 2h, or never', async ($, on) => {
+  const { clock, forks, store } = engine(on)
+  await $.session.start({ cwd: '/proj' } as any)
+  await run($, 'warm every-chat on')
+  expect(await run($, 'warm every-chat for 24h')).toContain('until 24h after its last message')
+  expect(store.get('warmEveryChatFor')).toBe(24 * 60 * MIN)
+  await run($, 'warm every-chat for 2h')
+  await request($)
+  await clock.advance(110 * MIN)
+  expect(await run($, 'warm status')).not.toContain('resting')
+  await clock.advance(20 * MIN)
+  expect(await run($, 'warm status')).toContain('resting (2h since')
+  const rested = forks.length
+  await clock.advance(60 * MIN)
+  expect(forks.length).toBe(rested)
+  // Pressing ∞ in the options: an idle chat is warmed until it is closed.
+  let ui = await mount($)
+  await ui.press({ key: 'warmInfo' })
+  await ui.unmount()
+  ui = await mount($)
+  await ui.press({ key: 'w-rest-inf' })
+  await ui.unmount()
+  expect(store.get('warmEveryChatFor')).toBe(0)
+  await request($)
+  await clock.advance(3 * 60 * MIN)
+  expect(forks.length).toBeGreaterThanOrEqual(rested + 3)
+  expect(await run($, 'warm status')).toContain('until the chat is closed')
+  expect(await run($, 'warm every-chat for 10m')).toContain('Usage')
+})
+
 test("the options row's third row sets both options and warns while Claude Code's own idle compaction is on", async ($, on) => {
   const { cc, store } = engine(on)
   cc.idleCompaction = undefined // never set: Claude Code's default, on

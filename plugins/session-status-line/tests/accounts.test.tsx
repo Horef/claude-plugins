@@ -142,6 +142,21 @@ test('shows another account as a budget with the reset of its binding window; hi
   expect(line).not.toContain('uni')
 })
 
+test('another account, Codex or a monthly budget on a pace to run out before its reset shows ⚠ and the time left', async ($, on) => {
+  const m = engine(on, { env: { CLAUDE_CONFIG_DIR: '/Users/test/.claude-uni' } })
+  await measure($)
+  // 80% used 2h into a 5h window: at that pace the rest goes in 30 minutes, long before the reset in 3h.
+  m.files[`${DIR}/abcd1234.json`] = other({ five_hour: { percent: 80, resets_at: '2026-11-11T13:00:00Z' } })
+  await $.command.run({ command: 'status-line', args: 'quotas on' } as any)
+  const line = await draw($)
+  console.log('pace:', line)
+  expect(line).toContain('work 5h 80% 7d 30% ⟳3h00m ⚠30m')
+  // A calm pace shows nothing.
+  m.files[`${DIR}/abcd1234.json`] = other()
+  await $.command.run({ command: 'status-line', args: 'quotas on' } as any)
+  expect(await draw($)).not.toMatch(/work[^│]*⚠/)
+})
+
 test('a window past its reset counts as 0%; an unreadable file is skipped', async ($, on) => {
   const m = engine(on, {
     env: { CLAUDE_CONFIG_DIR: '/Users/test/.claude-uni' },
