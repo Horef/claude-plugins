@@ -2119,7 +2119,8 @@ export const register: Register = on => {
           {choice('w-4h', '4h', 'for 4h')}
           {choice('w-8h', '8h', 'for 8h')}
           {choice('w-12h', '12h', 'for 12h')}
-          {choice('w-inf', '∞', 'forever', w.on && w.until === null)}
+          {/* ∞ only for a warmer the person set to forever: an Every-chat or helper warmer has no end time either, but rests or ends. */}
+          {choice('w-inf', '∞', 'forever', w.on && w.until === null && !w.auto && !w.helperAuto)}
           <Button key="w-until" plain onPress={() => $.prompt.fill({ text: '/status-line warm until ' })}><Text dimColor>until…</Text></Button>
           {label('w-l3', ' ')}
           {choice('w-now', 'Warm now', 'now')}

@@ -186,6 +186,10 @@ test('"Every chat" rests after the span the person chose: 24h, 2h, or never', as
   await ui.press({ key: 'warmInfo' })
   await ui.unmount()
   ui = await mount($)
+  // The "For ∞" choice is not lit for an Every-chat warmer: it rests, it is not on forever (O20).
+  // Neither ∞ is lit for an Every-chat warmer resting after 2h: it is not on forever (O20).
+  const infs = ((await ui.findAll({ type: 'Text' })) as any[]).filter(t => t.text === '∞')
+  expect(infs.filter(t => t.props.bold)).toHaveLength(0)
   await ui.press({ key: 'w-rest-inf' })
   await ui.unmount()
   expect(store.get('warmEveryChatFor')).toBe(0)
