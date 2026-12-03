@@ -2,6 +2,9 @@
 
 Newest first. Entries are reconstructed from the conversation the mod was built in; dates are approximate. Later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.17.1 (2026-12-03)
+- Kiro, Copilot and other monthly budgets get the ⚠ pace warning from their second day, not after 3 days (O21) (O21)
+
 ## 0.17.0 (2026-12-03)
 - ⚠ time-to-limit on the helpers row (other Claude accounts, Codex, agy, Argon, Kiro, Copilot); Every chat's rest span: 12h, 24h, any span or never (owner requests); 'For ∞' is lit only for a warmer set to forever, not an Every-chat one (O18, O19, O20)
 
