@@ -5,6 +5,8 @@ One line each: `- O<n> <date> [<kind>] <section>: <what happened, what would hav
 Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen N times; ` → <version>` = resolved there.
 
 ## Open
+- O53 2026-12-02 [wish] Flag consolidation: long research code accumulates behaviour flags kept only for backward compatibility (simple_complex_v1: o8smoke.py has dozens of --x flags whose non-default values are failed or superseded variants, e.g. schedule variants v1-v8_1, clip orders, top-K modes). Wanted: a scaffolding rule and a docmap aid for a planned 'stop and rebase' point: list flags/variants with their D/R ids and whether each value is the desired behaviour, deprecate the rest (remove after a tagged release that keeps old runs reproducible), so the code does not flood with irrelevant flags. (Sergiy, 2 Dec 2026) (simple_complex_v1)
+- O54 2026-12-02 [wish] Planned consolidation checkpoints: beside the milestone docs audit, a scheduled stop (e.g. after a method stabilises) to review the research itself: drift from the project's aims, conclusions that later fixes invalidated (here a trainer bug touched results 172-198), directions taken on weak evidence; output a short audit doc and STATUS line, paired with the flag consolidation. (Sergiy, 2 Dec 2026) (simple_complex_v1)
 
 ## Resolved
 - O49 2026-11-30 [wish] Numeric-literal provenance: task-scale constants leaked into general code (g_min = 0.30, the D56 gOSI bar, inside a task-agnostic schedule). Wanted: modules marked 'general' must name every numeric literal with a justification line or read it from config/report; a check enforces the project rule 'general designs take their numbers from the data'. (claude-code, simple_complex_v1) → 6.2.0
