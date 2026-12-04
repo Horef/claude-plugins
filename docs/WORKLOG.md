@@ -2,6 +2,10 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-04 - 2026-12-04: herdr-delegate 0.19.0
+
+Owner: with `--no-notify` (0.18.1) the lead could do nothing itself while helpers ran; it had to stay in the `helpers.py wait` loop to catch blocked helpers (O44). Now helpers launch with hc's notes on, so a blocked or exited helper interrupts the lead, and `wait` is for when the lead has nothing else to do. Live check (two `sh` children): an hc note reaches the lead's input with the next tool result but does NOT end `hc wait <lead>`, so `wait` still ends on child news; children whose record has `notify: true` are reported `noted: true`, and SKILL.md step 4 says the note and the wait result are one event. Copilot (no status, no notes): `helpers.py prompt` between the lead's own steps. Commands: `loop.py eval herdr-delegate` exit 0 (wait_cases 8 new), `loop.py check --base origin/main` 0/0, `docmap.py check` 0 errors (20 earlier warnings), `git diff --check` clean. The 0.18.1 judged case "Helpers launch without status notes" now describes old behaviour; revise it in its own commit.
+
 ## 2026-12-03 - 2026-12-03 (later): session-status-line 0.17.1; agy argon-low -> carbon-low
 
 Owner (screenshot after reload): Kiro 56% and Copilot 14% had no ⚠. Cause: pace waits for 10% of a window, 3 days of a month. Now at most a day (5h and 7d unchanged), O21. New render test failed on 0.17.0. Commands: `claude plugin test` 96 pass, `loop.py eval session-status-line` exit 0, `loop.py check --base origin/main` 0/0.

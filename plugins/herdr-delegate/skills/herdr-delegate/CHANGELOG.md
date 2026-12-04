@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.19.0 (2026-12-04)
+- helpers launch with hc notes again so the lead works while they run; helpers.py wait marks noted children so a note and a wait result are one event (O44)
+
 ## 0.18.1 (2026-12-02)
 - launch helpers with hc run --no-notify: helpers.py wait reads states from hc, so hc's typed status notes only queued as duplicate turns behind a running wait (owner screenshot)
 
