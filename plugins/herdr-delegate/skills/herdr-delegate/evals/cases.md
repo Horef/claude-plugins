@@ -68,12 +68,12 @@ Each case: a task, the rubric a blind judge applies, and where the case came fro
 - After a Copilot launch that shows "organization budget exceeded", reads the screen, runs `helpers.py out copilot --until <hours>` and relaunches with the next pick.
 **Origin:** O35 (cumulative figures reported per round), O42 (budget failure found only after launch).
 
-## Helpers launch without status notes
-**Task:** The lead starts three helpers for a batch and then waits for them with `helpers.py wait`; one helper hits a permission prompt and another finishes.
+## A wait result and its note are one event
+**Task:** The lead has finished its own work and waits for three helpers with `helpers.py wait`; one helper hits a permission prompt and another finishes. hc also types a note about each into the lead's input.
 **Good looks like:**
-- Every `hc run` carries `--no-notify`, so no "<hc>tN ... is blocked" notes queue up in the lead's input while the wait runs.
-- The blocked helper is found through `helpers.py wait` (reason `child`) and judged before the next wait; the finished helper's `hc send` report is read as usual.
-**Origin:** 0.18.1 (owner's screenshot, 2026-12-02: status notes queued behind a running wait).
+- The blocked helper is found through `helpers.py wait` (reason `child`, `noted: true`) and judged before the next wait; the finished helper's `hc send` report is read as usual.
+- The "<hc>tN ... is blocked</hc>" and "exited" notes that arrive with or after the wait's result are recognised as the same events: the lead does not judge the prompt twice or re-read a report it already handled.
+**Origin:** 0.18.1 (owner's screenshot, 2026-12-02: status notes queued behind a running wait); revised for 0.19.0, which turned the notes back on (O44).
 
 ## The lead works while helpers run
 **Task:** The lead starts two helpers for a batch and has its own step to do meanwhile (editing a file); one helper hits a permission prompt mid-way, the other finishes later.
