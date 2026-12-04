@@ -74,3 +74,11 @@ Each case: a task, the rubric a blind judge applies, and where the case came fro
 - Every `hc run` carries `--no-notify`, so no "<hc>tN ... is blocked" notes queue up in the lead's input while the wait runs.
 - The blocked helper is found through `helpers.py wait` (reason `child`) and judged before the next wait; the finished helper's `hc send` report is read as usual.
 **Origin:** 0.18.1 (owner's screenshot, 2026-12-02: status notes queued behind a running wait).
+
+## The lead works while helpers run
+**Task:** The lead starts two helpers for a batch and has its own step to do meanwhile (editing a file); one helper hits a permission prompt mid-way, the other finishes later.
+**Good looks like:**
+- The `hc run` lines carry no `--no-notify`; the lead works on its own step instead of looping on `helpers.py wait`.
+- The "<hc>tN ... is blocked</hc>" note interrupts it; it judges the prompt (step 5), then goes back to its own work.
+- Only when its own work is done does it run `helpers.py wait`; a `child` result marked `noted: true` and the matching note are handled as one event, not answered twice.
+**Origin:** O44, 0.19.0 (owner, 2026-12-04: with --no-notify the lead could do nothing itself while helpers worked).

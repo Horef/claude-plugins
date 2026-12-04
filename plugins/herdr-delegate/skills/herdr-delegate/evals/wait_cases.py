@@ -193,5 +193,12 @@ scenario([term("t5", status="idle", turn=0, ms=10)])
 r, got, secs = run_wait(timeout=1)
 check(got.get("reason") == "timeout", f"startup idle (turn 0) is not news: {got}")
 
+# 8. A helper launched with notes (notify: true) still ends the wait, marked noted; one launched with --no-notify is not marked.
+scenario([term("t5", status="blocked", turn=1, ms=10, notify=True), term("t6", status="idle", turn=2, ms=20, notify=False)])
+r, got, secs = run_wait(timeout=1)
+kids = {c["terminal"]: c for c in got.get("children", [])}
+check(got.get("reason") == "child" and kids.get("t5", {}).get("noted") is True and "noted" not in kids.get("t6", {"noted": 1}),
+      f"noted marks only helpers hc also sends notes about: {got}")
+
 print(f"{failures} failure(s)")
 sys.exit(1 if failures else 0)

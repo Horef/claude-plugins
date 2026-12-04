@@ -10,7 +10,7 @@
   helpers.py prompt <name> [<name> ...]         print any permission prompt a helper's screen is waiting on
   helpers.py wait [--timeout SECONDS]           wait (default 180) for NEWS only: a helper that stopped working, exited, or a message
                                                 to you from the person or a live helper; one JSON line {reason: child|message|timeout,
-                                                children|from|working, ignored}; exit 0 for news, 1 for timeout. Use it instead of
+                                                children (noted: hc also sends a note)|from|working, ignored}; exit 0 for news, 1 for timeout. Use it instead of
                                                 `hc wait --children any`, which returns at once for every idle child
   helpers.py usage <name>                       the helper's session usage as JSON {provider, amount, unit}; run before hc kill
   helpers.py mark <template>                    record a fresh usage mark (Claude account, Codex, agy) right before an `hc run` that was not just picked
@@ -654,6 +654,8 @@ def prompts(names):
 # lead's input). Told news is remembered in wait-seen.json beside quota.json, so the next wait ignores it.
 # Blocking comes from hc, not from a sleep: `hc events --children-of` wakes it on a child's change, and `hc wait <me>`
 # (a plain wait on the lead's own terminal, which stays "working") ends on a message to the lead.
+# hc's own notes about a child ("t5 is blocked", exits; on unless `hc run --no-notify`) do not end `hc wait <me>` (checked
+# 2026-12-04), so child news still ends the wait; a child whose record has notify: true is reported noted: true.
 WAKE_EVENTS = {"status", "turn", "finished", "lost", "removed"}
 
 
@@ -726,6 +728,8 @@ def child_view(t):
     view = {"terminal": t["address"], "name": t.get("name"), "status": status_word(t), "turn": t.get("turn", 0)}
     if t.get("state") == "finished":
         view.update(exited=True, exit_code=t.get("exit_code"))
+    if t.get("notify"):
+        view["noted"] = True  # hc also types a note about this change into the lead's input: the same event, not new news
     return view
 
 
