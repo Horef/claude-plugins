@@ -5,6 +5,7 @@ One line each: `- O<n> <date> [<kind>] <section>: <what happened, what would hav
 Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen N times; ` → <version>` = resolved there.
 
 ## Open
+- O11 2026-12-05 [win] Workflow 7: anki_blocks.py --engine file with a Copilot helper replaced Gemini for 7 guides; skips cite existing note ids, quality matched; queue runs sequentially (one runner at a time) (claude-code, 769001)
 
 ## Resolved
 - O10 2026-11-20 [missing] Workflow: a paper-discussion class (slides = only discussion questions, content = an assigned paper) is not covered; what worked: Parts teaching the paper, a Part for the class critique, a Part answering each question slide, plus paper-premark run in parallel (claude-code, 76901 Lecture 6, Chang & Tsao 2017) → 1.10.0
