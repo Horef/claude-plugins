@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.4.0 (2026-12-06)
+- MAP.md collapses the largest folders first above map_files_max instead of dropping every file line (DendroGrad's guide examples took it 3 files over the cap)
+
 ## 6.3.0 (2026-12-06)
 - users module (front-door README, docs/guide quickstart/how-tos/glossary, examples run by tests, guide path/module/index checks), README in the staleness net (Status line, STATUS link), runs add/import with a remote run ledger; design reviewed by Gemini 4 Neon, its cuts kept (no doc-shell runner, no state-word list); public export deferred (O58), guide public rule now (O55, O56, O57)
 
