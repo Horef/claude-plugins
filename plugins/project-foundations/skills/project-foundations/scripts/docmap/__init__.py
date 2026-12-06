@@ -11,5 +11,6 @@ from .git_ops import *
 from .check import *
 from .runs import *
 from .users import *
+from .public import *
 from .pack import *
 from .cli import *
