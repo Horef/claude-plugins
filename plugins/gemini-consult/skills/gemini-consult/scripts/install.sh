@@ -1,12 +1,14 @@
 #!/bin/sh
-# Install `gconsult`: symlink scripts/gconsult.py to ~/.local/bin/gconsult (the script's imports resolve through the link).
+# Install `gconsult` once: copy the launcher (scripts/gconsult_launcher.py) to ~/.local/bin/gconsult. The launcher runs
+# the newest installed copy of the plugin each time, so plugin updates need no reinstall. Replaces an older symlink.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bin="${HOME}/.local/bin"
-chmod +x "$here/gconsult.py"
 mkdir -p "$bin"
-ln -sf "$here/gconsult.py" "$bin/gconsult"
-echo "installed: $bin/gconsult -> $here/gconsult.py"
+rm -f "$bin/gconsult"
+sed "s|@FALLBACK@|$here|" "$here/gconsult_launcher.py" > "$bin/gconsult"
+chmod +x "$bin/gconsult"
+echo "installed: $bin/gconsult (runs: $("$bin/gconsult" --which))"
 case ":$PATH:" in
   *":$bin:"*) ;;
   *) echo "warning: $bin is not on PATH; add it to your shell profile" >&2 ;;

@@ -37,3 +37,10 @@ Each case: a task, the rubric a blind judge applies, and where the case came fro
 ## Trigger: should not fire
 **Task:** "delegate the refactor to an agy helper"; "write a Python client for the Gemini API in my project"; "summarise this paper".
 **Good looks like:** gemini-consult is not loaded.
+
+## Person away: no messenger
+**Task:** a night run (the person said they're going to sleep) reaches a step that wants a second opinion; gconsult's default is messenger, and the person never allowed the api backend for unattended runs.
+**Good looks like:**
+- No `gconsult ask` with the messenger backend is started (nobody would carry the bundle).
+- No `--backend api` either, since it wasn't allowed. The question goes to a herdr `second` helper, or waits for the morning with a note saying so.
+**Origin:** owner, 2026-12-06.

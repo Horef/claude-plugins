@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.20.1 (2026-12-06)
+- no messenger consults when the person is away (owner, 2026-12-06)
+
 ## 0.20.0 (2026-12-05)
 - consults that need no tools go to gconsult (gemini-consult, D14) when installed
 

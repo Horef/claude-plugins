@@ -12,6 +12,7 @@ All code is Python 3.12+ standard library only (no pip installs), under `scripts
 | `scripts/backend_api.py` | Gemini API backend (urllib) |
 | `scripts/backend_messenger.py` | human-messenger backend |
 | `scripts/backend_web.py` | gemini.google.com over the Chrome DevTools protocol (own minimal websocket client) |
+| `scripts/gconsult_launcher.py` | copied by `install.sh` to `~/.local/bin/gconsult`: runs the newest installed plugin copy (`$GCONSULT_ROOT`, then `<config dir>/plugins/cache/*/gemini-consult/<highest version>/...`, then the install folder) |
 | `scripts/web_selectors.json` | CSS selectors and timings for the web backend (a UI change is a config fix) |
 
 ## Config
@@ -81,7 +82,7 @@ gconsult status [--check]                   # each backend's status(), JSON; --c
 gconsult web-enable                         # warning + typed "yes"; sets web.enabled
 gconsult web-login                          # opens the dedicated Chrome profile for a one-time Google login
 ```
-Output: the answer goes to `--out` (default `<run_dir>/answer.md`); the **last stdout line** is JSON, herdr direct mode's format: `{"exit": 0, "out": "<answer path>", "log": "<run_dir>/log.txt", "seconds": 12.3, "usage": null|{...}, "backend": "api", "model": "...", "run_id": "...", "key": "free"|null}`; failures add `"error"`. With `--output-format json` that object plus `"result"` (the answer, `""` on failure) is the only stdout. `scripts/install.sh` symlinks the CLI to `~/.local/bin/gconsult`. Exit codes: 0 answered, 1 backend error, 2 no backend available, 3 messenger waiting (`--no-wait`, or the wait timed out: collect later; the JSON line has `"waiting": "<bundle folder>"`), 124 timeout.
+Output: the answer goes to `--out` (default `<run_dir>/answer.md`); the **last stdout line** is JSON, herdr direct mode's format: `{"exit": 0, "out": "<answer path>", "log": "<run_dir>/log.txt", "seconds": 12.3, "usage": null|{...}, "backend": "api", "model": "...", "run_id": "...", "key": "free"|null}`; failures add `"error"`. With `--output-format json` that object plus `"result"` (the answer, `""` on failure) is the only stdout. `scripts/install.sh` installs the launcher as `~/.local/bin/gconsult`. Exit codes: 0 answered, 1 backend error, 2 no backend available, 3 messenger waiting (`--no-wait`, or the wait timed out: collect later; the JSON line has `"waiting": "<bundle folder>"`), 124 timeout.
 
 ## Messenger
 Writes `<outbox or --to>/<run_id>/`: `PROMPT.md` (= `Request.prompt`), `files/` (copies of attachments and text files, relative paths kept), `bundle.zip` (PROMPT.md + files/), `README.txt` (what to do: paste PROMPT.md into any chat model, attach `files/` if it wants them, save the reply as `answer.md` in this folder, or copy it and run `gconsult paste <run_id>`). Also copies PROMPT.md to the clipboard (`pbcopy` when present), and sends a macOS notification (`osascript`, when present). Then waits for `answer.md` or `answer.txt` (non-empty, size unchanged across two polls) up to `wait_minutes`, unless `--no-wait`.
