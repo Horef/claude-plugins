@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fake Gemini (gconsult web backend test page)</title>
+<!--
+Test double for gemini.google.com, using selector names that are alternatives in scripts/web_selectors.json.
+Query switches: ?login=1 signed-out page (sign-in link only); ?quota=1 a limit message instead of an answer;
+?hang=1 the response never finishes (stop button stays); ?nocopy=1 no copy button (forces the HTML fallback);
+?chooser=1 no file input until the upload menu is used (file chooser dialog path).
+The answer is five blocks streamed over ~1.5 s. Uploaded file names, the chosen model and the prompt size are
+echoed into the answer so tests can check them.
+-->
+<style>
+  body { font-family: sans-serif; margin: 1em; }
+  [hidden] { display: none !important; }
+  .ql-editor { border: 1px solid #888; min-height: 3em; padding: .5em; white-space: pre-wrap; }
+  model-response { display: block; border: 1px solid #ccc; margin: .5em 0; padding: .5em; }
+  code-block, message-content { display: block; }
+  .code-block-decoration { background: #eee; font-size: 80%; }
+  table, td, th { border: 1px solid #999; border-collapse: collapse; }
+  .menu { border: 1px solid #888; display: inline-block; }
+</style>
+</head>
+<body>
+<main id="chat"></main>
+<div id="alerts"></div>
+
+<div id="login" hidden><a aria-label="Sign in" href="https://accounts.google.com/ServiceLogin">Sign in</a></div>
+
+<div id="composer">
+  <button id="upload-btn" aria-label="Open upload file menu" hidden>+</button>
+  <div id="upload-menu" class="menu" hidden><button data-test-id="local-images-files-uploader-button">Upload files</button></div>
+  <button data-test-id="bard-mode-menu-button" aria-label="Open mode picker">Model</button>
+  <div id="model-menu" class="menu" hidden>
+    <button role="menuitem">Fast</button>
+    <button role="menuitem">Thinking</button>
+    <button role="menuitem">Pro</button>
+  </div>
+  <rich-textarea><div class="ql-editor" contenteditable="true" role="textbox"></div></rich-textarea>
+  <input type="file" id="file" multiple hidden>
+  <button class="send-button" aria-label="Send message" disabled>Send</button>
+  <button class="stop" aria-label="Stop response" hidden>Stop</button>
+</div>
+
+<script>
+const params = new URLSearchParams(location.search);
+const BLOCKS = [
+  {md: "# Fake title", html: "<h1>Fake title</h1>"},
+  {md: "A paragraph with **bold**, *italic*, `code` and a [link](https://example.com/).",
+   html: '<p>A paragraph with <strong>bold</strong>, <em>italic</em>, <code>code</code> and a <a href="https://example.com/">link</a>.</p>'},
+  {md: "- item one\n- item two\n  - nested", html: "<ul><li>item one</li><li>item two<ul><li>nested</li></ul></li></ul>"},
+  {md: '```python\nprint("hi")\n```',
+   html: '<code-block><div class="code-block-decoration"><span>Python</span><button>Copy code</button></div><pre><code class="code-container">print("hi")\n</code></pre></code-block>'},
+  {md: "| a | b |\n| --- | --- |\n| 1 | 2 |",
+   html: "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>"},
+];
+const $ = s => document.querySelector(s);
+const editor = $('.ql-editor'), sendBtn = $('.send-button'), stopBtn = $('.stop'), fileInput = $('#file');
+let model = null, files = [];
+
+if (params.get('login')) {
+  $('#composer').hidden = true; $('#login').hidden = false;
+}
+if (params.get('chooser')) { fileInput.remove(); $('#upload-btn').hidden = false; }
+
+editor.addEventListener('input', () => { sendBtn.disabled = !editor.innerText.trim(); });
+fileInput.addEventListener('change', () => { files = [...fileInput.files].map(f => f.name); });
+$('#upload-btn').onclick = () => { $('#upload-menu').hidden = false; };
+$('#upload-menu button').onclick = () => {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.hidden = true;
+  inp.onchange = () => { files = [...inp.files].map(f => f.name); };
+  document.body.appendChild(inp); inp.click(); $('#upload-menu').hidden = true;
+};
+$('[data-test-id="bard-mode-menu-button"]').onclick = () => { $('#model-menu').hidden = !$('#model-menu').hidden; };
+document.querySelectorAll('#model-menu button').forEach(b => b.onclick = () => { model = b.innerText; $('#model-menu').hidden = true; });
+
+sendBtn.onclick = () => {
+  const text = editor.innerText;
+  if (!text.trim()) return;
+  editor.innerHTML = ''; sendBtn.disabled = true;
+  const blocks = BLOCKS.slice();
+  if (files.length) blocks.push({md: "Files: " + files.join(", "), html: "<p>Files: " + files.join(", ") + "</p>"});
+  if (model) blocks.push({md: "Model: " + model, html: "<p>Model: " + model + "</p>"});
+  blocks.push({md: "Prompt-chars: " + text.replace(/\n$/, '').length, html: "<p>Prompt-chars: " + text.replace(/\n$/, '').length + "</p>"});
+  setTimeout(() => respond(blocks), 300);
+};
+
+function respond(blocks) {
+  if (params.get('quota')) {
+    const a = document.createElement('div'); a.setAttribute('role', 'alert');
+    a.textContent = "You've reached your daily limit for prompts. Come back tomorrow.";
+    $('#alerts').appendChild(a); return;
+  }
+  stopBtn.hidden = false;
+  const resp = document.createElement('model-response');
+  const content = document.createElement('message-content'); content.className = 'markdown';
+  resp.appendChild(content);
+  let md = [];
+  if (!params.get('nocopy')) {
+    const copy = document.createElement('button');
+    copy.setAttribute('aria-label', 'Copy'); copy.setAttribute('data-test-id', 'copy-button'); copy.textContent = 'Copy';
+    copy.onclick = () => navigator.clipboard.writeText(md.join('\n\n'));
+    resp.appendChild(copy);
+  }
+  $('#chat').appendChild(resp);
+  const hang = params.get('hang');
+  let i = 0;
+  const step = () => {
+    if (i < blocks.length) {
+      content.insertAdjacentHTML('beforeend', blocks[i].html); md.push(blocks[i].md); i++;
+      if (hang && i >= 1) return;               // stuck mid-stream, stop button stays
+      setTimeout(step, 280);
+    } else {
+      setTimeout(() => { stopBtn.hidden = true; }, 250);
+    }
+  };
+  step();
+}
+</script>
+</body>
+</html>

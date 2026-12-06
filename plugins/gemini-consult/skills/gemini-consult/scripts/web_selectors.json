@@ -1,0 +1,98 @@
+{
+  "_note": "NEEDS A LIVE CHECK: written from knowledge of gemini.google.com's DOM, not verified against the live site (it changes without notice). Every entry under 'selectors' is a list of alternative CSS selectors, tried in order: the first one that matches anything wins. A UI change is fixed here (or in the file named by web.selectors in config.json, which may override single keys), not in backend_web.py. 'signin_text' lists exact button/link texts that mean signed out. 'quota_patterns' are case-insensitive regular expressions (Python re) matched against alert elements ('quota' selectors) and against short responses. 'copy': the last match inside the last response is clicked (the response-level copy button comes after code-block copy buttons).",
+  "selectors": {
+    "prompt": [
+      "rich-textarea .ql-editor",
+      "div.ql-editor[contenteditable=\"true\"]",
+      "rich-textarea div[contenteditable=\"true\"]",
+      "div[contenteditable=\"true\"][role=\"textbox\"]",
+      "div[contenteditable=\"true\"]"
+    ],
+    "send": [
+      "button.send-button",
+      "button[aria-label=\"Send message\"]",
+      "button[aria-label*=\"Send\"]",
+      "button[mattooltip=\"Send message\"]"
+    ],
+    "stop": [
+      "button.stop",
+      "button[aria-label=\"Stop response\"]",
+      "button[aria-label*=\"Stop\"]"
+    ],
+    "response": [
+      "model-response",
+      "div.model-response-text",
+      "message-content",
+      ".response-container"
+    ],
+    "response_text": [
+      "message-content .markdown",
+      ".markdown",
+      "message-content"
+    ],
+    "copy": [
+      "message-actions copy-button button",
+      "button[data-test-id=\"copy-button\"]",
+      "button[aria-label=\"Copy\"]",
+      "copy-button button"
+    ],
+    "file_input": [
+      "input[type=\"file\"]"
+    ],
+    "upload_button": [
+      "button[aria-label*=\"upload file menu\" i]",
+      "button[aria-label*=\"Add files\" i]",
+      "button.upload-card-button",
+      "button[aria-label*=\"Upload\" i]"
+    ],
+    "upload_item": [
+      "button[data-test-id=\"local-images-files-uploader-button\"]",
+      "[role=\"menuitem\"][aria-label*=\"Upload files\" i]",
+      "button[aria-label*=\"Upload files\" i]"
+    ],
+    "signin": [
+      "a[href*=\"accounts.google.com/ServiceLogin\"]",
+      "a[href*=\"accounts.google.com/v3/signin\"]",
+      "a[aria-label=\"Sign in\"]",
+      "button[aria-label=\"Sign in\"]"
+    ],
+    "model_picker": [
+      "button[data-test-id=\"bard-mode-menu-button\"]",
+      "bard-mode-switcher button",
+      "button.input-area-switch",
+      "button[aria-label*=\"mode picker\" i]"
+    ],
+    "model_item": [
+      "button[role=\"menuitem\"]",
+      "button.bard-mode-list-button",
+      "[role=\"menuitemradio\"]",
+      "[role=\"option\"]"
+    ],
+    "quota": [
+      "snack-bar-container",
+      "simple-snack-bar",
+      "[role=\"alert\"]",
+      ".error-message",
+      ".quota-message"
+    ]
+  },
+  "signin_text": ["Sign in"],
+  "quota_patterns": [
+    "reached (your |the )?(\\w+ )?(usage |daily |prompt |message |rate )?limit",
+    "(usage|daily|prompt|message|rate) limit",
+    "too many (requests|prompts)",
+    "come back (later|tomorrow)",
+    "limit (will )?reset",
+    "exceeded .{0,40}quota",
+    "you(\\u2019|')ve (hit|reached) .{0,30}(limit|cap)",
+    "try again (later|tomorrow|in \\d+)"
+  ],
+  "timings": {
+    "stable_s": 3.0,
+    "poll_ms": 500,
+    "page_load_s": 45,
+    "prompt_wait_s": 30,
+    "send_wait_s": 20,
+    "upload_settle_s": 2.0
+  }
+}

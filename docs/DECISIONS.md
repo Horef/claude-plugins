@@ -17,6 +17,7 @@ Every choice between alternatives about the genome itself, and every gap we fill
 | D11 | The router cluster's shared contracts (2026-11-14; status: accepted) |
 | D12 | Each skill works on its own (2026-11-15; status: accepted) |
 | D13 | A guide website for newcomers, with updates checked from inside the mods (2026-11-23; status: accepted) |
+| D14 | gemini-consult: one consult CLI, three backends (2026-12-05; status: accepted) |
 <!-- docmap:end -->
 
 ## D1. This repository is the genome (2026-10-30; status: accepted, confirmed by owner 2026-10-30)
@@ -127,3 +128,10 @@ Every choice between alternatives about the genome itself, and every gap we fill
 - **Alternatives:** README-only "Start here" (still lands newcomers in 49 KB of reference, no screenshots); a `gh-pages` branch (an orphan branch to keep in step); the pane alone (cannot teach install); advanced features as links to the README only (owner: technical users who are not experts must be able to use them too); a self-update button through `$.process.run` (terminal only; the father uses the desktop app).
 - **Consequences:** the guide pages must follow the mods: a change to a mod's user-visible behaviour updates its guide page in the same change (`site/<mod>.html`). Pages has to be enabled once in the repo settings (source: GitHub Actions).
 - **Evidence / source:** owner request 2026-11-23 (from the father's first install); design review by Gemini 4 Neon the same day (proposal and review in that session's work, not in the repo).
+
+## D14. gemini-consult: one consult CLI, three backends (2026-12-05; status: accepted)
+- **Context:** Google splits AI Pro usage into the Gemini app pool and the Antigravity pool. Helpers reach only Antigravity (agy). Researched 2026-12-05: Gemini CLI's Google login stopped serving AI Pro/Ultra on 2026-06-18 (moved to Antigravity CLI), and Jules (separate quota) shuts down on 2026-12-31, so no supported CLI reaches the app pool. The owner uses Gemini models mostly for consult steps (second opinions, reviews, explanations), which need no tools.
+- **Decision:** a separate plugin, `gemini-consult`, whose skill ships one CLI, `gconsult`, taking a brief and files and returning a markdown answer plus herdr direct-mode's last JSON line. It has three backends: `api` (Gemini API key: separate free/paid pool, supported), `web` (drives gemini.google.com in a dedicated real-Chrome profile over the DevTools protocol; off until the user enables it after a warning about Google's terms and the account; selectors live in a JSON file so a UI change is a config fix), and `messenger` (packs the prompt and files into a folder and zip for a human to carry to any web model and drop the reply back; works with any model and breaks no terms; the default, owner's choice 2026-12-06: api and web only when asked for). herdr-delegate gains a consult-only `gemini` provider under the `second` tier.
+- **Alternatives:** Selenium (Google sign-in blocks webdriver-launched browsers); Claude in Chrome driving the page (costs Claude tokens per screenshot, defeating the purpose); folding it into herdr-delegate (the CLI is useful without Herdr, D12); web only (the account risk falls on the user's main Google account, and the UI changes often).
+- **Consequences:** the web backend breaks when Google changes the page; its evals run against a local fake page only, so a live check is needed after each selector change. The web backend stays opt-in in the marketplace; each user takes their own decision about the terms.
+- **Evidence / source:** owner request 2026-12-05 (messenger backend the owner's idea); quota research in that session (Google's Code Assist deprecation page, Jules turndown coverage).
