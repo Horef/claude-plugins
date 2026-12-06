@@ -2,6 +2,14 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-06 - 2026-12-06 (evening): project-foundations 6.4.0, 6.5.0
+
+Owner: finish the open points; public export bundled in project-foundations (his view: it needs the foundations' context; agreed, against the review's "separate tool"), merge on green.
+- 6.4.0 (PR #180): MAP.md collapses the largest folders first above map_files_max instead of dropping every file line; the large-map case made behaviour-neutral in its own commit first. Copilot standard helper (49 AIC). DendroGrad clone: 83 files listed again.
+- 6.5.0: consolidation checkpoint (references/consolidation.md: research audit, flag and variant inventory, verdicts by the person, reproducibility tag before deleting; review template; no docmap command, per the review) and the public module (references/public.md, scripts/docmap/public.py: allowlist include/exclude/rename, private blocks, leak check reusing docmap's private-doc list, id families, AGENTS.local paths; `export --to DIR [--ref] [--dry-run]` writes REF content, prints the publish commands, never commits or pushes). Copilot standard helper (133 AIC). Trial on a DendroGrad clone: 173 internal ids (decision and plan ids in code comments), 36 private-doc mentions, 7 links leaving the export; a summary line added here; leak_allow wording fixed (matches the matched text).
+Commands: `loop.py eval project-foundations` 0 failures; `loop.py check --base origin/main` 0/0; `docmap.py check` 0 errors.
+Next: DendroGrad upgrade to 6.5.0 (owner, another session); its comments cite D/W ids, which matters only if it goes public.
+
 ## 2026-12-06 - 2026-12-06 (later): gemini-consult 0.2.0, herdr-delegate 0.20.1, project-foundations 6.3.0
 
 Owner: (1) when he is away, no messenger consults; (2) a stable gconsult install; (3) project-foundations usability lessons.
