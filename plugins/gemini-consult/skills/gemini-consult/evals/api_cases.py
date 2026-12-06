@@ -30,7 +30,7 @@ def case_happy_path(tmp: Path):
     assert last["run_id"] and Path(last["log"]).is_file() and last["log"].endswith("log.txt")
     assert Path(last["out"]).read_text() == "## Verdict\nship it"
     req = s.requests[0]
-    assert req["path"].endswith("/models/gemini-pro-latest:generateContent"), req["path"]
+    assert req["path"].endswith("/models/gemini-4-hydrogen:generateContent"), req["path"]
     assert req["headers"]["x-goog-api-key"] == TEST_KEY
     assert s.prompt_parts()[0]["text"].startswith("Is this fine?")
 
@@ -266,7 +266,7 @@ def case_key_default_is_free_and_flag_wins(tmp: Path):
 def case_key_chosen_by_model_keys(tmp: Path):
     s = _serve(api={"model_keys": {"gemini-5": "paid"}})  # exact and prefix matches; default config also maps gemini-4-neon
     try:
-        runs = [_key_run(s, "--model", m, tmp=tmp) for m in ("gemini-4-neon", "gemini-5-turbo", "gemini-pro-latest")]
+        runs = [_key_run(s, "--model", m, tmp=tmp) for m in ("gemini-4-neon", "gemini-5-turbo", "gemini-4-hydrogen")]
         flagged = _key_run(s, "--model", "gemini-4-neon", "--key", "free", tmp=tmp)
     finally:
         s.close()

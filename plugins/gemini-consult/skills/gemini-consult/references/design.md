@@ -21,10 +21,10 @@ All code is Python 3.12+ standard library only (no pip installs), under `scripts
 {
   "default_backend": "messenger",
   "auto_order": ["web", "api"],
-  "api": {"model": "gemini-pro-latest", "default_key": "free",
+  "api": {"model": "gemini-4-hydrogen", "default_key": "free",
           "keys": {"free": {"env": "GEMINI_API_KEY", "keychain_service": "gemini-consult-free"},
                    "paid": {"env": "GEMINI_API_KEY_PAID", "keychain_service": "gemini-consult-paid"}},
-          "model_keys": {"gemini-4-neon": "paid"}, "paid_confirm": false,
+          "model_keys": {"gemini-4-neon": "paid", "gemini-4-carbon": "paid", "gemini-pro-latest": "paid", "gemini-3.1-pro": "paid"}, "paid_confirm": false,
           "base_url": "https://generativelanguage.googleapis.com/v1beta"},
   "web": {"enabled": false, "url": "https://gemini.google.com/app", "port": 9333, "chrome": null, "profile_dir": null, "selectors": null, "min_interval_s": 20, "keep_running": false, "headless": false},
   "messenger": {"outbox": "~/GeminiConsult", "wait_minutes": 60, "poll_s": 3}
@@ -81,7 +81,7 @@ gconsult status [--check]                   # each backend's status(), JSON; --c
 gconsult web-enable                         # warning + typed "yes"; sets web.enabled
 gconsult web-login                          # opens the dedicated Chrome profile for a one-time Google login
 ```
-Output: the answer goes to `--out` (default `<run_dir>/answer.md`); the **last stdout line** is JSON, herdr direct mode's format: `{"exit": 0, "out": "<answer path>", "log": "<run_dir>/log.txt", "seconds": 12.3, "usage": null|{...}, "backend": "api", "model": "...", "run_id": "...", "key": "free"|null}`; failures add `"error"`. With `--output-format json` that object plus `"result"` (the answer, `""` on failure) is the only stdout. `scripts/install.sh` symlinks the CLI to `~/.local/bin/gconsult`. Exit codes: 0 answered, 1 backend error, 2 no backend available, 3 messenger waiting (`--no-wait`, or the wait timed out: collect later), 124 timeout.
+Output: the answer goes to `--out` (default `<run_dir>/answer.md`); the **last stdout line** is JSON, herdr direct mode's format: `{"exit": 0, "out": "<answer path>", "log": "<run_dir>/log.txt", "seconds": 12.3, "usage": null|{...}, "backend": "api", "model": "...", "run_id": "...", "key": "free"|null}`; failures add `"error"`. With `--output-format json` that object plus `"result"` (the answer, `""` on failure) is the only stdout. `scripts/install.sh` symlinks the CLI to `~/.local/bin/gconsult`. Exit codes: 0 answered, 1 backend error, 2 no backend available, 3 messenger waiting (`--no-wait`, or the wait timed out: collect later; the JSON line has `"waiting": "<bundle folder>"`), 124 timeout.
 
 ## Messenger
 Writes `<outbox or --to>/<run_id>/`: `PROMPT.md` (= `Request.prompt`), `files/` (copies of attachments and text files, relative paths kept), `bundle.zip` (PROMPT.md + files/), `README.txt` (what to do: paste PROMPT.md into any chat model, attach `files/` if it wants them, save the reply as `answer.md` in this folder, or copy it and run `gconsult paste <run_id>`). Also copies PROMPT.md to the clipboard (`pbcopy` when present), and sends a macOS notification (`osascript`, when present). Then waits for `answer.md` or `answer.txt` (non-empty, size unchanged across two polls) up to `wait_minutes`, unless `--no-wait`.

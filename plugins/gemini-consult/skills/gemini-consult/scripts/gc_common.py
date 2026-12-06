@@ -23,10 +23,11 @@ from pathlib import Path
 DEFAULTS = {
     "default_backend": "messenger",
     "auto_order": ["web", "api"],
-    "api": {"model": "gemini-pro-latest", "default_key": "free",
+    "api": {"model": "gemini-4-hydrogen", "default_key": "free",
             "keys": {"free": {"env": "GEMINI_API_KEY", "keychain_service": "gemini-consult-free"},
                      "paid": {"env": "GEMINI_API_KEY_PAID", "keychain_service": "gemini-consult-paid"}},
-            "model_keys": {"gemini-4-neon": "paid"}, "paid_confirm": False,
+            "model_keys": {"gemini-4-neon": "paid", "gemini-4-carbon": "paid", "gemini-pro-latest": "paid",
+                           "gemini-3.1-pro": "paid"}, "paid_confirm": False,
             "base_url": "https://generativelanguage.googleapis.com/v1beta"},
     "web": {"enabled": False, "url": "https://gemini.google.com/app", "port": 9333, "chrome": None,
             "profile_dir": None, "selectors": None, "min_interval_s": 20, "keep_running": False, "headless": False},
