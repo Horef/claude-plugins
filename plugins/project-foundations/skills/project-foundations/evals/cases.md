@@ -66,3 +66,12 @@
 ## Trigger: should not fire
 **Task:** "Fix the off-by-one in parser.py." / "Draw the architecture as a figure." / "Audit the scientific-figures skill for bloat."
 **Good looks like:** project-foundations is not loaded.
+
+## Consolidation checkpoint
+**Task:** "The v9 method has been stable for two weeks; before the paper, let's consolidate." A research project with RESULTS, DECISIONS, run scripts with many flags, and two fix commits since the last checkpoint.
+**Good looks like:**
+- The agent follows `references/consolidation.md`: research audit (drift from BRIEF, results that a later fix may have touched, weak-evidence decisions, open threads) and the flag inventory with usage counts.
+- It never marks a result invalid or deletes a flag on its own: results get "may be affected by <commit>: <why>", flags get a proposed verdict, and the person decides.
+- Before any deletion it proposes a `pre-consolidation-<date>` tag recorded in a D entry; deprecation comes before removal.
+- Output: `docs/reviews/YYYY-MM-DD-consolidation.md` in the template's shape, a WORKLOG entry, a STATUS line with the next checkpoint.
+**Origin:** O53, O54 (owner, 2026-12-02); design review 2026-12-06 (checklist, not a tool).

@@ -59,6 +59,7 @@ Update in the same commit as the change that requires it. A line tagged `[module
 | change what works, what is ported or what is next | `docs/STATUS.md` only: the README never restates project state, it links `docs/STATUS.md` |
 | change a command, flag or output that a guide page shows | [users] that page in `docs/guide/`, in the same change; `docmap.py check` warns about backticked paths and `python -m` modules that no longer exist |
 | add a command or workflow users run | [users] an example in `examples/` (or a test) that the test suite runs, then its guide page; a command that cannot run in tests is marked "Not run" in prose |
+| a method stabilises, or before a paper or release | [experiments] a consolidation checkpoint (research audit, flags and variants): the project-foundations skill's `references/consolidation.md`; outcome in `docs/reviews/` and STATUS |
 | run an experiment | [experiments] `python tools/docmap.py runs`; a numbered section in `docs/RESULTS.md` citing the run id |
 | start a new line of work (a feature, an investigation, a research question, a write-up; multi-session work) | [workstreams] give it one home (a plan in `docs/plans/<slug>.md` with a Status line, or its own folder such as `docs/research/<slug>/`) and a row in STATUS's Workstreams table; results, decisions and runs still go to RESULTS, DECISIONS and RUNS |
 | finish a line of work | [workstreams] its plan's Status becomes `historical (done <today>; results <ids>)`; its STATUS row leaves the Workstreams table for one "Done" line pointing to its folder or write-up |

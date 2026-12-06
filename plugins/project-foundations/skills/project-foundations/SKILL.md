@@ -167,7 +167,7 @@ Also check that every file written has the headings of its template (compare eac
 
 ## Step 6 - Audit mode
 
-Read `references/audit.md` and follow it: Step 5, then `docmap.py docs`, then the staleness, clutter, bloat, drift, portability and gaps checks, with a findings list.
+Read `references/audit.md` and follow it: Step 5, then `docmap.py docs`, then the staleness, clutter, bloat, drift, portability and gaps checks, with a findings list. A **consolidation checkpoint** (research audit plus flag and variant cleanup, planned after a method stabilises or before a paper or release) is a separate procedure: `references/consolidation.md`.
 
 ## Step 7 - Finish
 
