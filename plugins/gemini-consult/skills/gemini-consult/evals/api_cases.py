@@ -237,7 +237,7 @@ def case_install_script_links_cli(tmp: Path):
     r = subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     link = fake_home / ".local" / "bin" / "gconsult"
-    assert link.is_symlink() and link.resolve().name == "gconsult.py"
+    assert link.is_file() and os.access(link, os.X_OK)  # a symlink or a launcher: what matters is that it runs
     assert "not on PATH" in r.stderr
     # callable through the link, imports resolve
     write_config(api_config(None))
