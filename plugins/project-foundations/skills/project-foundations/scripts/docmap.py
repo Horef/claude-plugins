@@ -8,7 +8,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-DOCMAP_VERSION = "6.2.2"  # the project-foundations release this copy came from; docmap/ctx.py carries the same (an eval checks)
+DOCMAP_VERSION = "6.3.0"  # the project-foundations release this copy came from; docmap/ctx.py carries the same (an eval checks)
 
 _pkg = Path(__file__).resolve().parent / "docmap"
 _spec = importlib.util.spec_from_file_location("_docmap", _pkg / "__init__.py", submodule_search_locations=[str(_pkg)])

@@ -2256,6 +2256,154 @@ def package_passes_pyflakes_rules():
     expect(p.returncode == 0, "the docmap package passes ruff's pyflakes rules", p)
 
 
+@case("lifecycle", "6.3.0")
+def o56_readme_needs_a_status_line_and_a_status_link():
+    """O56: the top-level README is in the staleness net (a Status line, plain or as an HTML comment) and links STATUS instead of restating it"""
+    stamp_today = today.isoformat()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"README.md": "# Demo\n\nA demo project. It works and the port is done.\n"})
+        docmap(root, "update")
+        out = docmap(root, "check").stdout
+        expect("README.md: no Status line" in out, "O56: a README without a Status line warns", docmap(root, "check"))
+        expect("README.md: does not link docs/STATUS.md" in out, "O56: a README that does not link STATUS warns (it says why: the README points to STATUS)")
+        (root / "README.md").write_text(f"<!-- Status: current (verified {stamp_today}) -->\n# Demo\n\nProject state: [STATUS](docs/STATUS.md).\n", encoding="utf-8")
+        p = docmap(root, "check")
+        expect("README.md" not in p.stdout, "O56: an HTML-comment Status line and a STATUS link silence both warnings", p)
+        (root / "README.md").write_text("<!-- Status: current (verified 2020-01-01) -->\n# Demo\n\nProject state: [STATUS](docs/STATUS.md).\n", encoding="utf-8")
+        p = docmap(root, "check")
+        expect("README.md: last verified" in p.stdout, "O56: the date in an HTML-comment Status line is read (an old one warns)", p)
+        (root / "README.md").write_text(f"# Demo\nStatus: current (verified {stamp_today})\n\nSee `docs/STATUS.md` (not a link).\n", encoding="utf-8")
+        p = docmap(root, "check")
+        expect("README.md: no Status line" not in p.stdout and "README.md: does not link" in p.stdout,
+               "O56: the plain Status line is accepted; a backticked mention of STATUS is not a link", p)
+        (root / "docmap.toml").write_text("readme_status_link = false\n", encoding="utf-8")
+        p = docmap(root, "check")
+        expect("README.md" not in p.stdout, "O56: readme_status_link = false silences the link check", p)
+
+
+@case("core", "6.3.0")
+def o55_runs_add_import_and_the_ledger():
+    """O55: `runs add` and `runs import` keep one ledger of cluster runs; `runs` merges it with local manifests into RUNS.md"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docmap.toml": '[runs]\nmanifests = "outputs/**/manifest.json"\ncolumns = {run = "run_id", commit = "commit", note = "note"}\n'})
+        sha = sh(root, "git", "rev-parse", "HEAD").stdout.strip()
+        ledger = root / "docs/runs/remote.jsonl"
+        recs = lambda: [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()] if ledger.exists() else []
+        p = docmap(root, "runs", "add", "r2", "--path", "/scratch/r2", "--config", "nope.yaml", "--note", "keep")
+        expect(p.returncode == 0 and "nope.yaml" in p.stderr, "O55: runs add warns about a --config that does not exist, and still adds", p)
+        p = docmap(root, "runs", "add", "r1", "--path", "/scratch/r1", "--commit", sha, "--note", "first", "--set", "metrics.acc=0.9", "--set", "seed=3")
+        r1 = next((r for r in recs() if r.get("run_id") == "r1"), {})
+        expect(p.returncode == 0 and r1.get("path") == "/scratch/r1" and r1.get("commit") == sha and r1.get("metrics") == {"acc": "0.9"} and r1.get("seed") == "3",
+               f"O55: runs add stores the id under the first column's key, the flags, and dotted --set keys as nested dicts ({r1})", p)
+        expect([r["run_id"] for r in recs()] == ["r1", "r2"], "O55: the ledger is sorted by id")
+        text = ledger.read_text(encoding="utf-8")
+        p = docmap(root, "runs", "add", "r1", "--note", "second")
+        r1 = next((r for r in recs() if r.get("run_id") == "r1"), {})
+        expect(p.returncode == 0 and r1.get("note") == "second" and r1.get("path") == "/scratch/r1" and r1.get("commit") == sha and len(recs()) == 2,
+               f"O55: re-adding an id merges fields and the given flag wins ({r1})", p)
+        before = ledger.read_text(encoding="utf-8")
+        expect(before != text and before.count("\n") == 2, "O55: re-adding does not duplicate the line")
+        p = docmap(root, "runs", "add", "r3", "--path", "p3", "--commit", "deadbeefdeadbeef")
+        expect(p.returncode != 0 and "r3" not in ledger.read_text(encoding="utf-8"), "O55: a --commit that is not in git is an error and nothing is written", p)
+        p = docmap(root, "runs", "add", "r4")
+        expect(p.returncode != 0, "O55: a new id needs --path", p)
+        (root / "copied/a").mkdir(parents=True)
+        (root / "copied/b").mkdir(parents=True)
+        (root / "copied/a/manifest.json").write_text(json.dumps({"run_id": "r1", "commit": sha, "note": "from the manifest"}), encoding="utf-8")
+        (root / "copied/b/manifest.json").write_text(json.dumps({"run_id": "r9", "commit": sha, "note": "nine"}), encoding="utf-8")
+        p = docmap(root, "runs", "import", "copied", "--path-prefix", "cluster:/out")
+        by_id = {r["run_id"]: r for r in recs()}
+        expect(p.returncode == 0 and sorted(by_id) == ["r1", "r2", "r9"] and by_id["r1"]["note"] == "second" and by_id["r9"]["note"] == "nine",
+               f"O55: runs import adds new runs and never overwrites a note already in the ledger ({by_id})", p)
+        expect(by_id["r9"]["path"] == "cluster:/out/b", f"O55: runs import records --path-prefix + the manifest's folder ({by_id['r9'].get('path')})")
+        (root / "outputs/x").mkdir(parents=True)
+        (root / "outputs/x/manifest.json").write_text(json.dumps({"run_id": "r2", "commit": "abc"}), encoding="utf-8")
+        p = docmap(root, "runs")
+        table = (root / "docs/RUNS.md").read_text(encoding="utf-8") if (root / "docs/RUNS.md").exists() else ""
+        rows = [ln for ln in table.splitlines() if re.match(r"\| r\d ", ln)]
+        r2 = [ln for ln in rows if ln.startswith("| r2 ")]
+        expect(p.returncode == 0 and len(rows) == 3 and len(r2) == 1, f"O55: runs merges the ledger into RUNS.md, one row per id ({rows})", p)
+        expect(bool(r2) and "abc" in r2[0] and "keep" in r2[0] and "outputs/x" in r2[0],
+               f"O55: a local manifest wins for its columns, the ledger's note is kept ({r2})")
+
+
+@case("lifecycle", "6.3.0")
+def o57_guide_paths_modules_and_index_are_checked():
+    """O57: with a docs/guide folder, `check` warns about backticked paths and `python -m` modules that do not exist, and pages the guide index does not link"""
+    stamp_today = today.isoformat()
+    page = [
+        "# Quickstart", f"Status: current (verified {stamp_today})", "",
+        "Core: `demo/core.py` and `demo/`.",                       # 4: exists
+        "Gone: `demo/missing.py`.",                                # 5: missing
+        "Output: `outputs/run/log.jsonl`.",                        # 6: git-ignored
+        "Placeholder: `<run>/log.jsonl`, `docs/guide/*.md`, `docs/{a,b}.md`.",   # 7
+        "Link: `https://example.org/a/b.html`, command `python examples/q.py --out x`.",   # 8
+        "Cluster: `cluster/run.sh`.",                              # 9: exempt
+        "```bash", "python -m demo.core", "python -m demo.nothing", "python -m json.tool", "python -m demo", "```",   # 10-15: 12 is bad
+        "Inline: `python -m demo.gone`.",                          # 16
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"README.md": f"# Demo\nStatus: current (verified {stamp_today})\n\nState: [STATUS](docs/STATUS.md). Not there: `demo/gone.py`.\n",
+                       ".gitignore": "outputs/\n", "docmap.toml": 'guide_path_exempt = ["cluster/*"]\n'})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("does not exist in the repo" not in p.stdout and "python -m" not in p.stdout, "O57: without a docs/guide folder the paths and modules are not checked", p)
+        (root / "docs/guide").mkdir(parents=True)
+        (root / "docs/guide/quickstart.md").write_text("\n".join(page) + "\n", encoding="utf-8")
+        (root / "docs/guide/extra.md").write_text(f"# Extra\nStatus: current (verified {stamp_today})\n", encoding="utf-8")
+        (root / "docs/guide/README.md").write_text(f"# Guide\nStatus: current (verified {stamp_today})\n\n- [Quickstart](quickstart.md)\n", encoding="utf-8")
+        sh(root, "git", "add", "-A")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        ws = [ln for ln in p.stdout.splitlines() if ln.startswith("warning:")]
+        missing = sorted(re.findall(r"^warning: (\S+:\d+): names", "\n".join(ws), re.M))
+        expect(missing == ["README.md:4", "docs/guide/quickstart.md:5"],
+               f"O57: only the missing backticked paths warn (not existing, git-ignored, placeholder, glob, URL, command, exempt ones) ({missing})", p)
+        modules = sorted(re.findall(r"^warning: (\S+:\d+): `python -m (\S+)`", "\n".join(ws), re.M))
+        expect(modules == [("docs/guide/quickstart.md:12", "demo.nothing"), ("docs/guide/quickstart.md:16", "demo.gone")],
+               f"O57: a missing `python -m` module of the repo warns, a repo module and stdlib json.tool do not ({modules})", p)
+        expect(any("docs/guide/README.md: does not link docs/guide/extra.md" in w for w in ws) and not any("quickstart.md" in w and "does not link" in w for w in ws),
+               "O57: a page the guide's README does not link warns", p)
+        (root / "docs/guide/README.md").write_text(f"# Guide\nStatus: current (verified {stamp_today})\n\n- [Quickstart](quickstart.md)\n- [Extra](extra.md#top)\n", encoding="utf-8")
+        p = docmap(root, "check")
+        expect("does not link docs/guide" not in p.stdout, "O57: every page linked from the guide README: no index warning", p)
+
+
+
+@case("lifecycle", "6.3.0")
+def o57_guide_checks_stay_quiet_on_a_real_guide():
+    """O57 trial on the DendroGrad guide (90 warnings at first): package-relative paths, bare output names, paths under a
+    folder the repo does not have, and an index that names its pages in inline code raise nothing"""
+    stamp_today = today.isoformat()
+    page = [
+        "# Glossary", f"Status: current (verified {stamp_today})", "",
+        "Engine: `core.py` in `g/`, written `g/core.py` or package-relative `core.py`.",     # 4: exist
+        "Package-relative: `sub/deep.py` and `sub/`.",                    # 5: under src/pkg/: exist by suffix
+        "Run output: `summary.json`, `run/train_stdout.txt`, ratio `F1/F0`.",   # 6: bare name, unknown first folders
+        "Gone: `sub/gone.py`.",                                           # 7: known folder, missing file: warns
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"README.md": f"# Demo\nStatus: current (verified {stamp_today})\n\nState: [STATUS](docs/STATUS.md).\n",
+                       "src/pkg/__init__.py": '"""Pkg."""\n', "src/pkg/sub/__init__.py": '"""Sub."""\n',
+                       "src/pkg/sub/deep.py": '"""Deep."""\n'})
+        (root / "docs/guide/howto").mkdir(parents=True)
+        (root / "docs/guide/glossary.md").write_text("\n".join(page) + "\n", encoding="utf-8")
+        (root / "docs/guide/howto/run.md").write_text(f"# Run\nStatus: current (verified {stamp_today})\n", encoding="utf-8")
+        (root / "docs/guide/README.md").write_text(f"# Guide\nStatus: current (verified {stamp_today})\n\n| Page | Goal |\n|---|---|\n"
+                                                   "| `glossary.md` | terms |\n| `howto/run.md` | run it |\n", encoding="utf-8")
+        sh(root, "git", "add", "-A")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        ws = [ln for ln in p.stdout.splitlines() if ln.startswith("warning:")]
+        missing = sorted(re.findall(r"^warning: (\S+:\d+): names", "\n".join(ws), re.M))
+        expect(missing == ["docs/guide/glossary.md:7"],
+               f"O57: only the missing file under a known folder warns; package-relative paths, bare names and unknown first folders do not ({missing})", p)
+        expect(not any("does not link" in w for w in ws), "O57: an index naming its pages in inline code counts as linking them", p)
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 

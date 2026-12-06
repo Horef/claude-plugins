@@ -9,5 +9,7 @@ from .lifecycle import *
 from .archive import *
 from .git_ops import *
 from .check import *
+from .runs import *
+from .users import *
 from .pack import *
 from .cli import *

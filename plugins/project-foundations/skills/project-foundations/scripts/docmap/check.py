@@ -21,6 +21,7 @@ from .lifecycle import (
     lifecycle_findings, max_retired_age, result_run_warnings, results_provenance_warnings, retired_docs,
     workflow_card_warnings,
 )
+from .users import guide_warnings, readme_status_warnings
 
 
 HEADER_FORMS = "# // -- % ; /* /**"
@@ -194,7 +195,7 @@ def cmd_check(args):
                 warn(4, f"{d}: {listed} share the number {num} (rename one, or set number_prefix_exempt / number_prefix_check = false)")
     for w in typed_id_warnings(files) + result_run_warnings():  # O26: typed ids resolve + result run refs
         warn(4, w)
-    for w in results_provenance_warnings() + workflow_card_warnings(files):  # O25 provenance + O40 workflow cards
+    for w in results_provenance_warnings() + workflow_card_warnings(files) + readme_status_warnings(files) + guide_warnings(files):  # O25, O40, O56, O57
         warn(3, w)
     status = ctx.ROOT / ctx.CFG["status"]
     if status.exists():  # STATUS keeps one short line per workstream and names live code in Works

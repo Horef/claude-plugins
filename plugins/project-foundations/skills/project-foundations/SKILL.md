@@ -41,6 +41,7 @@ The project-level documents, each with one job and one change rate (mixing chang
 | `docs/DECISIONS.md` | Append-only decisions with IDs, alternatives, failed attempts (Tried), what they depend on (`depends` lists them), reasons, evidence; generated index at the top | When a choice is made |
 | `docs/ARCHITECTURE.md` | Short: data flow, boundaries, invariants ("core never imports X"), with the checkable ones enforced by docmap | A few times a year |
 | `docs/MAP.md` | Generated project map | `docmap.py update` |
+| `README.md` | Front door: what it is, how to start, where to read more; links STATUS and never restates project state | Per release; has a Status line (an HTML comment is fine) |
 | `docs/RESULTS.md`, `docs/RUNS.md` | Research: append-only results with generated index; generated run index | Per experiment / run |
 | `docs/FACTS.md` | Generated table of the project's key values (defaults, presets, counts), read from configs and code (one file's key or pattern, or a glob over many parameter files); docs cite it instead of copying values | `docmap.py update` |
 | `CHANGELOG.md` | User-visible changes (Keep a Changelog), if others use the project | Per release |
@@ -98,6 +99,7 @@ Ask only what Step 0 didn't answer; offer the owner defaults as the pre-selected
 5. **Boundaries** - never-commit paths, read-only paths, sensitive data, architectural rules that could be checked (which packages must not import what).
 6. **Environment and limits** - interpreter, test command, memory/compute limits, where heavy jobs run. Machine values go to `AGENTS.local.md`; how to build the env and the test command go to `AGENTS.md`.
 7. **People** - who approves what.
+8. **Users** - who else runs the code (lab members, users of a library or CLI, people reproducing results) and where. If anyone does, add the users module (`references/users.md`).
 
 **If the user is unavailable** (or says "just do it"): don't block. Use the defaults, record assumptions that matter as provisional decisions (`status: provisional - confirm with owner`), write `TBD (owner)` for genuine unknowns in BRIEF → Open questions, and list them in the summary. Never invent a goal, non-goals or a file's purpose: describe only what the code or the user shows. Don't add a git remote the user hasn't confirmed.
 
@@ -122,7 +124,7 @@ Write a workflow card (`docs/workflows/`, `templates/workflow-card.md`) when a m
 
 ## Step 4 - Install the map and the checks
 
-1. Copy `scripts/docmap.py` (a short launcher) and the `scripts/docmap/` folder (the package it runs) from this skill's folder to `tools/docmap.py` and `tools/docmap/`, unchanged: `cp scripts/docmap.py <project>/tools/ && cp -r scripts/docmap <project>/tools/` (never `__pycache__`; ignore it), or read and write each file whole; never retype them. If this harness shows only SKILL.md and not the skill's other files, download the launcher and every module of the package from the canonical repository: `https://raw.githubusercontent.com/Horef/claude-plugins/main/plugins/project-foundations/skills/project-foundations/scripts/docmap.py` and `.../scripts/docmap/<module>.py` for `__init__ ctx lang_py code_cmds docs ids lifecycle archive git_ops check hints pack cli`. The launcher carries `DOCMAP_VERSION` near the top: when a project's copy is older than the skill's, replace the launcher and the folder (Upgrade procedure); when a project changed its copy, carry the change back to the skill (Learning loop below) instead of letting copies diverge. Add a `tools/README.md` purpose paragraph if the folder is new.
+1. Copy `scripts/docmap.py` (a short launcher) and the `scripts/docmap/` folder (the package it runs) from this skill's folder to `tools/docmap.py` and `tools/docmap/`, unchanged: `cp scripts/docmap.py <project>/tools/ && cp -r scripts/docmap <project>/tools/` (never `__pycache__`; ignore it), or read and write each file whole; never retype them. If this harness shows only SKILL.md and not the skill's other files, download the launcher and every module of the package from the canonical repository: `https://raw.githubusercontent.com/Horef/claude-plugins/main/plugins/project-foundations/skills/project-foundations/scripts/docmap.py` and `.../scripts/docmap/<module>.py` for `__init__ ctx lang_py code_cmds docs ids lifecycle archive git_ops check hints pack runs users cli`. The launcher carries `DOCMAP_VERSION` near the top: when a project's copy is older than the skill's, replace the launcher and the folder (Upgrade procedure); when a project changed its copy, carry the change back to the skill (Learning loop below) instead of letting copies diverge. Add a `tools/README.md` purpose paragraph if the folder is new.
 2. Configure it in `pyproject.toml` (or `docmap.toml` with the same keys at top level for non-Python projects). In globs, `*` also matches `/`.
 
 Start with the keys the project needs (most need only `exclude` and `forbid`); every key with its default and an example is in `references/docmap-config.md`. Porting docmap to another runtime: `references/port-spec.md` (`evals/run.py --cmd` checks a port).
@@ -139,7 +141,7 @@ Start with the keys the project needs (most need only `exclude` and `forbid`); e
 
    What `check` fails and warns on, with the key behind each warning: `references/docmap-config.md`, "What `check` reports"; read it when a result surprises you or before tuning a key.
    Tests come in two tiers from the start: slow tests marked and skipped by default, the full run before merging, state tests for stateful code (`references/testing.md`).
-5. Experiments module only: `python tools/docmap.py runs` after runs; commit `docs/RUNS.md` (rows from other machines, e.g. a cluster, are kept).
+5. Experiments module only: `python tools/docmap.py runs` after runs; commit `docs/RUNS.md` (rows from other machines, e.g. a cluster, are kept). Runs without a local manifest: `runs add ID --path WHERE` or `runs import DIR` write `docs/runs/remote.jsonl`, which `runs` merges (`references/docmap-config.md`).
 
 ## Retrofit procedure
 
