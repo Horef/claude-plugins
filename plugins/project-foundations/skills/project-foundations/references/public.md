@@ -4,13 +4,13 @@ Read in project-foundations SKILL.md Step 1 (the Users question) and when the pu
 
 ## When to add it
 
-The project will publish code, and the private repository stays the source of truth: DECISIONS, RESULTS, WORKLOG and STATUS stay private until you publish (scoop risk). The public repository is generated from release tags and is never edited by hand: two repositories kept by hand drift. Skip the module for projects that are private by design.
+The project will publish code, and the private repository stays the source of truth: DECISIONS, RESULTS, WORKLOG and STATUS stay private until you publish (scoop risk). The public repository is generated from release tags and is never edited by hand: two repositories kept by hand drift. Skip the module for projects that are private by design. It serves two of the three cases in `references/users.md`, "Which repo users read": **this repo exported later**, where the allowlist takes the user docs as they are, and **an internal lab repo with a separate public repo**, where the allowlist leaves the lab guide out and takes a public README and guide written for outsiders (`rename`, e.g. `docs/public/README.md` to `README.md`, `docs/public/guide/` to `docs/guide/`), so the lab guide keeps its internal references.
 
 ## What it does and does not do
 
 - `docmap.py export --to DIR` writes the public tree of one commit (default HEAD, or a tag) into the git repository DIR: the files an allowlist selects, renames, and no private block. It runs a leak check first and writes nothing when anything is found.
 - It never commits, tags or pushes: publishing is irreversible, so it prints the git commands and the person runs them.
-- It does not scrub prose. User docs are written public-ready from day one (`references/users.md`, last section): no internal ids, machine paths or people's names. Marking lines private is explicit, never automatic.
+- It does not scrub prose. When this repo itself is exported, user docs are written public-ready from day one (`references/users.md`, "Which repo users read", case 2): no internal ids, machine paths or people's names. Marking lines private is explicit, never automatic.
 
 ## Setup
 

@@ -36,6 +36,7 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
                                        live docs first, retired docs, kept records and the archive last
   python tools/docmap.py depends [WORDS]  live decisions with a **Depends on:** line (matching the words): what to re-check after a model, platform or library switch
   python tools/docmap.py stats         what an agent reads: token estimates of the files it reads whole
+  python tools/docmap.py stats --accept   record today's session-start total; check then warns only on growth past it
   python tools/docmap.py rotate [--keep N]
                                        move WORKLOG entries from earlier months to docs/worklog/YYYY-MM.md;
                                        --keep N: keep only the newest N entries, whatever their month

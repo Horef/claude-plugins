@@ -84,6 +84,24 @@ def folder_table(d: str, files, mods_by_path, imp, life: set[str] = frozenset(),
     return "\n".join(rows)
 
 
+ACCEPTED = re.compile(r"<!-- docmap:accepted-read-total (\d+) -->")
+
+
+def accepted_read_total() -> int | None:
+    """The session-start reading cost the project accepted with `stats --accept` (kept as a marker at the end of MAP.md), or None."""
+    p = ctx.ROOT / ctx.CFG["map"]
+    m = ACCEPTED.search(p.read_text(encoding="utf-8", errors="replace")) if p.exists() else None
+    return int(m.group(1)) if m else None
+
+
+def read_total_limit() -> tuple[int, int | None]:
+    """(the total the warning fires above, the accepted size or None): the larger of read_total_max_tokens and the accepted
+    size grown by read_growth_max, so the budget is a tripwire for runaway growth, not a cap the project must stay under (O60)."""
+    acc = accepted_read_total()
+    base = ctx.CFG["read_total_max_tokens"]
+    return (max(base, int(acc * (1 + float(ctx.CFG["read_growth_max"])))) if acc else base), acc
+
+
 def build_map(files, mods_by_path, imp, dirs) -> str:
     cmd = self_cmd()
     code = [f for f in files if Path(f).suffix in CODE_EXT]
@@ -163,6 +181,8 @@ def build_map(files, mods_by_path, imp, dirs) -> str:
         out += [f"- `{r['source']}` must not import {', '.join(f'`{i}`' for i in r['imports'])} at module level"
                 + (f" (except in {', '.join(f'`{e}`' for e in r.get('except', []))})" if r.get("except") else "")
                 + (f": {r['reason']}" if r.get("reason") else "") for r in ctx.CFG["forbid"]]
+    if (acc := accepted_read_total()) is not None:   # `stats --accept` survives every regeneration
+        out += ["", f"<!-- docmap:accepted-read-total {acc} -->"]
     return "\n".join(out) + "\n"
 
 
@@ -345,7 +365,8 @@ def read_whole_costs():
     hints = {"AGENTS.md": "move detail into folder READMEs or docs/",
              ctx.CFG["status"]: "STATUS is a snapshot: keep it to what is true now (history goes to WORKLOG)",
              ctx.CFG["worklog"]: "run `rotate` (or `rotate --keep N`), and keep entries to commands and results",
-             ctx.CFG["map"]: "lower `map_files_max` (collapses the largest folders first) or set `map_depth` (collapse deeper folders)"}
+             ctx.CFG["map"]: "the map grows with the project: trim the other files first, then accept the size (`stats --accept`); "
+                             "collapse folders (`map_files_max`, `map_depth`) only while most files stay listed"}
     out = []
     for path in ("AGENTS.md", ctx.CFG["local"], ctx.CFG["status"], ctx.CFG["worklog"], ctx.CFG["map"]):
         p = ctx.ROOT / path
@@ -463,15 +484,30 @@ def cmd_depends(args):
           + "; re-check each one whose dependency changed (`get D<n>`), and supersede it if it no longer holds")
 
 
-def cmd_stats(_args):
-    """Token estimates of what an agent reads: the session-start files (read whole) and the logs (read by entry)."""
+def cmd_stats(args):
+    """Token estimates of what an agent reads: the session-start files (read whole) and the logs (read by entry).
+    `stats --accept` records today's session-start total as the accepted size (a marker at the end of MAP.md), so `check`
+    warns only when it grows past it by more than read_growth_max."""
+    if "--accept" in args:
+        mp = ctx.ROOT / ctx.CFG["map"]
+        if not mp.exists():
+            sys.exit(f"{ctx.CFG['map']} does not exist yet: run `python {self_cmd()} update` first")
+        total = sum(n for _, n, _ in read_whole_costs())
+        text = ACCEPTED.sub("", mp.read_text(encoding="utf-8")).rstrip("\n") + f"\n\n<!-- docmap:accepted-read-total {total} -->\n"
+        mp.write_text(text, encoding="utf-8")
+        print(f"accepted: the session-start files total about {total} tokens; check warns above "
+              f"{max(ctx.CFG['read_total_max_tokens'], int(total * (1 + float(ctx.CFG['read_growth_max']))))} "
+              f"(read_growth_max = {ctx.CFG['read_growth_max']}). Commit {ctx.CFG['map']}.")
+        return
     print("Read whole at session start (per file: warning above read_max_tokens = %d; "
           "all files together: warning above read_total_max_tokens = %d):" % (ctx.CFG["read_max_tokens"], ctx.CFG["read_total_max_tokens"]))
     total = 0
     for path, n, _ in read_whole_costs():
         total += n
         print(f"  {n:7d}  {path}{'  <- over the per-file budget' if n > ctx.CFG['read_max_tokens'] else ''}")
-    print(f"  {total:7d}  total{'  <- over the total budget' if total > ctx.CFG['read_total_max_tokens'] else ''}")
+    limit, acc = read_total_limit()
+    note = f" (accepted {acc}, warning above {limit})" if acc else ""
+    print(f"  {total:7d}  total{note}{'  <- over the total budget' if total > limit else ''}")
     print("Read by entry (`get`, `find`), never whole:")
     for path in sorted({ix["file"] for ix in ctx.CFG["indexes"]}):
         p = ctx.ROOT / path

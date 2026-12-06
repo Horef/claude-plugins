@@ -12,7 +12,7 @@ from .ctx import (
     CODE_EXT, DOCMAP_VERSION, HOME_PATH, LAUNCHER, MONTHS, git_out, git_run, mask_markdown, matches, self_cmd,
     tracked_files, under,
 )
-from .docs import code_dirs, generated, read_whole_costs
+from .docs import code_dirs, generated, read_total_limit, read_whole_costs
 from .git_ops import conflicted, merged_worktrees, numbered_prefix, old_worklog_entries
 from .hints import diff_hints
 from .ids import id_warnings, typed_id_warnings
@@ -312,16 +312,19 @@ def cmd_check(args):
         else:
             warn(3, msg)
     costs = read_whole_costs()
+    total = sum(n for _, n, _ in costs)
+    limit, acc = read_total_limit()
     for path, tokens, hint in costs:
-        if tokens > ctx.CFG["read_max_tokens"]:
+        if tokens > ctx.CFG["read_max_tokens"] and not (acc and path == ctx.CFG["map"] and total <= limit):   # an accepted map may grow
             warn(1, f"{path}: about {tokens} tokens, and agents read it whole every time "
                             f"(read_max_tokens = {ctx.CFG['read_max_tokens']}, per file); {hint}")
-    total = sum(n for _, n, _ in costs)
-    if total > ctx.CFG["read_total_max_tokens"]:
-        warn(1, f"files agents read whole at session start total about {total} tokens "
-                        f"(read_total_max_tokens = {ctx.CFG['read_total_max_tokens']}, all files together); "
-                        f"see `python {cmd} stats` for the biggest, and shrink them "
-                        f"(`rotate --keep N` for the WORKLOG)")
+    if total > limit:
+        since = (f"grew more than read_growth_max = {ctx.CFG['read_growth_max']} past the accepted {acc}" if acc
+                 else f"read_total_max_tokens = {ctx.CFG['read_total_max_tokens']}, all files together")
+        warn(1, f"files agents read whole at session start total about {total} tokens ({since}); "
+                        f"`python {cmd} stats` shows each: trim AGENTS.md, {ctx.CFG['local']}, STATUS and the WORKLOG "
+                        f"(`rotate --keep N`) first; when they are lean, accept the size with `python {cmd} stats --accept` "
+                        f"rather than collapsing the map below about half the files listed")
     agents = ctx.ROOT / "AGENTS.md"
     if agents.exists() and len(agents.read_text(encoding="utf-8").splitlines()) > ctx.CFG["agents_max_lines"]:
         warn(1, f"AGENTS.md is over {ctx.CFG['agents_max_lines']} lines; move detail into folder READMEs or docs/")

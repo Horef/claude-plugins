@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.6.0 (2026-12-06)
+- the package ships its README (upgrades no longer leave a TODO stub); read budgets are tripwires: stats --accept records the accepted session-start size, check warns on growth past it and never advises collapsing the map; users docs ask which of three repo cases applies before dropping internal references (O59, O60, O61)
+
 ## 6.5.0 (2026-12-06)
 - consolidation checkpoint (O53, O54: research audit and flag/variant cleanup, a procedure with a review template) and the opt-in public module (O58: allowlist export of a public tree from release tags, private blocks, leak check, export never pushes) (O53, O54, O58)
 

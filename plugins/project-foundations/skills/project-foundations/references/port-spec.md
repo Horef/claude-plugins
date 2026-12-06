@@ -45,7 +45,7 @@ Read from `[tool.docmap]` in `pyproject.toml`, or from the top level of `docmap.
 |---|---|
 | `map`, `status`, `worklog`, `worklog_dir` | `docs/MAP.md`, `docs/STATUS.md`, `docs/WORKLOG.md`, `docs/worklog` |
 | `agents_max_lines`, `status_max_commits`, `status_line_max_words` | 150, 8, 80 |
-| `read_max_tokens`, `read_total_max_tokens`, `worklog_max_tokens` | 8000, 12000, none (min of the first and half the second) |
+| `read_max_tokens`, `read_total_max_tokens`, `worklog_max_tokens`, `read_growth_max` | 8000, 12000, none (min of the first and half the second), 0.15 |
 | token estimate | characters divided by 4, rounded down |
 | `lifecycle`, `lifecycle_strict` | `["docs/*.md"]`, false |
 | `verify_max_days`, `proposal_max_days`, `archive_grace_days` | 60, 30, 7 |
