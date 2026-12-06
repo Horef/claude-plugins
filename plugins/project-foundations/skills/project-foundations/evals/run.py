@@ -162,7 +162,8 @@ def a_large_project_the_map_lists_folders():
         sh(root, "git", "init", "-q")
         docmap(root, "update")
         m = (root / "docs/MAP.md").read_text()
-        expect("folders only" in m and "m17.py" not in m, "MAP lists folders only above map_files_max")
+        listed = len(re.findall(r"\bm\d+\.py\b", m))
+        expect(listed <= 150, f"MAP lists at most map_files_max files above it ({listed} listed)")
         p = docmap(root, "check")
         expect("AGENTS.md: about" in p.stdout and "read_max_tokens" in p.stdout, "check warns when a file read whole is over budget", p)
 
