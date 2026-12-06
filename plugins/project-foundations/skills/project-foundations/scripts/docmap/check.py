@@ -21,6 +21,7 @@ from .lifecycle import (
     lifecycle_findings, max_retired_age, result_run_warnings, results_provenance_warnings, retired_docs,
     workflow_card_warnings,
 )
+from .public import public_check
 from .users import guide_warnings, readme_status_warnings
 
 
@@ -196,6 +197,10 @@ def cmd_check(args):
     for w in typed_id_warnings(files) + result_run_warnings():  # O26: typed ids resolve + result run refs
         warn(4, w)
     for w in results_provenance_warnings() + workflow_card_warnings(files) + readme_status_warnings(files) + guide_warnings(files):  # O25, O40, O56, O57
+        warn(3, w)
+    public_errors, public_warnings = public_check()   # the public module: silent unless [tool.docmap.public] exists
+    errors += public_errors
+    for w in public_warnings:
         warn(3, w)
     status = ctx.ROOT / ctx.CFG["status"]
     if status.exists():  # STATUS keeps one short line per workstream and names live code in Works

@@ -2474,6 +2474,182 @@ def map_depth_applies_before_the_size_rule():
         expect("(40 code files: see `b/README.md`)" in m and "`c_0.py`" in m and "`a_0.py`" in m,
                "b (first of the tied 40-file folders) collapses; a and c stay expanded")
 
+
+# ---------------------------------------------------------------- the public module (export a public tree from a private repo)
+def public_fixture(tmp: str, toml: str, extra: dict[str, str] | None = None) -> tuple[Path, Path]:
+    """(private repo, folder for the public repo) under a temp dir; the public folder is not created."""
+    root, pub = Path(tmp) / "priv", Path(tmp) / "pub"
+    root.mkdir()
+    fixture(root, {"README.md": "# Demo\n\nA demo.\n", ".gitignore": "AGENTS.local.md\n", "docmap.toml": toml, **(extra or {})})
+    return root, pub
+
+
+def public_repo(pub: Path, files: dict[str, bytes]) -> None:
+    """A public repository with one commit holding `files`."""
+    pub.mkdir()
+    for a in (("init", "-q"), ("config", "user.email", "t@t"), ("config", "user.name", "t")):
+        sh(pub, "git", *a)
+    for rel, data in files.items():
+        (pub / rel).parent.mkdir(parents=True, exist_ok=True)
+        (pub / rel).write_bytes(data)
+    sh(pub, "git", "add", "-A")
+    sh(pub, "git", "commit", "-qm", "first")
+
+
+def pub_tree(pub: Path) -> dict[str, bytes]:
+    return {p.relative_to(pub).as_posix(): p.read_bytes() for p in pub.rglob("*") if p.is_file() and ".git" not in p.relative_to(pub).parts}
+
+
+PUBLIC_TOML = '[public]\ninclude = ["demo/**", "README.md"]\n'
+
+
+@case("git", "6.5.0")
+def public_module_is_off_without_config():
+    """public: without [tool.docmap.public] nothing changes in `check`, and `export` says how to configure the module"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, "")
+        p = docmap(root, "check")
+        expect("public" not in p.stdout.lower(), "public: check says nothing about the module when it is not configured", p)
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect(p.returncode != 0 and "tool.docmap.public" in p.stdout + p.stderr and "include" in p.stdout + p.stderr,
+               "public: export without the table fails and shows the configuration to add", p)
+        expect(not pub.exists(), "public: nothing is created without the table")
+
+
+@case("git", "6.5.0")
+def public_dry_run_prints_the_plan_and_writes_nothing():
+    """public: --dry-run lists added, changed and removed files and the binary files nothing could check, for a folder that may not be a repo; writes nothing"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, PUBLIC_TOML, {"demo/blob.bin": "x"})
+        (root / "demo/blob.bin").write_bytes(b"\x00\x01\x02 secret?")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-qm", "blob")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        out = p.stdout
+        expect(p.returncode == 0 and "  + demo/adapter.py" in out and "  + README.md" in out and "AGENTS.md" not in out and "docs/" not in out,
+               "public: a dry run into a folder that does not exist lists every included file as added and nothing outside the allowlist", p)
+        expect(not pub.exists(), "public: a dry run does not create the folder")
+        old_core = b'"""Pure arithmetic core."""\n\n\ndef add(a: int, b: int) -> int:\n    return a + b\n'
+        public_repo(pub, {"demo/core.py": b"changed\n", "demo/adapter.py": (root / "demo/adapter.py").read_bytes(), "stale.txt": b"old\n", "demo/core_old.py": old_core})
+        before = pub_tree(pub)
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        out = p.stdout
+        expect(p.returncode == 0 and "  ~ demo/core.py" in out and "  - stale.txt" in out and "  - demo/core_old.py" in out and "  + demo/__init__.py" in out
+               and "  + demo/adapter.py" not in out and "  ~ demo/adapter.py" not in out,
+               "public: the plan marks changed (~), removed (-) and added (+) files compared with the folder, unchanged ones not at all", p)
+        expect("binary files, not checked" in out and "demo/blob.bin" in out, "public: binary files are listed as not checked", p)
+        expect(pub_tree(pub) == before, "public: a dry run leaves the public folder as it was")
+
+
+@case("git", "6.5.0")
+def public_leak_check_finds_each_kind_and_leak_allow_silences():
+    """public: the leak check finds private doc names, broken outside links, ids of families the repo defines, machine paths, people and extra patterns"""
+    readme = ("# Demo\n\nSee docs/STATUS.md for the state.\nRead [missing](docs/guide/missing.md) and [core](demo/core.py).\n"
+              "Decision D2 chose this.\nData lives in /srv/secretdata/proj and /Users/alice/work.\nThanks to Zoltan Quux.\nMarker TODO-private here.\n")
+    toml = PUBLIC_TOML + 'people = ["Zoltan Quux"]\nleak_patterns = ["TODO-private"]\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, toml, {"README.md": readme})
+        (root / "AGENTS.local.md").write_text("# Local\n- data: /srv/secretdata/proj\n", encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        out = p.stdout
+        for line in ("README.md:3: private doc: docs/STATUS.md", "README.md:4: broken link: docs/guide/missing.md", "README.md:5: internal id: D2",
+                     "README.md:6: machine path: /srv/secretdata/proj", "README.md:6: machine path: /Users/alice", "README.md:7: person: Zoltan Quux",
+                     "README.md:8: leak pattern: TODO-private"):
+            expect(line in out, f"public: finds `{line}`", p)
+        expect(p.returncode == 1 and "demo/core.py:" not in out and "README.md:4: broken link: demo/core.py" not in out,
+               "public: a dry run with leaks exits 1; a link to an exported file is fine", p)
+        p = docmap(root, "check")
+        expect("warning: public export would leak: README.md:3: private doc: docs/STATUS.md" in p.stdout, "public: check shows the same findings as warnings", p)
+        (root / "docmap.toml").write_text(toml + 'leak_allow = ["README.md:D2", "(?:docs/STATUS.md)", "/Users/.*"]\n', encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        out = p.stdout
+        expect("internal id: D2" not in out and "private doc: docs/STATUS.md" not in out and "/Users/alice" not in out and "person: Zoltan Quux" in out,
+               "public: leak_allow (glob:regex and plain regex) silences only the findings it matches", p)
+
+
+@case("git", "6.5.0")
+def public_internal_ids_count_only_for_families_the_repo_defines():
+    """public: a repo without a decisions file never flags 'D3'; the private docs themselves are findings when the allowlist includes them"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, PUBLIC_TOML, {"README.md": "# Demo\n\nCompare D3 and R4.\n"})
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect("internal id: D3" in p.stdout, "public: a repo with a decisions file flags D ids", p)
+        sh(root, "git", "rm", "-q", "docs/DECISIONS.md")
+        sh(root, "git", "commit", "-qm", "no decisions")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect(p.returncode == 0 and "internal id" not in p.stdout, "public: without a decisions file no D id is flagged", p)
+        (root / "docmap.toml").write_text('[public]\ninclude = ["docs/**", "README.md"]\n', encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect(p.returncode == 1 and "docs/STATUS.md:1: private doc" in p.stdout and "docs/WORKLOG.md:1: private doc" in p.stdout,
+               "public: exporting STATUS or WORKLOG itself is a finding", p)
+
+
+@case("git", "6.5.0")
+def public_private_blocks_are_dropped_and_unclosed_ones_are_errors():
+    """public: lines between private:start and private:end are dropped from the export; an unclosed marker is a check error and stops export"""
+    good = "# Demo\n\nPublic line.\n<!-- private:start -->\nState: [STATUS](docs/STATUS.md)\n<!-- private:end -->\nLast line.\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, PUBLIC_TOML, {"README.md": good})
+        public_repo(pub, {"keep.txt": b"k\n"})
+        p = docmap(root, "export", "--to", str(pub))
+        expect(p.returncode == 0, "public: a README whose private block holds the STATUS link exports without a leak", p)
+        text = (pub / "README.md").read_text(encoding="utf-8") if (pub / "README.md").exists() else ""
+        expect(text == "# Demo\n\nPublic line.\nLast line.\n", f"public: the block and its markers are dropped ({text!r})")
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, PUBLIC_TOML, {"README.md": "# Demo\n<!-- private:start -->\nx\n"})
+        p = docmap(root, "check")
+        expect(p.returncode == 1 and "error: README.md:2: private:start is never closed" in p.stdout, "public: check reports an unclosed marker as an error", p)
+        public_repo(pub, {"keep.txt": b"k\n"})
+        p = docmap(root, "export", "--to", str(pub))
+        expect(p.returncode == 1 and "never closed" in p.stdout + p.stderr and pub_tree(pub) == {"keep.txt": b"k\n"},
+               "public: export stops on an unclosed marker and writes nothing", p)
+
+
+@case("git", "6.5.0")
+def public_export_refuses_a_dirty_tree_and_leaks():
+    """public: a real export needs a clean working tree and no leak findings, and writes nothing otherwise"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, PUBLIC_TOML)
+        public_repo(pub, {"keep.txt": b"k\n"})
+        (root / "demo/core.py").write_text('"""Changed."""\n', encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub))
+        expect(p.returncode == 1 and "uncommitted" in p.stdout + p.stderr and pub_tree(pub) == {"keep.txt": b"k\n"}, "public: a dirty working tree stops the export", p)
+        sh(root, "git", "checkout", "--", "demo/core.py")
+        (root / "README.md").write_text("# Demo\n\nSee docs/WORKLOG.md.\n", encoding="utf-8")
+        sh(root, "git", "commit", "-qam", "leak")
+        p = docmap(root, "export", "--to", str(pub))
+        expect(p.returncode == 1 and "README.md:3: private doc: docs/WORKLOG.md" in p.stdout and "refused" in p.stdout and pub_tree(pub) == {"keep.txt": b"k\n"},
+               "public: leak findings stop the export and write nothing", p)
+        p = docmap(root, "export", "--to", str(Path(tmp) / "nogit"))
+        expect(p.returncode == 1 and "git init" in p.stdout + p.stderr, "public: a folder that is not a git repository gets a git init hint", p)
+
+
+@case("git", "6.5.0")
+def public_export_replaces_the_tree_from_the_ref_and_never_publishes():
+    """public: a real export writes the REF's files (not the working tree), applies renames, removes stale files, keeps .git, and only prints the git commands"""
+    toml = '[public]\ninclude = ["demo/**", "README.md", "AGENTS.md"]\nexclude = ["demo/adapter.py"]\nrename = {"docs/public/AGENTS.md" = "AGENTS.md"}\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, toml, {"docs/public/AGENTS.md": "# Demo\n\nSee CONTRIBUTING.md.\n"})
+        sh(root, "git", "tag", "v1")
+        (root / "demo/core.py").write_text('"""Pure arithmetic core, version two."""\n', encoding="utf-8")
+        sh(root, "git", "commit", "-qam", "v2")
+        public_repo(pub, {"stale.txt": b"old\n", "demo/adapter.py": b"old adapter\n"})
+        commits = sh(pub, "git", "rev-list", "--count", "HEAD").stdout
+        p = docmap(root, "export", "--to", str(pub), "--ref", "v1")
+        tree = pub_tree(pub)
+        expect(p.returncode == 0 and set(tree) == {"README.md", "AGENTS.md", "demo/__init__.py", "demo/README.md", "demo/core.py"},
+               f"public: the folder holds exactly the export (stale and excluded files removed): {sorted(tree)}", p)
+        expect(tree.get("AGENTS.md") == b"# Demo\n\nSee CONTRIBUTING.md.\n", "public: the rename wins over the included file of the same name")
+        expect(b"version two" not in tree.get("demo/core.py", b""), "public: the content is the REF's, not the working tree's or HEAD's")
+        expect((pub / ".git").is_dir(), "public: the public repository's .git is kept")
+        out = p.stdout
+        expect("git -C" in out and " add -A" in out and "commit -m" in out and "Release v1" in out and " tag v1" in out and " push " in out and "tests" in out,
+               "public: the commands to publish are printed (add, commit, tag for a tag, push) with a reminder to run the tests", p)
+        expect(sh(pub, "git", "status", "--porcelain").stdout.strip() != "", "public: the changes wait uncommitted in the public folder for the person")
+        expect(sh(pub, "git", "rev-list", "--count", "HEAD").stdout == commits and sh(pub, "git", "tag").stdout.strip() == "",
+               "public: the public repository has no new commit and no tag after the export")
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 

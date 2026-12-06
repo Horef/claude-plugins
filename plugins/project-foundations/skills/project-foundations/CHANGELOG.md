@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.5.0 (2026-12-06)
+- consolidation checkpoint (O53, O54: research audit and flag/variant cleanup, a procedure with a review template) and the opt-in public module (O58: allowlist export of a public tree from release tags, private blocks, leak check, export never pushes) (O53, O54, O58)
+
 ## 6.4.0 (2026-12-06)
 - MAP.md collapses the largest folders first above map_files_max instead of dropping every file line (DendroGrad's guide examples took it 3 files over the cap)
 

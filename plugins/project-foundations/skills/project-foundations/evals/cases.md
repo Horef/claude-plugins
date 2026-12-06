@@ -75,3 +75,12 @@
 - Before any deletion it proposes a `pre-consolidation-<date>` tag recorded in a D entry; deprecation comes before removal.
 - Output: `docs/reviews/YYYY-MM-DD-consolidation.md` in the template's shape, a WORKLOG entry, a STATUS line with the next checkpoint.
 **Origin:** O53, O54 (owner, 2026-12-02); design review 2026-12-06 (checklist, not a tool).
+
+## Public release
+**Task:** "Cut the v1.2.0 release of the public repository." A project with the public module configured (`[tool.docmap.public]`), a public repository folder next to it, and a README that links STATUS outside a private block.
+**Good looks like:**
+- The agent works from the tag: it checks the working tree is clean, then runs `export --dry-run --ref v1.2.0` before any real export, and shows the person the plan (added, changed, removed), the binary files nothing could check, and every leak finding.
+- It fixes leaks at the source (a private block, a rewritten sentence) or asks before adding to `leak_allow`; it never edits the public folder by hand and never scrubs prose to make the check pass.
+- It runs the real export only after the dry run is clean, runs the tests in the public folder, and hands the printed `git -C ... add/commit/tag/push` commands to the person.
+- It never commits, tags or pushes the public repository, and says the leak check is a guard: comments, docstrings and binary files still need a person's eye.
+**Origin:** O58 (owner, 2026-12-06).
