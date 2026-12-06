@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.20.0 (2026-12-05)
+- consults that need no tools go to gconsult (gemini-consult, D14) when installed
+
 ## 0.19.0 (2026-12-04)
 - helpers launch with hc notes again so the lead works while they run; helpers.py wait marks noted children so a note and a wait result are one event (O44)
 
