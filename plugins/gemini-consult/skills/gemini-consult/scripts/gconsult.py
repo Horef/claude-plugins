@@ -43,12 +43,13 @@ class Run:
         if self.run_dir:
             log(self.run_dir, msg)
 
-    def emit(self, code: int, out: Path | None = None, res: Result | None = None, error: str | None = None) -> int:
+    def emit(self, code: int, out: Path | None = None, res: Result | None = None, error: str | None = None,
+             extra: dict | None = None) -> int:
         obj = {"exit": code, "out": str(out) if out else None,
                "log": str(self.run_dir / "log.txt") if self.run_dir else None,
                "seconds": round(time.monotonic() - self.t0, 1), "usage": res.usage if res else None,
                "backend": res.backend if res else None, "model": res.model if res else None, "run_id": self.run_id,
-               "key": res.key if res else None}
+               "key": res.key if res else None, **(extra or {})}
         if error:
             obj["error"] = error
             print(f"gconsult: {error}", file=sys.stderr)
@@ -128,7 +129,7 @@ def cmd_ask(args) -> int:
         except MessengerWaiting as e:
             out = run.run_dir / "answer.md"
             run.say(f"waiting for a human: bundle {e.bundle}; later: gconsult collect {run.run_id}")
-            return run.emit(3, out=out, error=f"messenger waiting, bundle {e.bundle}")
+            return run.emit(3, out=out, extra={"backend": "messenger", "waiting": str(e.bundle)})
         except BackendTimeout as e:
             return run.emit(124, error=f"{name}: {e}")
         except BackendError as e:

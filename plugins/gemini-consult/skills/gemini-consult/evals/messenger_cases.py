@@ -7,7 +7,11 @@ import time
 import zipfile
 from pathlib import Path
 
+import sys
+
 from gc_evalkit import cli, write_config
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 
 def _setup(tmp: Path) -> Path:
@@ -119,3 +123,39 @@ def case_paste_uses_clipboard(tmp: Path):
     assert r.code == 0, (r.code, r.stderr)
     assert (out / rid / "answer.md").read_text() == "pasted answer\n"
     assert Path(r.last["out"]).read_text() == "pasted answer\n"
+
+
+def case_blank_answer_is_not_taken(tmp: Path):
+    """Gemini's review of this module, 2026-12-06: a whitespace-only answer.md counted as an answer."""
+    import backend_messenger
+    b = tmp / "b"
+    b.mkdir()
+    (b / "answer.md").write_text("  \n\n")
+    assert backend_messenger.find_answer(b) is None
+    (b / "answer.txt").write_text("real")
+    assert backend_messenger.find_answer(b).name == "answer.txt"
+
+
+def case_answer_dropped_at_deadline_is_kept(tmp: Path):
+    """An answer that appears in the last poll before the deadline is confirmed by one more poll, not missed."""
+    import threading
+    import backend_messenger
+    b = tmp / "b"
+    b.mkdir()
+    threading.Timer(0.25, lambda: (b / "answer.md").write_text("late")).start()
+    assert backend_messenger._wait(b, 0.3, 0.2) is not None
+
+
+def case_near_miss_answer_names_found(tmp: Path):
+    """Gemini via the messenger, 2026-12-06: TextEdit saves answer.md as answer.md.txt, and the wait never ended."""
+    import backend_messenger
+    for name in ("answer.md.txt", "Answer.md", "answer (1).md"):
+        b = tmp / name.replace(" ", "_")
+        b.mkdir()
+        (b / name).write_text("reply")
+        assert backend_messenger.find_answer(b).name.lower() == name.lower(), name  # macOS ignores case
+    b = tmp / "none"
+    b.mkdir()
+    (b / "PROMPT.md").write_text("x")
+    (b / "README.txt").write_text("x")
+    assert backend_messenger.find_answer(b) is None

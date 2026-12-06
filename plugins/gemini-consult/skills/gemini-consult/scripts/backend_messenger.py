@@ -23,7 +23,7 @@ README = """gconsult request {run_id}
 
 1. Paste PROMPT.md into any chat model (it is already on your clipboard if pbcopy was available).
    Attach files from files/ (or bundle.zip) if the model wants them.
-2. Save the reply as answer.md in this folder, or copy it and run:
+2. Save the reply as answer.md in this folder (answer.txt, Answer.md or answer.md.txt also work), or copy it and run:
        gconsult paste {run_id}
 3. A waiting `gconsult ask` picks the answer up; otherwise run: gconsult collect {run_id}
 """
@@ -70,27 +70,54 @@ def write_bundle(req: Request, bundle: Path) -> None:
     (bundle / "README.txt").write_text(README.format(run_id=req.run_id), encoding="utf-8")
 
 
+def _answer_candidates(bundle: Path) -> list[Path]:
+    """answer.md / answer.txt first, then near misses (Answer.md, answer.md.txt from TextEdit, answer (1).md)."""
+    exact = [bundle / n for n in ANSWER_NAMES]
+    try:
+        near = sorted(p for p in bundle.iterdir() if p.is_file() and p not in exact
+                      and p.name.lower().startswith("answer") and p.suffix.lower() in (".md", ".txt"))
+    except OSError:
+        near = []
+    return exact + near
+
+
 def find_answer(bundle: Path) -> Path | None:
-    for name in ANSWER_NAMES:
-        p = bundle / name
-        if p.is_file() and p.stat().st_size > 0:
-            return p
+    """The first answer file holding non-blank text (an editor's half-written or empty file does not count)."""
+    for p in _answer_candidates(bundle):
+        try:
+            if p.is_file() and p.read_text(encoding="utf-8", errors="replace").strip():
+                return p
+        except OSError:  # replaced or removed between the check and the read
+            continue
     return None
 
 
+def _size(p: Path | None) -> tuple[str, int, int] | None:
+    """(name, size, mtime) of an answer file: an unchanged triple across two polls means the person stopped writing."""
+    try:
+        st = p.stat() if p else None
+        return (p.name, st.st_size, st.st_mtime_ns) if p else None
+    except OSError:
+        return None
+
+
 def _wait(bundle: Path, wait_s: float, poll_s: float) -> Path | None:
-    """First non-empty answer file whose size stayed the same across two polls."""
+    """First answer file whose size stayed the same across two polls; one more poll past the deadline when a file
+    has just appeared, so an answer dropped in the last seconds is not missed."""
     deadline = time.monotonic() + wait_s
-    last: tuple[str, int] | None = None
+    last: tuple[str, int, int] | None = None
+    grace = True
     while True:
         p = find_answer(bundle)
-        cur = (p.name, p.stat().st_size) if p else None
+        cur = _size(p)
         if cur and cur == last:
             return p
         last = cur
         if time.monotonic() >= deadline:
-            return None
-        time.sleep(max(0.01, min(poll_s, deadline - time.monotonic())))
+            if not (cur and grace):
+                return None
+            grace = False
+        time.sleep(max(0.01, min(poll_s, max(deadline - time.monotonic(), poll_s if cur else 0))))
 
 
 def _result(answer_file: Path) -> Result:
