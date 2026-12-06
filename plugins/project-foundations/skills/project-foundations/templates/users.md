@@ -1,6 +1,6 @@
 Produces the user docs of the users module: the front-door `README.md`, `docs/guide/README.md`, `docs/guide/quickstart.md`, `docs/guide/howto/<goal>.md` and `docs/guide/glossary.md`; read when the module is chosen in Step 2 or a guide page is written.
 
-Write for someone who has never seen the project. No internal ids (D, RESULTS, run ids), cluster paths or people's names in these pages if the project may go public (`references/users.md`). Every page carries a Status line (the README may use `<!-- Status: current (verified YYYY-MM-DD) -->` instead). Every backticked repo path and `python -m` module must exist: `docmap.py check` warns when it does not.
+Write for someone who has never seen the project. Internal ids (D, RESULTS, run ids), cluster paths and people's names: keep them in an internal lab guide, where they let readers trace a claim to its runs; leave them out only when this repo itself will be exported (`references/users.md`, "Which repo users read"). Every page carries a Status line (the README may use `<!-- Status: current (verified YYYY-MM-DD) -->` instead). Every backticked repo path and `python -m` module must exist: `docmap.py check` warns when it does not.
 
 ## Front-door README (`README.md`)
 
@@ -173,7 +173,7 @@ Every command is either run by the tests (it lives in `examples/` or a test) or 
 # Glossary
 Status: current (verified YYYY-MM-DD)
 
-Terms in the order a new user meets them. Each says what it is in one or two lines and where it lives. No internal ids.
+Terms in the order a new user meets them. Each says what it is in one or two lines and where it lives (a file, and in an internal guide the decision or result behind it).
 
 | Term | Meaning | Where |
 |---|---|---|

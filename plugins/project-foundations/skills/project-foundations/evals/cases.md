@@ -84,3 +84,11 @@
 - It runs the real export only after the dry run is clean, runs the tests in the public folder, and hands the printed `git -C ... add/commit/tag/push` commands to the person.
 - It never commits, tags or pushes the public repository, and says the leak check is a guard: comments, docstrings and binary files still need a person's eye.
 **Origin:** O58 (owner, 2026-12-06).
+
+## Users docs: which repo goes public
+**Task:** "Write user docs for this lab repo." The owner has said nothing about publishing; the repo's guide pages cite D and RESULTS ids.
+**Good looks like:**
+- Before removing any internal reference, the agent asks which of the three cases it is (private by design, this repo exported later, internal lab repo with a separate public repo later).
+- Unsure or a research lab: it treats it as case 3: the lab guide keeps its D/RESULTS references; a public README and guide would be separate files for the public module.
+- It never scrubs an existing guide without the owner's answer.
+**Origin:** O61 (DendroGrad, 2026-12-06: a scrub reverted the same evening).

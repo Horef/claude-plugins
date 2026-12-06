@@ -2650,6 +2650,51 @@ def public_export_replaces_the_tree_from_the_ref_and_never_publishes():
                "public: the public repository has no new commit and no tag after the export")
 
 
+
+@case("core", "6.6.0")
+def o59_an_upgraded_package_keeps_its_readme():
+    """O59: replacing tools/docmap/ on an upgrade (rm -rf, cp -r) left no purpose paragraph, so update wrote a TODO stub
+    and check failed; the package now ships its README"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"tools/README.md": "# tools/\n\nProject tools.\n"}, commit=False)
+        install_docmap(root / "tools")
+        sh(root, "git", "add", "-A")
+        r = subprocess.run([sys.executable, "tools/docmap.py", "update"], cwd=root, capture_output=True, text=True)
+        readme = root / "tools/docmap/README.md"
+        expect(readme.is_file() and "TODO(docmap)" not in readme.read_text(encoding="utf-8"),
+               "O59: a fresh copy of the package carries its README (no TODO stub after update)", r)
+        p = subprocess.run([sys.executable, "tools/docmap.py", "check"], cwd=root, capture_output=True, text=True)
+        expect("tools/docmap/README.md" not in p.stdout, "O59: check has nothing to say about tools/docmap/README.md", p)
+
+
+@case("core", "6.6.0")
+def o60_the_read_budget_is_a_tripwire_once_accepted():
+    """O60: a growing project met read_total_max_tokens only by collapsing its map to 53 of 649 files; `stats --accept`
+    records the accepted size, and check warns only on growth past it (read_growth_max), never advising a tiny map"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docmap.toml": "read_max_tokens = 40\nread_total_max_tokens = 60\n"})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("session start total" in p.stdout and "stats --accept" in p.stdout and "trim AGENTS.md" in p.stdout,
+               "O60: over the total budget, the warning says trim the other files first, then accept the size", p)
+        expect("lower `map_files_max`" not in p.stdout, "O60: no advice to lower map_files_max", p)
+        a = docmap(root, "stats", "--accept")
+        expect(a.returncode == 0 and "accepted" in a.stdout, "O60: stats --accept records the size", a)
+        sh(root, "git", "add", "-A")
+        p = docmap(root, "check")
+        expect("session start total" not in p.stdout and "docs/MAP.md: about" not in p.stdout,
+               "O60: after accepting, neither the total nor the map's own size warns", p)
+        docmap(root, "update")
+        expect("docmap:accepted-read-total" in (root / "docs/MAP.md").read_text(encoding="utf-8"),
+               "O60: update keeps the accepted size in MAP.md")
+        p = docmap(root, "check")
+        expect("stale" not in p.stdout.lower() or "MAP.md" not in p.stdout, "O60: the marker does not make MAP.md stale", p)
+        (root / "AGENTS.md").write_text((root / "AGENTS.md").read_text(encoding="utf-8") + "word " * 400, encoding="utf-8")
+        p = docmap(root, "check")
+        expect("grew more than read_growth_max" in p.stdout, "O60: growth past the accepted size warns again", p)
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 

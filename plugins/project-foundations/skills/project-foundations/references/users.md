@@ -11,6 +11,12 @@ Read in project-foundations SKILL.md Step 1 (the Users question) and when the us
 5. **Writing the guide is a usability review.** While you follow your own pages as a stranger would, list everything that got in the way: noisy output, warnings, missing manifests, a flag that needs a folder that does not exist, stale docstrings, an error message that names no fix. Fix the cheap ones in the same change. Put the rest in STATUS next actions, one line each.
 6. **Keep it true.** `docmap.py check` warns when a backticked path or a `python -m` module in the guide or README does not exist, and when a guide page is not linked from `docs/guide/README.md`. A change to a command, flag or output that a guide page shows updates that page in the same change. Outputs live in git-ignored folders: `check` skips paths there; `guide_path_exempt` takes globs for placeholders it cannot tell.
 
-## If the project may go public
+## Which repo users read: ask first (O61)
 
-README, `docs/guide/` and `examples/` carry no internal ids (D, RESULTS), cluster paths or people's names from the start. Do not plan to scrub them at export time: scrubbing leaves broken sentences and misses context. Write the guide for users: link code paths and papers, not private decision ids. Internal ids stay in `docs/ARCHITECTURE.md`, `DECISIONS.md` and `RESULTS.md`. If the project may go public, ask the owner early; if it never will, the rule is optional.
+Ask the owner which of three this project is before writing or rewriting any user doc. The answer decides whether internal references stay.
+
+1. **Private by design.** Nobody outside ever reads it. Write the guide for the people who use it, internal references included.
+2. **This repo, exported later.** The repo itself becomes public (through the public module's export). README, `docs/guide/` and `examples/` carry no internal ids (D, RESULTS), cluster paths or people's names from the start, because scrubbing at export time leaves broken sentences and misses context.
+3. **An internal lab repo, with a separate public repo later.** The common case for research labs, and the default when the owner is unsure. The lab guide keeps its internal references: tracing a claim to its decision and its runs is what makes it useful to lab members, and it is never exported. The public repo gets its own front door and guide, written for outsiders when the public code is cut (in the public module, as their own files renamed into place, e.g. `docs/public/README.md` to `README.md`), from modules stable enough to publish.
+
+Never scrub an existing guide of internal references without the owner's answer: in one lab repo that work was reverted the same evening.

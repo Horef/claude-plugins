@@ -99,7 +99,7 @@ Ask only what Step 0 didn't answer; offer the owner defaults as the pre-selected
 5. **Boundaries** - never-commit paths, read-only paths, sensitive data, architectural rules that could be checked (which packages must not import what).
 6. **Environment and limits** - interpreter, test command, memory/compute limits, where heavy jobs run. Machine values go to `AGENTS.local.md`; how to build the env and the test command go to `AGENTS.md`.
 7. **People** - who approves what.
-8. **Users** - who else runs the code (lab members, users of a library or CLI, people reproducing results) and where. If anyone does, add the users module (`references/users.md`). If the code will be published from this private repo, also offer the public module (`references/public.md`); skip it for private-by-design projects.
+8. **Users** - who else runs the code (lab members, users of a library or CLI, people reproducing results) and where; and whether it is private by design, exported itself later, or an internal repo with a separate public one later (`references/users.md`, which decides if internal ids stay). If anyone runs it, add the users module. If the code will be published from this private repo, also offer the public module (`references/public.md`); skip it for private-by-design projects.
 
 **If the user is unavailable** (or says "just do it"): don't block. Use the defaults, record assumptions that matter as provisional decisions (`status: provisional - confirm with owner`), write `TBD (owner)` for genuine unknowns in BRIEF → Open questions, and list them in the summary. Never invent a goal, non-goals or a file's purpose: describe only what the code or the user shows. Don't add a git remote the user hasn't confirmed.
 

@@ -2,6 +2,11 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-06 - 2026-12-06 (night): project-foundations 6.6.0
+
+Owner upgraded DendroGrad and simple_complex_v1 to 6.5.0 and found O59-O61. O59: the package ships `scripts/docmap/README.md` (upgrades replaced the folder and left a TODO stub). O60: `stats --accept` writes the session-start total into a marker at the end of MAP.md that update keeps; check warns only on growth past it (`read_growth_max` 0.15) and its advice trims AGENTS/AGENTS.local/STATUS/WORKLOG first, never a map below about half the files. O61: users.md "Which repo users read": private by design, this repo exported later, or an internal lab repo plus a separate public repo (default for labs; the lab guide keeps internal references); templates' "no internal ids" lines made conditional; public.md serves cases 2 and 3.
+Commands: `loop.py eval project-foundations` 0 failures (O59 and O60 cases fail on 6.5.0); `loop.py check --base origin/main` 0/0; `docmap.py check` 0 errors. The genome itself is over its own read budget (STATUS ~7k tokens): not accepted, STATUS should shrink.
+
 ## 2026-12-06 - 2026-12-06 (evening): project-foundations 6.4.0, 6.5.0
 
 Owner: finish the open points; public export bundled in project-foundations (his view: it needs the foundations' context; agreed, against the review's "separate tool"), merge on green.
