@@ -19,6 +19,7 @@ Goal, scope and open questions: `docs/BRIEF.md`. Scaffolding: the project-founda
 3. [code-map] The file's header docstring; `python tools/docmap.py show <path>` lists its symbols, signatures and importers.
 4. [python-graph] Before changing a function or class: `python tools/docmap.py where <Name>` (definition, importers, every use); run the tests it lists. `calls <Name>` shows its callers and callees, `deps <folder>` how modules depend on each other, `map --budget 2000` the repo's most-used symbols.
 5. `docs/START_HERE.md` (human + agent quickstart and "what breaks, how to tell, how to fix" table) and `docs/workflows/` (workflow cards for repeated tasks: files with line ranges, commands, failure signs).
+6. [users] User docs live in `docs/guide/` (index `docs/guide/README.md`: quickstart, how-tos, glossary); the `README.md` is the front door and links them.
 
 ## Environment and commands
 - `python` means the interpreter named by `python` in `AGENTS.local.md` (<how the env is built, e.g. `conda env create -f env/environment.yml`>); never the base interpreter. (Python projects only; for another toolchain name its key instead.)
@@ -55,6 +56,9 @@ Update in the same commit as the change that requires it. A line tagged `[module
 | switch a model, platform or key library | `python tools/docmap.py depends WORDS` lists the decisions that depend on it: re-check each |
 | add or change a module boundary | [architecture] `docs/ARCHITECTURE.md` and `[tool.docmap.forbid]` |
 | change user-visible behavior, CLI or config | [releases] `README.md` and `CHANGELOG.md` |
+| change what works, what is ported or what is next | `docs/STATUS.md` only: the README never restates project state, it links `docs/STATUS.md` |
+| change a command, flag or output that a guide page shows | [users] that page in `docs/guide/`, in the same change; `docmap.py check` warns about backticked paths and `python -m` modules that no longer exist |
+| add a command or workflow users run | [users] an example in `examples/` (or a test) that the test suite runs, then its guide page; a command that cannot run in tests is marked "Not run" in prose |
 | run an experiment | [experiments] `python tools/docmap.py runs`; a numbered section in `docs/RESULTS.md` citing the run id |
 | start a new line of work (a feature, an investigation, a research question, a write-up; multi-session work) | [workstreams] give it one home (a plan in `docs/plans/<slug>.md` with a Status line, or its own folder such as `docs/research/<slug>/`) and a row in STATUS's Workstreams table; results, decisions and runs still go to RESULTS, DECISIONS and RUNS |
 | finish a line of work | [workstreams] its plan's Status becomes `historical (done <today>; results <ids>)`; its STATUS row leaves the Workstreams table for one "Done" line pointing to its folder or write-up |

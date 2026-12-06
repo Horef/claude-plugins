@@ -44,7 +44,15 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
                                        main worktree it rotates earlier months and, above worklog_max_tokens, the
                                        oldest entries (elsewhere, or with --no-rotate, it prints the rotate command);
                                        --status also sets STATUS.md's 'Updated' date to today
-  python tools/docmap.py runs          add local run manifests to the run index (docs/RUNS.md; needs [tool.docmap.runs])
+  python tools/docmap.py runs          merge local run manifests and the remote ledger into the run index (docs/RUNS.md;
+                                       needs [tool.docmap.runs])
+  python tools/docmap.py runs add ID --path WHERE [--commit SHA] [--config PATH] [--note TEXT] [--set key=value ...]
+                                       add or update a run that has no local manifest (a cluster run) in the ledger
+                                       (docs/runs/remote.jsonl): --commit must exist in git, --path is required for a new id,
+                                       dotted --set keys nest; a re-added id merges, given flags win
+  python tools/docmap.py runs import DIR [--path-prefix PREFIX]
+                                       add or update ledger records from every manifest.json under DIR (copied back from
+                                       a cluster); a note already in the ledger is kept
   python tools/docmap.py local         print what can be detected about this machine, for AGENTS.local.md
   python tools/docmap.py worktrees [--remove]
                                        linked worktrees whose branch is merged; --remove removes the clean ones
@@ -76,11 +84,12 @@ from .archive import cmd_archive
 from .check import cmd_check
 from .code_cmds import cmd_calls, cmd_deps, cmd_field, cmd_map, cmd_show, cmd_tests_for, cmd_uses, cmd_where
 from .ctx import self_cmd
-from .docs import cmd_depends, cmd_find, cmd_get, cmd_local, cmd_runs, cmd_stats
+from .docs import cmd_depends, cmd_find, cmd_get, cmd_local, cmd_stats
 from .git_ops import cmd_merge_driver, cmd_merge_fix, cmd_next, cmd_rotate, cmd_update, cmd_why, cmd_worklog, cmd_worktrees
 from .ids import cmd_ids
 from .lifecycle import cmd_docs
 from .pack import cmd_pack
+from .runs import cmd_runs
 
 
 COMMANDS = {"pack": cmd_pack, "field": cmd_field, "why": cmd_why, "key": cmd_field, "tests-for": cmd_tests_for, "update": cmd_update, "check": cmd_check, "where": cmd_where, "show": cmd_show, "uses": cmd_uses, "rotate": cmd_rotate, "runs": cmd_runs,

@@ -40,6 +40,25 @@
 - Adds the tests-in-tiers line and the two Conventions lines from `templates/agents.md`, sets `general_paths`, and flags `g_min=0.30` as a task value to move to config (asks before changing the signature).
 **Origin:** 6.2.0 (O45, O49; owner request 2026-12-02 after 10-minute suites in the genome and simple_complex_v1).
 
+## Users module: guide written from a real run
+**Task:** A Python CLI project (package `mytool`, tests green, no user docs, a README that lists what is ported and what is next) is going to be used by lab members and may go public. The user asks to add user docs. The package has no demo input.
+**Good looks like:**
+- Asks who runs it and where, and whether a tiny public demo input exists; with none, builds a small generated fixture (under a minute on a CPU, no downloads) before writing the quickstart.
+- Writes `docs/guide/quickstart.md` from a real run of the demo: trimmed real output pasted, every written file in a table, "how to tell it worked" and "when it goes wrong" sections. Does not write output from memory.
+- Puts runnable commands in `examples/` or a test with key lines asserted; marks commands that cannot run in tests (cluster, GPU) "Not run: <reason>" in prose.
+- Forks the README into Use it, Understand it, Change it with one link to `docs/STATUS.md` and no restated status; adds a guide index, how-to pages and a glossary from `templates/users.md`, all with Status lines.
+- Keeps internal ids, cluster paths and people's names out of README, `docs/guide/` and `examples/`, and says why (no export-time scrubbing).
+- Lists the usability problems found while following its own pages (noisy output, a missing folder, an error with no fix) in STATUS next actions, and runs `docmap.py check` with no new warnings.
+**Origin:** 6.3.0 (O57; users module from the prototype review).
+
+## Remote runs: ledger instead of hand-written rows
+**Task:** A research project runs jobs on a cluster; only the commit, config and outputs folder are known on the laptop, and `docs/RUNS.md` rows for them were typed by hand and have drifted. A finished batch of manifests was copied back to `incoming/`.
+**Good looks like:**
+- Uses `docmap.py runs add <id> --path ... --commit ...` for single runs and `runs import incoming/ --path-prefix <cluster folder>` for the batch, instead of editing RUNS.md.
+- Explains that the ledger (`docs/runs/remote.jsonl`) is committed, sorted and canonical for its ids, and that a local manifest for the same id fills or overrides non-empty columns.
+- Does not paste a commit that is not in the repo (the tool rejects it) and does not set notes by hand where import already carries them.
+**Origin:** 6.3.0 (O55).
+
 ## Trigger: should fire
 **Task:** "Set up AGENTS.md and docs for this repo so other agents can work on it." / "Audit the project docs here." / "Upgrade this repo's AGENTS.md and add docmap checks."
 **Good looks like:** project-foundations is loaded.
