@@ -162,7 +162,8 @@ def a_large_project_the_map_lists_folders():
         sh(root, "git", "init", "-q")
         docmap(root, "update")
         m = (root / "docs/MAP.md").read_text()
-        expect("folders only" in m and "m17.py" not in m, "MAP lists folders only above map_files_max")
+        listed = len(re.findall(r"\bm\d+\.py\b", m))
+        expect(listed <= 150, f"MAP lists at most map_files_max files above it ({listed} listed)")
         p = docmap(root, "check")
         expect("AGENTS.md: about" in p.stdout and "read_max_tokens" in p.stdout, "check warns when a file read whole is over budget", p)
 
@@ -2403,6 +2404,75 @@ def o57_guide_checks_stay_quiet_on_a_real_guide():
         expect(missing == ["docs/guide/glossary.md:7"],
                f"O57: only the missing file under a known folder warns; package-relative paths, bare names and unknown first folders do not ({missing})", p)
         expect(not any("does not link" in w for w in ws), "O57: an index naming its pages in inline code counts as linking them", p)
+
+
+def map_fixture(root: Path, folders: dict[str, int], config: str, extra: dict[str, str] | None = None) -> str:
+    """Write `folders` ({folder: number of code files}), a README for each, and docmap.toml; return docs/MAP.md after `update`."""
+    files = {"docmap.toml": config, **(extra or {})}
+    for d, n in folders.items():
+        name = d.replace("/", "_")
+        files[f"{d}/README.md"] = f"# {d}/\n\nFolder {d}.\n"
+        files.update({f"{d}/{name}_{i}.py": f'"""File {i}."""\n' for i in range(n)})
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    sh(root, "git", "init", "-q")
+    sh(root, "git", "add", "-A")
+    docmap(root, "update")
+    return (root / "docs/MAP.md").read_text(encoding="utf-8")
+
+
+@case("core", "6.4.0")
+def map_collapses_the_largest_folder_above_the_cap():
+    """MAP.md above map_files_max collapses only the largest folders until the listed files fit, not the whole map"""
+    with tempfile.TemporaryDirectory() as tmp:
+        m = map_fixture(Path(tmp), {"big": 100, "mid": 40, "small": 20}, "map_files_max = 150\n")
+        expect("60 of 160 code files listed; 1 folder collapsed" in m, "map note says 60 of 160 listed and 1 folder collapsed")
+        expect("big_0.py" not in m and "(100 code files: see `big/README.md`)" in m, "the 100-file folder is one line with its count and README")
+        expect(len(re.findall(r"`mid_\d+\.py`", m)) == 40 and len(re.findall(r"`small_\d+\.py`", m)) == 20,
+               "the files of the folders that fit are still listed")
+
+
+@case("core", "6.4.0")
+def map_collapse_order_is_deterministic():
+    """ties collapse the deeper folder first, then by path; regenerating gives the same MAP.md"""
+    folders = {"b": 50, "a": 50, "x/deep": 50}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        m1 = map_fixture(root, folders, "map_files_max = 100\n")
+        expect("(50 code files: see `x/deep/README.md`)" in m1 and "`a_0.py`" in m1 and "`b_0.py`" in m1,
+               "a tie between three equal folders collapses the deepest one first")
+        (root / "docs/MAP.md").unlink()
+        docmap(root, "update")
+        expect((root / "docs/MAP.md").read_text(encoding="utf-8") == m1, "a second run writes an identical MAP.md")
+        (root / "docmap.toml").write_text("map_files_max = 50\n", encoding="utf-8")
+        docmap(root, "update")
+        m2 = (root / "docs/MAP.md").read_text(encoding="utf-8")
+        expect("`b_0.py`" in m2 and "`a_0.py`" not in m2 and "see `a/README.md`" in m2 and "see `x/deep/README.md`" in m2,
+               "equal folders at the same depth collapse in path order (a before b)")
+
+
+@case("core", "6.4.0")
+def map_collapses_every_folder_when_the_cap_demands_it():
+    """a cap no folder set can meet gives the folders-only shape: no file lines, every folder one line"""
+    with tempfile.TemporaryDirectory() as tmp:
+        m = map_fixture(Path(tmp), {"a": 5, "b": 4, "c/d": 3}, "map_files_max = 0\n",
+                        {"top.py": '"""Top-level script."""\n'})
+        expect("0 of 13 code files listed; 4 folders collapsed" in m, "map note says 0 of 13 listed and 4 folders collapsed")
+        expect(not re.findall(r"^\s*- `[^`]+\.py`", m, re.M), "no code file is listed")
+        expect(all(f"see `{d}/README.md`" in m for d in ("a", "b", "c/d")) and "- **`.`** (1 files) — repo root" in m,
+               "every folder and the repo root keep one line")
+
+
+@case("core", "6.4.0")
+def map_depth_applies_before_the_size_rule():
+    """map_depth collapses deeper folders into counts first; the size rule then counts only the files still listed"""
+    with tempfile.TemporaryDirectory() as tmp:
+        m = map_fixture(Path(tmp), {"a": 30, "a/sub": 30, "b": 40, "c": 40}, "map_files_max = 100\nmap_depth = 1\n")
+        expect("70 of 140 code files listed; 1 folder collapsed" in m, "map note counts the depth-hidden files as not listed")
+        expect("a/`** (1 folder, 60 files)" in m and "a_sub" not in m, "a's subfolder is a count, as with map_depth alone")
+        expect("(40 code files: see `b/README.md`)" in m and "`c_0.py`" in m and "`a_0.py`" in m,
+               "b (first of the tied 40-file folders) collapses; a and c stay expanded")
 
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
