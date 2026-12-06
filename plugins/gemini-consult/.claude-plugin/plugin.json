@@ -1,6 +1,6 @@
 {
   "name": "gemini-consult",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Ask a Gemini model for a consult (second opinion, review, explanation, research question) from the terminal with gconsult: one brief plus files in, one markdown answer out. Three backends: messenger (the default: packs prompt and files for a human to carry to any web model and bring the reply back), api (Gemini API key, free or paid) and web (your logged-in gemini.google.com in a dedicated Chrome profile, opt-in, uses the Gemini app quota). Use when asked for a Gemini opinion or consult, when a router or herdr step goes to the second tier, or to hand a question to a web chat model through the person.",
   "license": "MIT"
 }
