@@ -443,6 +443,17 @@ def init_creates_and_refuses_overwrite():
     check("What is the modulation" in (d / "question.md").read_text(), "existing files untouched")
 
 
+@test
+def init_files_carry_a_status_line():
+    # project-foundations' lifecycle check warns about any doc under docs/ without a Status line in its first lines
+    import datetime
+    d = new_folder()
+    today = datetime.date.today().isoformat()
+    for name in ("question.md", "search_log.md", "ledger.md", "synthesis.md", "to_fetch.md"):
+        head = (d / name).read_text().splitlines()[:15]
+        check(any(ln.startswith(f"Status: current (verified {today})") for ln in head), f"{name}: Status line")
+
+
 # ---------------------------------------------------------------- quote, text
 
 PAPER = FIX / "paper.txt"
