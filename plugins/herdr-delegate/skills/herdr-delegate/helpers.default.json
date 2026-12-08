@@ -29,7 +29,7 @@
       "label": "Copilot",
       "command": "copilot --no-ask-user --model {model} --reasoning-effort {effort}",
       "efforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
-      "note": "Assisted permissions. No status reports: hc wait cannot see it.",
+      "note": "Assisted permissions; hc reports it blocked like any helper.",
       "order": 20,
       "unit": "AIC",
       "usage_screen": {"pattern": "Session:\\s*([\\d.]+)\\s*AIC used|AI Credits\\s+([\\d.]+)", "unit": "AIC"},

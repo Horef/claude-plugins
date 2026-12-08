@@ -48,8 +48,8 @@ Quota marks expire on their date by themselves; login marks last until `back`, o
 (results cached 5 minutes): a provider with a `login_check` must be logged in, an agy template's model group must have
 quota left in `agy -p /usage`, and a provider whose spend today (ledger fed by `usage`) is over its `daily_share` is skipped. `pick`
 prints the template name, or nothing and exit code 1 when none is usable (then run the step with the harness's own subagent).
-`prompt` reads each screen with `hc read` (Copilot reports no status to hc, so a wait cannot
-see it blocked) and exits 0 when at least one is waiting on an approval, 1 when none is.
+`prompt` reads each screen with `hc read` (after hc reports a helper blocked: the command it waits on and the options)
+and exits 0 when at least one is waiting on an approval, 1 when none is.
 Rendered templates carry a `generated-by: herdr-delegate` line; render never touches a template without it unless --force.
 """
 import datetime as dt

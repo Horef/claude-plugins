@@ -2,6 +2,16 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-08 - CI's steps in a container; Copilot helpers unpolled
+
+Owner: Docker may be used for CI's conditions (quit it afterwards); and Copilot helpers send an hc blocked note, so they need no continuous monitoring.
+- `.github/ci.sh`: CI's steps in one script; check.yml calls its stages. `--container` builds a cached image (python:3.12-bookworm, git, sudo, Chromium, graphviz, a non-root `runner` user with passwordless sudo, as on GitHub) and runs every stage on a clean clone of HEAD from a read-only mount, with seccomp unconfined so Chrome's own sandbox starts as on the runner's VM.
+- Two misses on the way, both from the container differing from the runner: as root, Chromium refused to start (gemini-consult web cases); as non-root under Docker's default seccomp profile it still could not open its debugging port. A one-off container test showed the port opening with seccomp unconfined.
+- Result: all stages passed in the container (strange-loop, project-foundations, scientific-figures for the first time on this Mac, every other unit with model-router not run as in CI, genome check, docs check), matching CI. Docker Desktop quit afterwards.
+- `.github/` is exempt from the folder-README rule: a README there would replace the root README on GitHub's front page. This repo's foundations record moved to 6.7.1 after its own update notice reported the installed 6.7.1.
+- herdr-delegate 0.20.2 (O47): no polling loop for Copilot helpers; the judged case updated in its own commit.
+Commands: `bash .github/ci.sh --container` exit 0; herdr-delegate evals exit 0; `loop.py check --base origin/main` and `docmap.py check` below.
+
 ## 2026-12-08 - foundations rollout: fix_as_errors, plugins on 6.7, a reverted CI imitation
 
 Owner: turn on fix_as_errors, set up CI's conditions, relabel the two eval cases, and bring each plugin up to the new foundations where relevant.

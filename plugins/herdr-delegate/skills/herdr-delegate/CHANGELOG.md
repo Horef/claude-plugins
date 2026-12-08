@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.20.2 (2026-12-08)
+- no polling loop for Copilot helpers: hc reports them blocked like any helper (owner) (O47)
+
 ## 0.20.1 (2026-12-06)
 - no messenger consults when the person is away (owner, 2026-12-06)
 

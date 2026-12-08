@@ -2,7 +2,8 @@
 #   python plugins/project-foundations/skills/project-foundations/scripts/docmap.py update | check
 # Skill internals (scripts/, evals/) are described by their SKILL.md and their file docstrings, so they need no README.
 readme_exempt = ["plugins", "plugins/*", "plugins/*/skills", "plugins/*/skills/*", "plugins/*/skills/*/scripts", "plugins/*/skills/*/evals",
-                 "plugins/*/hooks", "plugins/*/tests", "plugins/*/types"]
+                 "plugins/*/hooks", "plugins/*/tests", "plugins/*/types",
+                 ".github"]   # a README in .github/ would replace the root README on GitHub's front page; ci.sh describes itself
 docstring_exempt = []
 lifecycle = ["docs/*.md"]
 readme_status_link = false                      # the genome README is a catalogue of skills, not a project front door: it has no status to link
@@ -13,6 +14,6 @@ fix_as_errors = true                            # mechanical warnings fail CI (o
 portable_allow = ["/home/claude"]               # the claude.ai container's working folder, a fact about that harness
 
 [foundations]                                   # this repo's scaffolding record (project-foundations references/upgrade.md)
-version = "6.7.0"
+version = "6.7.1"
 modules = ["core", "lifecycle", "releases", "reviews"]
 declined = {}
