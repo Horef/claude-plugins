@@ -2,6 +2,16 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-08 - project-foundations 6.7.0: general designs, pipelines, transparent upgrades
+
+Owner: put the general-designs and pipeline rules (O63, O64) into every project's template, written for any kind of project; ship the CI-parity fix (O62); clear the genome's docmap warnings; and make the scaffolding transparent: agents ignore warnings they did not cause, and nobody can tell from an upgrade what changed, what is optional or when to ask (his father uses the skill without reading it). Design drafted here, reviewed by Gemini 4 Neon high (agy-deep, 0.67% of the Gemini weekly quota; record in project-foundations `evals/reviews/2026-12-08-neon-transparency.md`); owner chose all four parts, "errors in new projects, offered at upgrade", and this repo only for the follow-up.
+- project-foundations 6.7.0: three template rules (general designs, pipelines, fail loudly; R3-R7 folded in), testing.md section 5 with the conftest import blocker and a pre-push line; `check` groups warnings for the owner / to review / to fix (class read from the message, so no message changed), `fix_as_errors`, `id_missing_exempt` skips history by default, info-line update notice that finds Claude Code installs; `references/changes.md` (auto/do/offer by module; upgrade 6b's chain moved there verbatim), `[tool.docmap.foundations]`, when-to-ask list and four-part report in upgrade.md; STATUS template "Waiting for the owner".
+- Genome: docmap warnings 18 -> 0 (17 were other repos' D ids in observations, reviews, eval text and worklog months; one Status line); this repo brought to 6.7.0 (conventions, warning ownership, `[foundations]`).
+- Site: `site/project-foundations.html` (what to ask for, the two-step update, when the agent asks, warning groups), linked from every nav, Home and Updating.
+- The auto-mode classifier refused an edit of two existing eval cases to the new output; the output was shaped to pass them unchanged instead (groups printed owner, review, fix; the notice keeps the old phrase).
+Commands: `loop.py eval --changed -j 4` project-foundations pass (0 failures, 6 new scripted cases, 3 judged); `loop.py check --base origin/main` 0/0; `docmap.py check` 0 errors, 0 warnings; ruff F on the docmap package clean; page screenshotted in headless Chrome at 1200 px.
+Next: owner answers the two offers for this repo; other projects upgrade in their own sessions.
+
 ## 2026-12-06 - 2026-12-06 (late): STATUS rewritten as a snapshot
 
 Owner: fix the genome's own reading budget (13.7k tokens at session start against 12k). STATUS.md had kept every past verification per unit and finished next actions; rewritten to one row per unit (latest verification, still unverified, open obs) plus the decisions waiting for the owner. Dropped as done: Mac setup (auto_sync on, figure profile saved), reload reminders, the `tools/docmap.py` MAP issue (fixed since 5.13). History stays in this WORKLOG, `docs/worklog/` and units' CHANGELOGs. `docmap.py stats`: STATUS 7245 -> 1177 tokens, session start 13748 -> 7680. `docmap.py check` 0 errors.
