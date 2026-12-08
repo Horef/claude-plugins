@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.6.3 (2026-12-08)
+- headless Chrome never asks the OS keychain (--use-mock-keychain, --password-store=basic) (O21)
+
 ## 0.6.2 (2026-12-01)
 - terminal.md: mod panes in the terminal: semibold for bold, no blank rows between list rows, rows of buttons wrap, what the test harness's element tree can check (O17, O18)
 
