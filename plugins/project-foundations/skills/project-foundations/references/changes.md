@@ -9,6 +9,11 @@ Kinds:
 
 Module: the module the row belongs to (`references/modules.md`); `core` rows apply to every project. Skip the rows of modules the project does not have.
 
+## 6.7.1 (2026-12-08)
+| Kind | Module | Change | How |
+|---|---|---|---|
+| auto | core | `references/testing.md` section 5: CI differences beyond packages are reproduced in a Linux container, never by pointing HOME at an empty folder on macOS (keychain dialogs) | nothing; read it before setting up CI's conditions |
+
 ## 6.7.0 (2026-12-08)
 | Kind | Module | Change | How |
 |---|---|---|---|

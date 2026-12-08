@@ -1,5 +1,7 @@
 # Question
 
+Status: current (verified {{date}}). Re-date it when you re-check it; mark it `historical` when the review is closed.
+
 {{question}}
 
 - **Type:** {{type}} <!-- value | review | novelty | verify | method -->

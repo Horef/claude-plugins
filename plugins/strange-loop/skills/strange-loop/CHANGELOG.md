@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 2.9.1 (2026-12-08)
+- installed artifacts: version check against every installed copy, changes tagged auto/do/offer (from project-foundations 6.7.0)
+
 ## 2.9.0 (2026-12-02)
 - eval takes several units, --all, --changed [--base], --skip and -j N (parallel, summary table); CI runs the other units with -j 4 (about 290 s to 105 s locally)
 

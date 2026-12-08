@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.7.0 (2026-12-08)
+- open decisions get one line in the project's STATUS Waiting for the owner (project-foundations 6.7.0)
+
 ## 0.6.0 (2026-12-01)
 - ra.py check fails a done analysis whose RESULTS section lacks provenance (run or commit, config, command, date, output; the fields of project-foundations' RESULTS template) (O13)
 

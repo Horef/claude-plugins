@@ -2,6 +2,17 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-08 - foundations rollout: fix_as_errors, plugins on 6.7, a reverted CI imitation
+
+Owner: turn on fix_as_errors, set up CI's conditions, relabel the two eval cases, and bring each plugin up to the new foundations where relevant.
+- Genome: `fix_as_errors = true`.
+- CI's conditions: a `loop.py eval --ci` that ran the evals with an empty HOME was tried and reverted, never committed. On macOS the keychain lives under HOME, so gui-design's headless Chrome and gemini-consult's real Chrome (found in /Applications, opened visibly by its web-backend cases) raised "Keychain Not Found" dialogs on the owner's screen, one per launch, until he cancelled them; two units also stalled to timeouts. No Chrome or SecurityAgent process was left afterwards. The faithful way is a Linux container (Docker installed, daemon not running): waiting for the owner.
+- gui-design 0.6.3 (O21): headless Chrome gets --use-mock-keychain and --password-store=basic. project-foundations 6.7.1 (O65): testing.md section 5 says to use a container, never an empty HOME on macOS. gemini-consult O1 recorded (evals must never open a visible browser).
+- project-foundations evals: the two cases relabelled to the grouped output, in an eval-only commit (owner's permission).
+- Plugins: literature-research 0.4.4 (templates carry a Status line; eval), research-assistant 0.7.0 (open decisions get one line in STATUS's Waiting for the owner; judged case), strange-loop 2.9.1 (artifact version checks find every installed copy; changes tagged auto/do/offer; +194 bytes under its size exception). The other units have no foundations touchpoints (the mods check GitHub for updates themselves).
+Commands: evals of every changed unit pass (project-foundations 0 failures, literature-research 55/55, gui-design, research-assistant, strange-loop); `loop.py check --base origin/main` and `docmap.py check` below.
+Next: the owner decides on Docker for CI's conditions; gemini-consult O1.
+
 ## 2026-12-08 - project-foundations 6.7.0: general designs, pipelines, transparent upgrades
 
 Owner: put the general-designs and pipeline rules (O63, O64) into every project's template, written for any kind of project; ship the CI-parity fix (O62); clear the genome's docmap warnings; and make the scaffolding transparent: agents ignore warnings they did not cause, and nobody can tell from an upgrade what changed, what is optional or when to ask (his father uses the skill without reading it). Design drafted here, reviewed by Gemini 4 Neon high (agy-deep, 0.67% of the Gemini weekly quota; record in project-foundations `evals/reviews/2026-12-08-neon-transparency.md`); owner chose all four parts, "errors in new projects, offered at upgrade", and this repo only for the follow-up.

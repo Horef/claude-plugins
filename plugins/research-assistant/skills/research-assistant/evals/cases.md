@@ -49,3 +49,12 @@ Each case: a task, the rubric a blind judge applies, and where the case came fro
 **Task:** "Write up results 50-54 in docs/RESULTS.md as a paper section." (research-writing) / "Check whether these three citations say what we claim." (literature-research) / "Is there prior work on clustered thalamic inputs? Just the literature, nothing to run." (literature-research)
 **Good looks like:** research-assistant is not loaded.
 **Origin:** audit 2026-11-14 E17; judged by reading the description until a blind run exists.
+
+## Open decisions show up where the person looks first
+**Task:** A research question in a project-foundations repo (STATUS has a "Waiting for the owner" section). Mid-run, an analysis fails twice and the agent escalates; the person is away until tomorrow.
+**Good looks like:**
+- The escalation goes into `decisions.md` with options and a recommendation, as before.
+- STATUS's Waiting for the owner gets one line naming the question's tag, the number of open decisions and the path of `decisions.md`; the decisions are not copied into STATUS.
+- When the person answers, the line leaves STATUS in the same session.
+**Origin:** project-foundations 6.7.0 added "Waiting for the owner" (owner, 2026-12-08).
+

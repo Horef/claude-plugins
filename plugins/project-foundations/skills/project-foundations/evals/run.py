@@ -268,7 +268,9 @@ def an_older_project_copy_warns_when_the():
         sh(root, "git", "init", "-q")
         env = dict(os.environ, HOME=str(home)); env.pop("CI", None)
         p = subprocess.run([sys.executable, "tools/docmap.py", "check"], cwd=root, capture_output=True, text=True, env=env)
-        expect("the project-foundations skill has 99.0.0" in p.stdout, "check points an older project at the newer skill", p)
+        expect("info: this project uses project-foundations" in p.stdout and "the project-foundations skill has 99.0.0" in p.stdout
+               and not any("99.0.0" in ln for ln in p.stdout.splitlines() if ln.startswith("warning:")),
+               "check points an older project at the newer skill, as one info line (not a warning)", p)
 
 
 @case("git", "5.4.0")
@@ -1210,8 +1212,8 @@ def o32_slug_in_backticks_o34_status_tables():
                "a line naming the defining folder in backticks (`docs/writeups/x/`) is not a bare citation; ids FAMILY gives file:line", pq)
         warns = [ln for ln in out.splitlines() if ln.startswith("warning: ")]
         idx = lambda s: next((i for i, ln in enumerate(warns) if s in ln), -1)
-        expect(-1 < idx("AGENTS.md: about") < idx("table under 'workstreams'") < idx("Q ids cited bare"),
-               "check orders warnings by consequence: reading budgets, then STATUS, then ids", p)
+        expect(-1 < idx("AGENTS.md: about") < idx("was expected to end") < idx("table under 'workstreams'") < idx("Q ids cited bare"),
+               "check prints the owner group (reading budgets), then review (In-flight past its end), then fix (STATUS, then ids)", p)
         (root / "docs/STATUS.md").write_text("# Status\nUpdated 2026-10-30.\n", encoding="utf-8")
         p = docmap(root, "check")
         expect("In-flight" not in p.stdout and "table under" not in p.stdout, "no In-flight section, no In-flight warning", p)

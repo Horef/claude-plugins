@@ -9,6 +9,7 @@ readme_status_link = false                      # the genome README is a catalog
 link_exempt = ["plugins/*/skills/*/evals/fixtures/*"]   # eval fixtures hold sample links on purpose
 id_scan_exempt = ["docs/archive/*", "docs/worklog/*", "docs/WORKLOG.md", "plugins/*/skills/*/evals/fixtures/*"]  # fixtures define sample ids (L1, C1) on purpose
 id_missing_exempt = ["docs/archive/*", "docs/worklog/*", "docs/WORKLOG.md", "plugins/*/LEARNINGS.md", "plugins/*/evals/cases.md", "plugins/*/evals/reviews/*"]  # these quote other projects' ledgers (an observation's D56 is that repo's D56); worklog months are append-only history
+fix_as_errors = true                            # mechanical warnings fail CI (owner, 2026-12-08)
 portable_allow = ["/home/claude"]               # the claude.ai container's working folder, a fact about that harness
 
 [foundations]                                   # this repo's scaffolding record (project-foundations references/upgrade.md)

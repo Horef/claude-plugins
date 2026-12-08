@@ -7,20 +7,20 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 | Unit | Version | Last verified | Still unverified | Open obs |
 |---|---|---|---|---|
 | course-lecture-notes | 1.10.0 | 2026-12-01: eval exit 0 | - | 1 |
-| gemini-consult | 0.2.0 | 2026-12-06: eval exit 0 (56 cases); live api (free key, gemini-4-hydrogen) and a messenger round trip | web backend never run on the live site (owner declined); paid key never called | 0 |
-| gui-design | 0.6.2 | 2026-12-01: eval exit 0 | mod panes cannot be seen by the agent | 2 |
+| gemini-consult | 0.2.0 | 2026-12-06: eval exit 0 (56 cases); live api (free key, gemini-4-hydrogen) and a messenger round trip | web backend never run on the live site (owner declined); paid key never called | 1 (O1: evals opened a visible Chrome under an imitated CI) |
+| gui-design | 0.6.3 | 2026-12-08: eval pass (headless Chrome never asks the OS keychain) | mod panes cannot be seen by the agent | 2 |
 | herdr-delegate | 0.20.1 | 2026-12-06: eval exit 0 | direct mode for real on Kiro, Codex, Copilot; agy print mode outside the allowlist; Fusion quality below Max | 4 |
-| literature-research | 0.4.3 | 2026-11-15: eval exit 0 | runner notes from 2026-11-14 (e.g. `lit.py fetch` writes PDFs relative to the cwd) not yet observations | 0 |
+| literature-research | 0.4.4 | 2026-12-08: eval 55/55 (literature files carry a Status line) | runner notes from 2026-11-14 (e.g. `lit.py fetch` writes PDFs relative to the cwd) not yet observations | 0 |
 | local-run-queue | 0.3.1 | 2026-11-15: eval exit 0 | - | 1 |
 | model-router | 0.48.0 | 2026-12-01: `claude plugin test` 250 pass, eval exit 0 | live: two accounts syncing settings, a real cluster job check and wake turn, the pane on phone and desktop app, rules after a real compaction on Team | 1 |
 | model-routing | 0.4.0 | 2026-12-01: eval exit 0 | tier table and rerun ladder drifted from `tiers.ts` (audit items 14, 16) | 0 |
 | paper-premark | 1.5.1 | 2026-11-15: eval exit 0 | `validate_marks.py` on a real DEVONthink extract; reading notes O2, O5 unconfirmed by use | 1 |
-| project-foundations | 6.7.0 | 2026-12-08: evals 0 failures (warning groups, fix_as_errors, notice via installed_plugins.json, changes.md coverage); design reviewed by Gemini 4 Neon | the notice and the four-part upgrade report in a real upgrade (the father's desktop app); not on a real Windows machine; Node ports at 5.10.0 | 0 |
-| research-assistant | 0.6.0 | 2026-12-01: eval exit 0 | runner notes from 2026-11-14 (`ra.py status` hand-over with an unfilled audit, `## 60.` headings, `gate` writes without confirm) | 0 |
+| project-foundations | 6.7.1 | 2026-12-08: evals 0 failures (warning groups, fix_as_errors, notice via installed_plugins.json, changes.md covers every release); design reviewed by Gemini 4 Neon | the notice and the four-part upgrade report in a real upgrade (the father's desktop app); not on a real Windows machine; Node ports at 5.10.0 | 0 |
+| research-assistant | 0.7.0 | 2026-12-08: eval pass; open decisions get a line in STATUS's Waiting for the owner (judged case) | runner notes from 2026-11-14 (`ra.py status` hand-over with an unfilled audit, `## 60.` headings, `gate` writes without confirm) | 0 |
 | research-writing | 0.11.0 | 2026-11-17: eval exit 0; tried on a pilot copy | 0.11.0 on the real pilot; reword tasks on a light model | 3 |
 | scientific-figures | 7.5.2 | 2026-12-01: eval NOT RUN here (no matplotlib); CI runs it with MorphIO | a local venv run on the Mac | 1 |
 | session-status-line | 0.17.1 | 2026-12-03: 96 pass, eval exit 0 | desktop app; idle compaction and the drop detector in a real chat; a fresh machine without helpers | 1 |
-| strange-loop | 2.9.0 | 2026-12-02: eval exit 0 (`eval --all -j 4`) | the session-start hook in an installed session; `usage` cannot see claude.ai or other machines | 4 (1 ripe) |
+| strange-loop | 2.9.1 | 2026-12-08: eval pass (artifact version checks find every installed copy; changes tagged auto/do/offer) | the session-start hook in an installed session; `usage` cannot see claude.ai or other machines | 4 (1 ripe) |
 
 ## Genome-wide
 | What | State |
@@ -36,7 +36,7 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 - `gconsult` is a launcher in `~/.local/bin` that runs the newest installed gemini-consult copy.
 
 ## Waiting for the owner
-- This repo's two project-foundations 6.7.0 offers: `fix_as_errors = true` (the fix group of `docmap.py check` fails CI) and CI's conditions locally (testing.md section 5). Neither is applied.
+- CI's conditions for this repo: run the workflow's steps in a Linux container (Docker is installed but not running). Not set up; `fix_as_errors` is on (2026-12-08).
 - Two audit questions: 3-D and pie charts (research-writing vs scientific-figures), and the DEVONthink osascript fallback (literature-research allows it, course-lecture-notes and paper-premark forbid it).
 - strange-loop O31: retry the section 8 restructure (O30) as O31 proposes, or keep the size exception.
 - project-foundations O45 (invariants) and O49 (numeric-literal check): build only if a repo asks; a JS/TS indexer.

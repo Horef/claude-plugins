@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.7.1 (2026-12-08)
+- testing.md section 5: reproduce CI beyond packages in a Linux container; never by an empty HOME on macOS (O65)
+
 ## 6.7.0 (2026-12-08)
 - AGENTS.md template: general designs by default, recurring processes as pipelines, fail loudly, written for any kind of project (O63, O64); run CI's conditions before pushing: the conftest import blocker in testing.md section 5 and a pre-push line (O62)
 - a scaffolding people can see into (owner, 2026-12-08; design reviewed by Gemini 4 Neon): `check` groups warnings for the owner / to review / to fix and the template says warnings belong to the project (never re-date without verifying); `fix_as_errors` makes the fix group fail CI (set in new projects, offered at upgrade); `id_missing_exempt` skips history by default; STATUS gets Waiting for the owner; references/changes.md tags every change auto/do/offer by module and replaces upgrade step 6b's version chain; `[tool.docmap.foundations]` records version, modules and declined offers; a four-part upgrade report and one list of when to act and when to ask; the update notice is an info line that also finds Claude Code installs; an owner guide page on the site
