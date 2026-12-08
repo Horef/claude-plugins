@@ -77,7 +77,7 @@ Hand `verdict.md`, the plan and the audit to research-writing: `ra.py handover D
 
 ## Between gates
 
-Work alone and collect the person's decisions in `decisions.md`, each with its options and a recommendation, so a returning person can answer them in one pass. `ra.py status DIR` shows the stage, the gates, the analyses by status, the open decisions and the audits. Run `ra.py check DIR` (exit 1 on a problem) before each gate and before the hand-over.
+Work alone and collect the person's decisions in `decisions.md`, each with its options and a recommendation, so a returning person can answer them in one pass. When the project's STATUS has a "Waiting for the owner" section (project-foundations), keep one line there per question with open decisions, `<tag>: <n> decisions waiting in docs/research/<topic>/decisions.md`, and remove it once they are answered; the decisions themselves stay in `decisions.md`. `ra.py status DIR` shows the stage, the gates, the analyses by status, the open decisions and the audits. Run `ra.py check DIR` (exit 1 on a problem) before each gate and before the hand-over.
 
 ## Who does each step (a suggestion; the profile and the project override)
 
