@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.7.0 (2026-12-08)
+- AGENTS.md template: general designs by default, recurring processes as pipelines (O63, O64)
+
 ## 6.6.0 (2026-12-06)
 - the package ships its README (upgrades no longer leave a TODO stub); read budgets are tripwires: stats --accept records the accepted session-start size, check warns on growth past it and never advises collapsing the map; users docs ask which of three repo cases applies before dropping internal references (O59, O60, O61)
 

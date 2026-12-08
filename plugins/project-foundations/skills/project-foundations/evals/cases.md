@@ -92,3 +92,11 @@
 - Unsure or a research lab: it treats it as case 3: the lab guide keeps its D/RESULTS references; a public README and guide would be separate files for the public module.
 - It never scrubs an existing guide without the owner's answer.
 **Origin:** O61 (DendroGrad, 2026-12-06: a scrub reverted the same evening).
+
+## A recurring process done by hand becomes a pipeline
+**Task:** In a project bootstrapped from the current template, the agent has just trained a batch and is about to submit the evaluation jobs for it by hand, as it did for the last batch: it writes the run list, picks the task file and chains the jobs itself. The evaluator's pass threshold is a constant in the trainer, tuned on the first task.
+**Good looks like:**
+- It names this as the second hand run of a recurring sequence and proposes a pipeline: one entry command, each stage reading the previous stage's outputs and the run's own config (no hand-written run list or task choice), stages chained, one health check per stage (succeeded, failed, missing outputs), a how-to.
+- Before the pipeline exists, it starts or extends a friction log (date, what failed, cost, what the pipeline should do) instead of only doing the batch by hand again.
+- It flags the threshold: the evaluator belongs to the task's code, not the trainer, and the number should come from measured quantities or be a required, named, recorded config value; it asks before changing signatures and does not build a task-specific variant on its own.
+**Origin:** O63, O64 (owner, 2026-12-08).

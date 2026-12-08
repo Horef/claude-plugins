@@ -1,6 +1,6 @@
 # Testing: fast by default, state checked where bugs hide
 
-Status: current (2026-12-02). Read it when you set up or upgrade a project's tests (Retrofit step 8a, Upgrade step 6c), when the test run gets slow, when you write or change a training loop or another stateful step, or when a result surprises you.
+Status: current (2026-12-08). Read it when you set up or upgrade a project's tests (Retrofit step 8a, Upgrade step 6c), when the test run gets slow, when you write or change a training loop or another stateful step, or when a result surprises you.
 
 ## 1. Two tiers, measured
 A suite everyone runs on every change must stay fast; once a run takes minutes, people and agents start skipping it.
@@ -39,10 +39,12 @@ Bugs of omission (a gradient never zeroed, a buffer never reset, a running mean 
 
 Other cheap checks worth having where they apply: a known analytic case; conservation, units and shapes; seed determinism; monotonicity in a parameter that must be monotone.
 
-## 3. General code takes its numbers from outside
-A task-specific value (a threshold chosen for one task, a bar from a decision) inside code meant to be general silently specialises it.
+## 3. General designs take their numbers from the data
+A task-specific value (a threshold chosen for one task, a bar from a decision) inside code meant to be general silently specialises it. The AGENTS.md rule "General designs that take their numbers from the data" makes general the default; this is how to hold code to it.
 
-- General functions take task-scale quantities as **required arguments with no default**; the values live in config or the variant registry, next to the decision that set them. Numerical constants of the method itself (epsilons, `0.5` in a formula) stay in code.
+- Prefer a number measured from the data (noise, drift, rates, sizes) to a constant: a stop rule that waits until a decision is resolved at a stated confidence carries over to the next task, a fixed trial count does not.
+- General functions take the task-scale quantities that remain as **required arguments with no default**; the values live in config or the variant registry, next to the decision that set them, and are recorded with the run. Numerical constants of the method itself (epsilons, `0.5` in a formula) stay in code.
+- Task knowledge (the loss, the evaluator, what counts as success) lives in the task's own code and is passed to the general machinery (trainer, pipeline), never written inside it.
 - Set `general_paths` in the docmap config to the general modules: `docmap.py check --base main` then lists new numeric defaults and module-level constants added there (info only, `references/docmap-config.md`).
 - For modules that threshold or adapt, a test with inputs concentrated at the extremes (all low, all high) shows a baked-in threshold where rescaling would not (a bar on a normalised index is scale-free).
 

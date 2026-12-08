@@ -2695,6 +2695,24 @@ def o60_the_read_budget_is_a_tripwire_once_accepted():
         p = docmap(root, "check")
         expect("grew more than read_growth_max" in p.stdout, "O60: growth past the accepted size warns again", p)
 
+@case("core", "6.7.0")
+def o63_o64_general_designs_and_pipelines_in_the_template():
+    """O63, O64: the owner asked that every project's AGENTS.md carry the general-designs default and the pipeline rule"""
+    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    conv = tpl.split("## Conventions", 1)[1].split("\n## ", 1)[0]
+    expect("**General designs that take their numbers from the data.**" in conv
+           and "General code takes its numbers from outside" not in conv,
+           "O64: Conventions has the general-designs rule in place of the old numbers-from-outside line")
+    expect("measured quantities" in conv and "only when the person asks" in conv and "task's own code" in conv,
+           "O64: data-derived numbers, task knowledge in the task's code, a fitted design only on request")
+    line = next((l for l in conv.splitlines() if "is a pipeline.**" in l), "")
+    expect(all(k in line for k in ("one entry command", "previous stage's outputs", "health check", "friction log", "second time")),
+           "O63: the pipeline rule names entry command, chained stages, per-stage health check, trigger and friction log")
+    expect("[" not in line.split("**")[0], "O63: the pipeline rule is core (no [module] tag)")
+    up = (SKILL_DIR / "references/upgrade.md").read_text(encoding="utf-8")
+    expect("Since 6.7" in up and "is a pipeline" in up, "O63, O64: upgrade.md tells an upgrade to add both lines")
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 
