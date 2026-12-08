@@ -7,6 +7,7 @@ The static guide website for the mods, published with GitHub Pages at https://ho
 |---|---|---|
 | `index.html` | — |  |
 | `model-router.html` | — |  |
+| `project-foundations.html` | — |  |
 | `session-status-line.html` | — |  |
 | `site.js` | Copy buttons for code blocks. Everything else on the site works without JavaScript. |  |
 | `style.css` | — |  |

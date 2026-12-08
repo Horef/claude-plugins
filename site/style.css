@@ -137,3 +137,6 @@ table { border-collapse: collapse; width: 100%; margin: 0 0 var(--s4); font-size
 th, td { text-align: left; vertical-align: top; padding: var(--s2) var(--s3) var(--s2) 0; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
 .tablewrap { overflow-x: auto; }
+.tablewrap table { width: 100%; border-collapse: collapse; font-size: 15px; margin: 0 0 var(--s4); }
+.tablewrap th, .tablewrap td { text-align: left; vertical-align: top; padding: var(--s2) var(--s3) var(--s2) 0; border-bottom: 1px solid var(--line); }
+.tablewrap th { color: var(--muted); font-weight: 600; }
