@@ -79,6 +79,7 @@ Update in the same commit as the change that requires it. A line tagged `[module
 ## Git
 - One logical, tested change per commit: <commit style>, summary ≤72 chars, body says why; cite D/R ids.
 - Before committing: tests and docs check green, `git diff --check` clean, staged diff reviewed for never-commit files.
+- Before pushing code, run the tests under CI's conditions: `<command, e.g. CI_BLOCK_IMPORTS=<packages CI lacks> CI_UNSET_ENV=<variables CI lacks> python -m pytest -q -m ''>` (the project-foundations skill's `references/testing.md`, section 5). A green run on this machine alone does not predict CI.
 - After committing: `git push origin <branch>` (run unpiped if the SSH key prompts; never ask for or store the passphrase). If you can't push, say so.
 - Never force-push, rewrite pushed history or amend pushed commits. Ask before anything destructive.
 - A separate worktree (`git worktree add ../<repo>_<topic> -b <branch>`) is for parallel work only. Removing it is part of the merge: right after merging, run `python tools/docmap.py worktrees --remove` (removes clean merged worktrees and their branches; keeps any with uncommitted changes). `docmap.py check` warns about a merged worktree and fails once it has sat idle a day.

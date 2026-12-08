@@ -2713,6 +2713,39 @@ def o63_o64_general_designs_and_pipelines_in_the_template():
     expect("Since 6.7" in up and "is a pipeline" in up, "O63, O64: upgrade.md tells an upgrade to add both lines")
 
 
+@case("core", "6.7.0")
+def o62_the_ci_import_blocker_works():
+    """O62: the conftest snippet in testing.md section 5 makes a package look uninstalled (import and find_spec) and unsets variables,
+    without a None entry in sys.modules; the template carries the pre-push line"""
+    text = (SKILL_DIR / "references/testing.md").read_text(encoding="utf-8")
+    sec = text.split("## 5.", 1)[1]
+    code = re.search(r"```python\n(.*?)```", sec, re.S).group(1)
+    code = "\n".join(l[3:] if l.startswith("   ") else l for l in code.splitlines())
+    probe = code + """
+import importlib.util, sys
+try:
+    import sqlite3
+    print("imported")
+except ModuleNotFoundError as e:
+    print("blocked", "CI_BLOCK_IMPORTS" in str(e))
+print("spec", importlib.util.find_spec("sqlite3"), importlib.util.find_spec("json") is not None)
+print("none-entry", any(v is None for k, v in sys.modules.items() if k.split(".")[0] == "sqlite3"))
+print("env", os.environ.get("PF_EVAL_VAR"))
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "probe.py"
+        f.write_text(probe, encoding="utf-8")
+        env = {**os.environ, "CI_BLOCK_IMPORTS": "sqlite3", "CI_UNSET_ENV": "PF_EVAL_VAR", "PF_EVAL_VAR": "set"}
+        r = subprocess.run([sys.executable, str(f)], capture_output=True, text=True, env=env)
+        expect("blocked True" in r.stdout and "spec None True" in r.stdout and "none-entry False" in r.stdout and "env None" in r.stdout,
+               "O62: the blocker refuses the import, hides it from find_spec, leaves other packages and sys.modules alone, unsets the variable", r)
+        env.pop("CI_BLOCK_IMPORTS"); env.pop("CI_UNSET_ENV")
+        r = subprocess.run([sys.executable, str(f)], capture_output=True, text=True, env=env)
+        expect("imported" in r.stdout and "env set" in r.stdout, "O62: without the variables, the snippet changes nothing", r)
+    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    expect("Before pushing code, run the tests under CI's conditions" in tpl and "section 5" in tpl, "O62: the template's Git section has the pre-push line")
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 
