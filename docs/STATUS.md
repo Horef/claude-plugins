@@ -9,7 +9,7 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 | course-lecture-notes | 1.10.0 | 2026-12-01: eval exit 0 | - | 1 |
 | gemini-consult | 0.2.0 | 2026-12-06: eval exit 0 (56 cases); live api (free key, gemini-4-hydrogen) and a messenger round trip | web backend never run on the live site (owner declined); paid key never called | 1 (O1: evals opened a visible Chrome under an imitated CI) |
 | gui-design | 0.6.3 | 2026-12-08: eval pass (headless Chrome never asks the OS keychain) | mod panes cannot be seen by the agent | 2 |
-| herdr-delegate | 0.20.1 | 2026-12-06: eval exit 0 | direct mode for real on Kiro, Codex, Copilot; agy print mode outside the allowlist; Fusion quality below Max | 4 |
+| herdr-delegate | 0.20.2 | 2026-12-08: eval exit 0; no polling loop for Copilot helpers (owner) | direct mode for real on Kiro, Codex, Copilot; agy print mode outside the allowlist; Fusion quality below Max | 4 |
 | literature-research | 0.4.4 | 2026-12-08: eval 55/55 (literature files carry a Status line) | runner notes from 2026-11-14 (e.g. `lit.py fetch` writes PDFs relative to the cwd) not yet observations | 0 |
 | local-run-queue | 0.3.1 | 2026-11-15: eval exit 0 | - | 1 |
 | model-router | 0.48.0 | 2026-12-01: `claude plugin test` 250 pass, eval exit 0 | live: two accounts syncing settings, a real cluster job check and wake turn, the pane on phone and desktop app, rules after a real compaction on Team | 1 |
@@ -26,7 +26,7 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 | What | State |
 |---|---|
 | Checks | `loop.py check --base origin/main` 0/0 and `docmap.py check` 0 errors, 0 warnings (2026-12-08; was 18 warnings) |
-| CI | every unit's `evals/run.py` (exit 2 = not run, exit 1 fails) plus both checks; green on PRs #176-#182 |
+| CI | steps in `.github/ci.sh` (check.yml calls its stages); `bash .github/ci.sh --container` reproduces them in a Linux container: all stages passed on 2026-12-08, as on GitHub (model-router not run in both) |
 | Marketplace | 15 plugins, all adopted; installed in the personal, uni and home accounts |
 | Guide site (D13) | https://horef.github.io/claude-plugins/ from `site/`; owner guide for project-foundations at `project-foundations.html` |
 | Reading budget | session start ~8.5k tokens (`docmap.py stats`, 2026-12-08: the code conventions added ~0.8k), under the 12k budget |
@@ -36,7 +36,6 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 - `gconsult` is a launcher in `~/.local/bin` that runs the newest installed gemini-consult copy.
 
 ## Waiting for the owner
-- CI's conditions for this repo: run the workflow's steps in a Linux container (Docker is installed but not running). Not set up; `fix_as_errors` is on (2026-12-08).
 - Two audit questions: 3-D and pie charts (research-writing vs scientific-figures), and the DEVONthink osascript fallback (literature-research allows it, course-lecture-notes and paper-premark forbid it).
 - strange-loop O31: retry the section 8 restructure (O30) as O31 proposes, or keep the size exception.
 - project-foundations O45 (invariants) and O49 (numeric-literal check): build only if a repo asks; a JS/TS indexer.

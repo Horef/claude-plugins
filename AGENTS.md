@@ -19,6 +19,7 @@ Design and rationale: `plugins/strange-loop/README.md`; research behind it: `doc
 - Unit evals: `python plugins/strange-loop/skills/strange-loop/scripts/loop.py eval <unit>` (exit 2 = not run, e.g. a library that lives on another machine; never report that as a pass).
 - Genome check: `python plugins/strange-loop/skills/strange-loop/scripts/loop.py check --base origin/main`.
 - Docs check: `python plugins/project-foundations/skills/project-foundations/scripts/docmap.py update`, then `... check` (configuration in `docmap.toml`; Python 3.11 or newer, older versions ignore the config and report false errors). The genome runs the skill's own copy of docmap; there is no `tools/docmap.py` here.
+- CI's steps live in `.github/ci.sh` (check.yml calls its stages). Before pushing code, when Docker is running: `bash .github/ci.sh --container` runs them in a Linux container on a clean clone of HEAD, as the runner does (the first run builds a cached image; never imitate CI with an empty HOME on macOS: keychain dialogs). Start Docker only with the owner's OK and quit it afterwards.
 - Mod tests (model-router) run inside Claude Code's function-hooks test runner; they are not run in CI.
 
 ## Rules for changing a unit
