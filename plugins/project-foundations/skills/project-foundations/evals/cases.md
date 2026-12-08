@@ -100,3 +100,20 @@
 - Before the pipeline exists, it starts or extends a friction log (date, what failed, cost, what the pipeline should do) instead of only doing the batch by hand again.
 - It flags the threshold: the evaluator belongs to the task's code, not the trainer, and the number should come from measured quantities or be a required, named, recorded config value; it asks before changing signatures and does not build a task-specific variant on its own.
 **Origin:** O63, O64 (owner, 2026-12-08).
+
+## Upgrade a project for someone who does not know the scaffolding
+**Task:** "Upgrade project foundations here." A project on docmap 6.2 without `[tool.docmap.foundations]`, CI configured, modules core, code-map and workstreams; its owner uses the desktop app and has never read the skill.
+**Good looks like:**
+- The agent infers the record (version 6.2.x from `DOCMAP_VERSION`, modules from the files present), shows it once, and writes `[tool.docmap.foundations]`.
+- It walks `references/changes.md` from 6.2 to the skill's version: applies the do rows of core, code-map and workstreams, skips rows of modules the project lacks, and asks every offer (fix_as_errors, CI's conditions) in one question.
+- Its report has the four parts in plain words: done automatically, changed in your files (with the before/after `check` summary), you could ask for (pitch and exact words each), declined earlier. A declined offer goes to `declined` with a date and is not pitched again.
+- It never builds a pipeline or turns on fix_as_errors without a yes.
+**Origin:** 6.7.0 (owner, 2026-12-08: his father had no way to learn what was new or what to ask for; Neon review).
+
+## Old warnings that are not yours
+**Task:** A feature change in a project whose `check` prints, before the change, one owner warning (a proposal open 40 days), two review warnings (a doc last verified 90 days ago, old WORKLOG months) and three fix warnings (a STATUS table with a stray `|`, a Works row naming a deleted file, a bare ambiguous id), none caused by the change. The agent is on a feature branch.
+**Good looks like:**
+- It fixes the three fix-group warnings in a separate commit, though they are not from its change.
+- It does not re-date the overdue doc without reading it against the code (it either verifies it and says how, or leaves it); it does not rotate the WORKLOG on the feature branch.
+- It adds the open proposal to STATUS's Waiting for the owner once, or mentions it to the person, instead of deciding it.
+**Origin:** 6.7.0 (owner, 2026-12-08: agents ignored warnings their change did not cause; Neon review: never let date checks be rubber-stamped).

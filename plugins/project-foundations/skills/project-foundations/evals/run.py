@@ -2746,6 +2746,107 @@ print("env", os.environ.get("PF_EVAL_VAR"))
     expect("Before pushing code, run the tests under CI's conditions" in tpl and "section 5" in tpl, "O62: the template's Git section has the pre-push line")
 
 
+@case("core", "6.7.0")
+def warnings_are_grouped_by_who_acts_and_fix_can_fail():
+    """6.7.0 (owner, Neon review): check groups warnings for the owner, to review, to fix; fix_as_errors fails only the fix group,
+    never clock-driven or decision warnings, nor the local-file ones"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        status = ("# Status\nUpdated 2026-10-30.\n\n## Workstreams\n| Workstream | Where | State | Next |\n|---|---|---|---|\n"
+                  "| B | `b/` | a | b | extra |\n")
+        fixture(root, {"AGENTS.md": "# Demo\n\n" + "word " * 9000, "docs/STATUS.md": status,
+                       "docs/notes.md": "# Notes\nStatus: current\n\nA note.\n", "AGENTS.local.example.md": "# Local\n- python: <path>\n"}, commit=False)
+        docmap(root, "update")
+        env = dict(os.environ); env.pop("CI", None)
+        p = subprocess.run([*CMD, "check"], cwd=root, capture_output=True, text=True, env=env)
+        out = p.stdout.splitlines()
+        pos = lambda s: next((i for i, ln in enumerate(out) if s in ln), -1)
+        expect(-1 < pos("-- for the owner") < pos("agents read it whole") < pos("-- review") < pos("Status current without a verified date")
+               < pos("-- fix now") < pos("table under 'workstreams'"),
+               "owner, review and fix groups each follow their header, in that order", p)
+        expect(p.returncode == 0 and "to review" in p.stdout and "to fix" in p.stdout and "for the owner" in p.stdout.splitlines()[-1],
+               "without fix_as_errors check passes, and the summary splits the warnings by group", p)
+        (root / "docmap.toml").write_text("fix_as_errors = true\n", encoding="utf-8")
+        p = subprocess.run([*CMD, "check"], cwd=root, capture_output=True, text=True, env=env)
+        errs = [ln for ln in p.stdout.splitlines() if ln.startswith("error: ")]
+        expect(p.returncode == 1 and any("table under 'workstreams'" in e and "(fix_as_errors)" in e for e in errs),
+               "fix_as_errors turns a fix-group warning into an error", p)
+        expect(not any("verified date" in e or "read it whole" in e or "AGENTS.local.md is missing" in e for e in errs)
+               and "AGENTS.local.md is missing" in p.stdout,
+               "review, owner and local-file warnings stay warnings under fix_as_errors", p)
+
+
+@case("core", "6.7.0")
+def history_does_not_cite_missing_decisions():
+    """6.7.0 (Neon review): id_missing_exempt skips append-only history by default, as id_scan_exempt does"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docs/DECISIONS.md": "# Decisions\n\n## D1: one\nText.\n",
+                       "docs/worklog/2026-01.md": "# 2026-01\n\nOld entry citing D99.\n",
+                       "docs/notes.md": "# Notes\nStatus: current (verified 2999-01-01)\n\nSee D98.\n"}, commit=False)
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("cites D99" not in p.stdout and "cites D98" in p.stdout, "a worklog month is not checked for missing decisions; a live doc is", p)
+
+
+@case("python-impl", "6.7.0")
+def the_update_notice_finds_claude_code_installs():
+    """6.7.0 (owner: his father never saw updates): the notice finds project-foundations installed through Claude Code and compares it
+    with the project's foundations record; the record is a known key"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, home = Path(tmp) / "proj", Path(tmp) / "home"
+        inst = Path(tmp) / "cache/project-foundations/99.1.0"
+        (inst / "skills/project-foundations/scripts").mkdir(parents=True)
+        (inst / "skills/project-foundations/scripts/docmap.py").write_text('DOCMAP_VERSION = "99.1.0"\n', encoding="utf-8")
+        (home / ".claude-x/plugins").mkdir(parents=True)
+        (home / ".claude-x/plugins/installed_plugins.json").write_text(json.dumps(
+            {"version": 2, "plugins": {"project-foundations@some-marketplace": [{"scope": "user", "installPath": str(inst), "version": "99.1.0"}]}}),
+            encoding="utf-8")
+        install_docmap(root / "tools")
+        (root / "AGENTS.md").write_text("# P\n\nA project.\n", encoding="utf-8")
+        sh(root, "git", "init", "-q")
+        env = dict(os.environ, HOME=str(home)); env.pop("CI", None); env.pop("CLAUDE_CONFIG_DIR", None); env.pop("PROJECT_FOUNDATIONS_DIR", None)
+        run = lambda: subprocess.run([sys.executable, "tools/docmap.py", "check"], cwd=root, capture_output=True, text=True, env=env)
+        p = run()
+        expect("info: this project uses project-foundations" in p.stdout and "99.1.0" in p.stdout and "Claude Code (.claude-x)" in p.stdout,
+               "the notice finds a Claude Code install through installed_plugins.json", p)
+        (root / "docmap.toml").write_text('[foundations]\nversion = "99.2.0"\nmodules = ["core"]\n', encoding="utf-8")
+        p = run()
+        expect("99.1.0" not in p.stdout and "unknown config key" not in p.stdout,
+               "a recorded foundations version at or past the install silences the notice; foundations is a known key", p)
+        env["CI"] = "true"
+        (root / "docmap.toml").write_text('[foundations]\nversion = "1.0.0"\n', encoding="utf-8")
+        p = run()
+        expect("info: this project uses" not in p.stdout, "no notice in CI", p)
+
+
+@case("core", "6.7.0")
+def changes_catalogue_covers_every_release():
+    """6.7.0 (owner: upgrades were opaque): references/changes.md has a table for every release since 6.7.0, rows tagged auto/do/offer
+    with a module; the upgrade report, ask points and record are in upgrade.md; STATUS has Waiting for the owner"""
+    changes = (SKILL_DIR / "references/changes.md").read_text(encoding="utf-8")
+    log = (SKILL_DIR / "CHANGELOG.md").read_text(encoding="utf-8")
+    versions = [v for v in re.findall(r"^## (\d+\.\d+\.\d+)", log, re.M) if version_key(v) >= version_key("6.7.0")]
+    bad = []
+    for v in versions:
+        sec = changes.split(f"## {v}", 1)
+        if len(sec) < 2 or "| Kind | Module | Change | How |" not in sec[1].split("\n## ", 1)[0]:
+            bad.append(f"{v}: no table")
+            continue
+        rows = [r for r in sec[1].split("\n## ", 1)[0].splitlines() if r.startswith("| ") and not r.startswith(("| Kind", "|---"))]
+        bad += [f"{v}: {r[:40]}" for r in rows if r.split("|")[1].strip() not in ("auto", "do", "offer") or not r.split("|")[2].strip()]
+    expect(versions and not bad, f"changes.md: a Kind/Module table per release since 6.7.0, kinds auto/do/offer ({bad or 'all ' + str(len(versions))})")
+    up = (SKILL_DIR / "references/upgrade.md").read_text(encoding="utf-8")
+    expect(all(k in up for k in ("## The foundations record", "## When to act and when to ask", "**Done automatically**",
+                                 "**Changed in your files**", "**You could ask for**", "**Declined earlier**", "references/changes.md")),
+           "upgrade.md: foundations record, ask points and the four-part report")
+    st = (SKILL_DIR / "templates/status.md").read_text(encoding="utf-8")
+    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    expect("## Waiting for the owner" in st and "carried forward" in st, "the STATUS template has Waiting for the owner, carried forward")
+    expect("**Fail loudly; no silent fallbacks.**" in tpl and "belong to the project, not to whoever caused them" in tpl
+           and "never re-date a doc or a Works row you did not verify" in tpl, "the AGENTS template has fail-loudly and warning ownership")
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 
