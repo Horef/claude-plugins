@@ -97,3 +97,5 @@ A suite that passes on the dev machine and fails in CI usually differs in what i
 4. **One CI run per burst of pushes:** in the workflow, `concurrency: {group: tests-${{ github.ref }}, cancel-in-progress: true}`.
 
 The run is right when it reproduces CI's failure count exactly; after that, a green local run predicts a green CI run.
+
+When the differences go beyond packages (config files under the home folder, tools on PATH, the platform), run the workflow's own steps in a Linux container instead: `docker run --rm -v "$PWD":/w -w /w python:3.12 sh -c '<the workflow run lines>'`. Do not imitate the runner by pointing HOME at an empty folder on macOS: the keychain lives there, so Chrome, `security` and other apps raise dialogs on the person's screen, one per launch, and the runs stall.
