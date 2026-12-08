@@ -1,4 +1,4 @@
-Status: checked 2026-11-15: 64 confirmed, 2 corrected, 3 abstract-only (69 rows total). Evidence ledger for the AI-research-agents review.
+Status: current (verified 2026-11-15; checked: 64 confirmed, 2 corrected, 3 abstract-only, 69 rows total). Evidence ledger for the AI-research-agents review.
 
 # Evidence ledger
 

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>project-foundations: a guide for project owners</title>
+<meta name="description" content="What project-foundations sets up in your repositories, what you can ask your agent for, and how new versions reach your projects.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="nav" aria-label="Site"><div class="nav-in">
+  <a href="index.html">Home</a>
+  <a href="model-router.html">model-router</a>
+  <a href="session-status-line.html">status line</a>
+  <a href="project-foundations.html" aria-current="page">project-foundations</a>
+  <a href="updating.html">Updating</a>
+</div></nav>
+<main>
+
+<h1>project-foundations</h1>
+<p class="lede">A skill that sets up your repositories so any agent (or person) can pick them up cold, find the right code and leave the project in a state the next session can trust. You never need to read the skill itself: you ask your agent in plain words, and this page lists what you can ask for.</p>
+<ul class="toc" aria-label="On this page">
+  <li><a href="#what">What you get</a></li>
+  <li><a href="#ask">What you can ask for</a></li>
+  <li><a href="#new">How new things reach you</a></li>
+  <li><a href="#asks">When your agent asks</a></li>
+  <li><a href="#warnings">Reading the checks</a></li>
+</ul>
+
+<h2 id="what">1. What you get</h2>
+<p>In a chat in the project's folder, say <strong>"Set up project foundations here"</strong> (for an existing project with docs: <strong>"Upgrade project foundations here"</strong>). The agent looks around first, asks a few short questions, and then writes:</p>
+<ul>
+  <li><code>AGENTS.md</code>: the project's rules and commands, which every agent reads at the start of every chat.</li>
+  <li><code>docs/STATUS.md</code> (where things stand, including what is <em>waiting for you</em>), <code>docs/WORKLOG.md</code> (what was done, with the commands) and <code>docs/DECISIONS.md</code> (what was chosen and why).</li>
+  <li>A generated map of the code and a small checker, <code>tools/docmap.py</code>, that keeps the docs honest: it fails when a generated list is out of date or a link is broken, and warns when a doc is overdue for a re-check.</li>
+</ul>
+<p>Everything is plain text in your repository. It works the same for Claude, Copilot, Kiro, Codex and people with a terminal.</p>
+
+<h2 id="ask">2. What you can ask for</h2>
+<p class="muted">Each of these is a <em>module</em> or an option. Say the words in the right column to your agent in a chat in the project. Nothing here is switched on behind your back.</p>
+<div class="tablewrap"><table>
+  <thead><tr><th>What</th><th>Why you might want it</th><th>Say</th></tr></thead>
+  <tbody>
+    <tr><td>Code map</td><td>Every folder and file describes itself, so agents find the right code without reading everything.</td><td>"Add the code map"</td></tr>
+    <tr><td>Workstreams</td><td>One line per piece of work in STATUS, each with its own plan, so several lines of work stay apart.</td><td>"Track workstreams"</td></tr>
+    <tr><td>Architecture rules</td><td>Rules such as "the core never imports the GUI" are checked on every commit.</td><td>"Enforce the architecture"</td></tr>
+    <tr><td>Doc lifecycle</td><td>Every doc says whether it is still true; old ones move to an archive instead of misleading.</td><td>"Add the doc lifecycle"</td></tr>
+    <tr><td>Key facts table</td><td>Defaults and key numbers live once, in a generated table, instead of being copied into docs.</td><td>"Add the facts table"</td></tr>
+    <tr><td>Experiments</td><td>Results and runs recorded with what produced them, for research projects.</td><td>"Set up results and runs"</td></tr>
+    <tr><td>Long jobs</td><td>Jobs on a cluster or overnight are checked by their health at the start of each chat.</td><td>"Track long jobs"</td></tr>
+    <tr><td>Users' guide</td><td>A front-door README and a short guide for people who run your code.</td><td>"Write user docs"</td></tr>
+    <tr><td>Releases</td><td>A changelog and README kept in step with what users see.</td><td>"Set up releases"</td></tr>
+    <tr><td>Public copy</td><td>Publish selected parts of a private repository as a public one, with a leak check.</td><td>"Set up a public export"</td></tr>
+    <tr><td>Strict checks</td><td>Mechanical problems (a broken STATUS table, a missing file) fail CI instead of piling up as warnings.</td><td>"Turn on fix_as_errors"</td></tr>
+    <tr><td>CI on this machine</td><td>Run the tests the way CI sees the project before pushing, so CI does not fail for days.</td><td>"Reproduce CI's conditions locally"</td></tr>
+    <tr><td>An audit</td><td>A check for stale, contradictory or bloated docs, with a list of fixes.</td><td>"Audit the project docs"</td></tr>
+  </tbody>
+</table></div>
+<p>Two habits come with every project, whatever you choose: methods are written to work for any input, with their numbers taken from the data rather than tuned by hand; and a process that will be repeated becomes a pipeline with one command. You can ask for either directly: <strong>"Make this a pipeline"</strong>.</p>
+
+<h2 id="new">3. How new things reach you</h2>
+<p>New versions arrive in two steps, and they are separate on purpose:</p>
+<ol class="steps">
+  <li><strong>Update the plugin</strong> on your computer, once for all projects (<a href="updating.html">Updating</a> shows how; auto-update does it for you).</li>
+  <li><strong>Upgrade each project</strong> when you choose. After step 1, the project's checker prints a line such as <code>info: this project uses project-foundations 6.5.0; the project-foundations skill has 6.7.0 on this machine</code>. Your agent mentions it to you once. When you want it, say <strong>"Upgrade project foundations here"</strong>.</li>
+</ol>
+<p>The agent then reports in four parts, always in this order:</p>
+<ol class="legend">
+  <li><span class="n">1</span><span><strong>Done automatically</strong>: what came with the new checker; nothing changed in your files.</span></li>
+  <li><span class="n">2</span><span><strong>Changed in your files</strong>: rule lines and docs it brought up to date, with the checker's before and after.</span></li>
+  <li><span class="n">3</span><span><strong>You could ask for</strong>: new options, each with one sentence on why and the exact words to say. Answer yes or no; a no is remembered and you will not be asked again.</span></li>
+  <li><span class="n">4</span><span><strong>Declined earlier</strong>: one line, so you can change your mind.</span></li>
+</ol>
+<p class="small muted">To see what is new before upgrading, ask <strong>"What's new in project foundations?"</strong>. The project keeps a short record of its version, its modules and what you declined in its config (<code>[tool.docmap.foundations]</code>).</p>
+
+<h2 id="asks">4. When your agent asks, and when it just acts</h2>
+<div class="cols">
+  <div class="col"><h4>It just acts</h4><ul>
+    <li>Changes that come with an upgrade and keep your wording where you have your own.</li>
+    <li>Mechanical fixes the checker lists, even ones another session caused.</li>
+    <li>Regenerating the map and tables.</li>
+  </ul></div>
+  <div class="col"><h4>It asks you first</h4><ul>
+    <li>New options and modules.</li>
+    <li>Decisions the checker cannot make (is this old proposal decided?).</li>
+    <li>Deleting, moving or restructuring your own material.</li>
+    <li>Changing how a public function is called.</li>
+  </ul></div>
+</div>
+<p>Questions you do not answer right away are kept under <strong>Waiting for the owner</strong> in <code>docs/STATUS.md</code> until you do.</p>
+
+<h2 id="warnings">5. Reading the checks</h2>
+<p>The checker groups what it finds by who should act:</p>
+<ul>
+  <li><strong>for the owner</strong>: needs your decision. The agent lists it under Waiting for the owner.</li>
+  <li><strong>review</strong>: something to re-check against the code, such as a doc that has not been verified for months. The agent must check it before touching it, never just change the date.</li>
+  <li><strong>fix now</strong>: mechanical. Any agent fixes it, whoever caused it.</li>
+</ul>
+<p class="small muted">Errors (stale generated files, broken links) fail the check and CI; warnings do not, unless you turned on strict checks.</p>
+
+</main>
+<footer class="foot">
+  <p>The skill: <a href="https://github.com/Horef/claude-plugins/tree/main/plugins/project-foundations">plugins/project-foundations</a>. What each version changed: <a href="https://github.com/Horef/claude-plugins/blob/main/plugins/project-foundations/skills/project-foundations/references/changes.md">changes.md</a>.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

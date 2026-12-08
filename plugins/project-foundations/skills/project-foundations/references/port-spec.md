@@ -26,7 +26,7 @@ Exit codes:
 | 1 | `check` found at least one `error:` line; any usage error or refused request (the message goes to stderr, or is the whole output of an unknown command) |
 | other | not used; a crash is a failure |
 
-Standard streams: results on stdout, reasons for a refusal on stderr. `check` prints `warning: ...` lines, then `error: ...` lines, then exactly one summary `docmap check: E error(s), W warning(s)`. With `check --base REF`, `info: ...` lines (docstring drift, new constants in `general_paths`; see `docmap-config.md`) come before the warnings; they are in neither count and never change the exit code. Cases match on the substance of the message (a file name, a config key, an id), not on the whole sentence; keep those tokens when rewording.
+Standard streams: results on stdout, reasons for a refusal on stderr. `check` prints at most one update `info:` line, then `warning: ...` lines in groups (owner, review, fix; each group after a `-- <group>:` header line), then `error: ...` lines, then exactly one summary `docmap check: E error(s), W warning(s)`, followed when W > 0 by the split in parentheses (`(1 for the owner, 2 to review, 3 to fix)`, empty groups left out). With `check --base REF`, `info: ...` lines (docstring drift, new constants in `general_paths`; see `docmap-config.md`) come before the warnings; they are in neither count and never change the exit code. Cases match on the substance of the message (a file name, a config key, an id), not on the whole sentence; keep those tokens when rewording.
 
 `update` is idempotent: a second run changes nothing and `check` is green right after it. `check` fails when anything generated is stale (map, folder tables, ledger indexes, facts), never when only warnings exist.
 
@@ -48,6 +48,8 @@ Read from `[tool.docmap]` in `pyproject.toml`, or from the top level of `docmap.
 | `read_max_tokens`, `read_total_max_tokens`, `worklog_max_tokens`, `read_growth_max` | 8000, 12000, none (min of the first and half the second), 0.15 |
 | token estimate | characters divided by 4, rounded down |
 | `lifecycle`, `lifecycle_strict` | `["docs/*.md"]`, false |
+| `fix_as_errors` | false: true turns the fix-group warnings into errors (see docmap-config.md, "What `check` reports") |
+| `foundations` | absent (table: `version`, `modules`, `declined`); `check` reads `version` for the update notice |
 | `verify_max_days`, `proposal_max_days`, `archive_grace_days` | 60, 30, 7 |
 | `archive_dir` | `docs/archive` |
 | `worktree_stale_days` | 1 |

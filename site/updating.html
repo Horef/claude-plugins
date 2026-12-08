@@ -13,6 +13,7 @@
   <a href="index.html">Home</a>
   <a href="model-router.html">model-router</a>
   <a href="session-status-line.html">status line</a>
+  <a href="project-foundations.html">project-foundations</a>
   <a href="updating.html" aria-current="page">Updating</a>
 </div></nav>
 <main>
@@ -65,6 +66,8 @@ claude plugin update session-status-line@horef-claude-plugins</pre></div>
 
 <h3>Then: load it</h3>
 <p>New chats pick up the new version by themselves. In a chat that is already open, type <code>/reload-plugins</code>.</p>
+
+<p class="note">Skills that set up your projects, such as <a href="project-foundations.html#new">project-foundations</a>, have a second step: after the plugin is updated, each project is upgraded when you ask for it.</p>
 
 <h2 id="accounts">If you use several Claude accounts</h2>
 <p>Each account has its own folder (<code>CLAUDE_CONFIG_DIR</code>, default <code>~/.claude</code>) and keeps its own plugins, so <strong>each account updates on its own</strong>. Do option A or B once in a chat of each account. In a terminal, point the command at the account's folder:</p>

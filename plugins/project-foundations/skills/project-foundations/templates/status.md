@@ -27,6 +27,9 @@ Done: <finished workstream> (`<its folder or write-up>`); <another>.
 ## Next actions
 1. <smallest next step> - <what it needs>
 
+## Waiting for the owner
+- <decision or question> (<where it came from: a `check` warning, a D id, a date>)
+
 ## Blockers
 - <blocker> - <who/what unblocks it>
 ```
@@ -38,3 +41,5 @@ A finished workstream leaves the table for the "Done" line (its plan's Status be
 STATUS keeps one line per workstream; detail moves to the workstream's own folder (`docmap.py check` warns about a bullet or a Workstreams-table row longer than `status_line_max_words`, and about a table row whose cell count differs from its header's: a stray `|` splits a cell). "Next actions" holds only the items that belong to no workstream; a workstream's own next step goes in its table row.
 
 Anything added but not verifiable here (CI without a remote, tests in an env this machine lacks) goes under "Doesn't work yet / unverified", with what was verified instead.
+
+"Waiting for the owner" holds decisions only the person can make: `check` warnings in its "for the owner" group, offers from an upgrade that wait for an answer, questions an agent could not settle. STATUS is overwritten each session, but this list is carried forward item by item until the person answers; the answer goes where it belongs (a D entry, a config key, `[tool.docmap.foundations]`) and the item leaves.

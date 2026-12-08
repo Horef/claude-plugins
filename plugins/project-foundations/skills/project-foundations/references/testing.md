@@ -1,6 +1,6 @@
 # Testing: fast by default, state checked where bugs hide
 
-Status: current (2026-12-02). Read it when you set up or upgrade a project's tests (Retrofit step 8a, Upgrade step 6c), when the test run gets slow, when you write or change a training loop or another stateful step, or when a result surprises you.
+Status: current (2026-12-08). Read it when you set up or upgrade a project's tests (Retrofit step 8a, Upgrade step 6c), when the test run gets slow, when you write or change a training loop or another stateful step, or when a result surprises you.
 
 ## 1. Two tiers, measured
 A suite everyone runs on every change must stay fast; once a run takes minutes, people and agents start skipping it.
@@ -39,10 +39,12 @@ Bugs of omission (a gradient never zeroed, a buffer never reset, a running mean 
 
 Other cheap checks worth having where they apply: a known analytic case; conservation, units and shapes; seed determinism; monotonicity in a parameter that must be monotone.
 
-## 3. General code takes its numbers from outside
-A task-specific value (a threshold chosen for one task, a bar from a decision) inside code meant to be general silently specialises it.
+## 3. General designs take their numbers from the data
+A task-specific value (a threshold chosen for one task, a bar from a decision) inside code meant to be general silently specialises it. The AGENTS.md rule "General designs that take their numbers from the data" makes general the default; this is how to hold code to it.
 
-- General functions take task-scale quantities as **required arguments with no default**; the values live in config or the variant registry, next to the decision that set them. Numerical constants of the method itself (epsilons, `0.5` in a formula) stay in code.
+- Prefer a number measured from the data (noise, drift, rates, sizes) to a constant: a stop rule that waits until a decision is resolved at a stated confidence carries over to the next task, a fixed trial count does not.
+- General functions take the task-scale quantities that remain as **required arguments with no default**; the values live in config or the variant registry, next to the decision that set them, and are recorded with the run. Numerical constants of the method itself (epsilons, `0.5` in a formula) stay in code.
+- Task knowledge (the loss, the evaluator, what counts as success) lives in the task's own code and is passed to the general machinery (trainer, pipeline), never written inside it.
 - Set `general_paths` in the docmap config to the general modules: `docmap.py check --base main` then lists new numeric defaults and module-level constants added there (info only, `references/docmap-config.md`).
 - For modules that threshold or adapt, a test with inputs concentrated at the extremes (all low, all high) shows a baked-in threshold where rescaling would not (a bar on a normalised index is scale-free).
 
@@ -51,3 +53,47 @@ Docstrings, comments and STATUS lines are claims, not facts. Before theorising a
 1. List the few claims on its critical path that the explanation depends on (the update rule, the data split, the units, the config actually loaded).
 2. Check each one in the running code: print or assert it in a short run, or find the test that pins it (`docmap.py pack <topic>` marks untested code). A claim with no test and no check is a hypothesis.
 3. Fix the claim or the code, and leave the check behind as a test or an early assert.
+
+## 5. Run CI's conditions here before pushing
+A suite that passes on the dev machine and fails in CI usually differs in what is installed, set or recorded: the dev machine has the optional packages (a GPU library, a simulator, a sibling checkout), environment variables pointing at local data, and golden files recorded on its own platform; the CI runner has none of these. Fixing CI failures one push at a time costs days of failure emails. Reproduce the runner's conditions locally instead:
+
+1. **Make optional packages look uninstalled.** In the top-level `conftest.py` (other runners: their setup file), driven by an environment variable so normal runs are unaffected:
+   ```python
+   import os
+   # CI's conditions here: CI_BLOCK_IMPORTS=pkg_a,pkg_b CI_UNSET_ENV=VAR_A python -m pytest -q -m ''
+   # makes the named packages look uninstalled (imports raise ModuleNotFoundError, importlib.util.find_spec
+   # returns None) and unsets the named variables, as on the CI runner.
+   _BLOCKED = {m.strip() for m in os.environ.get("CI_BLOCK_IMPORTS", "").split(",") if m.strip()}
+   for _var in filter(None, (v.strip() for v in os.environ.get("CI_UNSET_ENV", "").split(","))):
+       os.environ.pop(_var, None)
+   if _BLOCKED:
+       import importlib.util as _ilu
+       import sys as _sys
+
+       def _blocked(name):
+           return str(name).split(".")[0] in _BLOCKED
+
+       class _BlockImports:
+           """Refuses the blocked packages and their submodules, as an uninstalled package would."""
+
+           def find_spec(self, name, path=None, target=None):
+               if _blocked(name):
+                   raise ModuleNotFoundError(f"No module named {name!r} (blocked by CI_BLOCK_IMPORTS)", name=name)
+               return None
+
+       _real_find_spec = _ilu.find_spec
+
+       def _find_spec(name, package=None):
+           return None if _blocked(name) else _real_find_spec(name, package)
+
+       for _m in [m for m in _sys.modules if _blocked(m)]:
+           del _sys.modules[_m]
+       _sys.meta_path.insert(0, _BlockImports())
+       _ilu.find_spec = _find_spec
+   ```
+   Do not block by setting `sys.modules[name] = None`: libraries that probe `sys.modules.get(name)` (scipy does, for torch) then break in ways CI never shows. A test that needs a blocked package must skip itself (`pytest.importorskip`), which this run proves.
+2. **Name the conditions in AGENTS.md** (the pre-push line of `templates/agents.md`): the packages and variables the runner lacks, so every agent runs the same command before pushing code.
+3. **Guard platform-bound expectations.** Bit-for-bit golden files and chaotic scripted runs (where tiny floating-point differences grow) are compared only on the platform that recorded them (`skipif(platform.machine() != ...)`); elsewhere they check tolerances or shape, never skip silently with no other check.
+4. **One CI run per burst of pushes:** in the workflow, `concurrency: {group: tests-${{ github.ref }}, cancel-in-progress: true}`.
+
+The run is right when it reproduces CI's failure count exactly; after that, a green local run predicts a green CI run.

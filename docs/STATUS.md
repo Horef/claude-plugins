@@ -1,5 +1,5 @@
 # Status
-Updated 2026-12-06. Snapshot only - overwrite each session; history is in `docs/WORKLOG.md`, per-version detail in each unit's `CHANGELOG.md`.
+Updated 2026-12-08. Snapshot only - overwrite each session; history is in `docs/WORKLOG.md`, per-version detail in each unit's `CHANGELOG.md`.
 
 One row per unit: version (from `plugin.json`), the latest verification only, what is still unverified, open observations (`loop.py status`, 2026-12-06). Judged cases (`evals/cases.md`) have never been graded blind in any unit; that is not repeated per row.
 
@@ -15,7 +15,7 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 | model-router | 0.48.0 | 2026-12-01: `claude plugin test` 250 pass, eval exit 0 | live: two accounts syncing settings, a real cluster job check and wake turn, the pane on phone and desktop app, rules after a real compaction on Team | 1 |
 | model-routing | 0.4.0 | 2026-12-01: eval exit 0 | tier table and rerun ladder drifted from `tiers.ts` (audit items 14, 16) | 0 |
 | paper-premark | 1.5.1 | 2026-11-15: eval exit 0 | `validate_marks.py` on a real DEVONthink extract; reading notes O2, O5 unconfirmed by use | 1 |
-| project-foundations | 6.6.0 | 2026-12-06: evals 0 failures; users, public and map checks tried on a DendroGrad clone; owner upgraded DendroGrad and simple_complex_v1 to 6.5.0 | not on a real Windows machine; Node ports in other repos still at 5.10.0 | 0 |
+| project-foundations | 6.7.0 | 2026-12-08: evals 0 failures (warning groups, fix_as_errors, notice via installed_plugins.json, changes.md coverage); design reviewed by Gemini 4 Neon | the notice and the four-part upgrade report in a real upgrade (the father's desktop app); not on a real Windows machine; Node ports at 5.10.0 | 0 |
 | research-assistant | 0.6.0 | 2026-12-01: eval exit 0 | runner notes from 2026-11-14 (`ra.py status` hand-over with an unfilled audit, `## 60.` headings, `gate` writes without confirm) | 0 |
 | research-writing | 0.11.0 | 2026-11-17: eval exit 0; tried on a pilot copy | 0.11.0 on the real pilot; reword tasks on a light model | 3 |
 | scientific-figures | 7.5.2 | 2026-12-01: eval NOT RUN here (no matplotlib); CI runs it with MorphIO | a local venv run on the Mac | 1 |
@@ -25,24 +25,25 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 ## Genome-wide
 | What | State |
 |---|---|
-| Checks | `loop.py check --base origin/main` 0/0 and `docmap.py check` 0 errors (2026-12-06) |
+| Checks | `loop.py check --base origin/main` 0/0 and `docmap.py check` 0 errors, 0 warnings (2026-12-08; was 18 warnings) |
 | CI | every unit's `evals/run.py` (exit 2 = not run, exit 1 fails) plus both checks; green on PRs #176-#182 |
 | Marketplace | 15 plugins, all adopted; installed in the personal, uni and home accounts |
-| Guide site (D13) | https://horef.github.io/claude-plugins/ from `site/` |
-| Reading budget | session start ~7.7k tokens (`docmap.py stats`, 2026-12-06), under the 12k budget |
+| Guide site (D13) | https://horef.github.io/claude-plugins/ from `site/`; owner guide for project-foundations at `project-foundations.html` |
+| Reading budget | session start ~8.5k tokens (`docmap.py stats`, 2026-12-08: the code conventions added ~0.8k), under the 12k budget |
 
 ## Machine setup to remember
 - Weekly launchd job `com.horef.genome-transcript-archive` (Sundays 12:00) archives genome session transcripts for the paper (E0). Remove when the paper work ends: `launchctl bootout gui/$(id -u)/com.horef.genome-transcript-archive` and delete its plist in `~/Library/LaunchAgents`.
 - `gconsult` is a launcher in `~/.local/bin` that runs the newest installed gemini-consult copy.
 
 ## Waiting for the owner
+- This repo's two project-foundations 6.7.0 offers: `fix_as_errors = true` (the fix group of `docmap.py check` fails CI) and CI's conditions locally (testing.md section 5). Neither is applied.
 - Two audit questions: 3-D and pie charts (research-writing vs scientific-figures), and the DEVONthink osascript fallback (literature-research allows it, course-lecture-notes and paper-premark forbid it).
 - strange-loop O31: retry the section 8 restructure (O30) as O31 proposes, or keep the size exception.
 - project-foundations O45 (invariants) and O49 (numeric-literal check): build only if a repo asks; a JS/TS indexer.
 - Grade the judged-eval outputs from the 2026-11-14 pass blind once, as a baseline; act on that pass's audit and structure-review proposals (work folder, outside the repo); paper scoping (`paper/scope.md`).
 
 ## Next actions
-- Use the skills; observations come from real work. The DendroGrad session continues there.
+- Use the skills; observations come from real work. Other projects upgrade to project-foundations 6.7.0 in their own sessions (owner, 2026-12-08).
 - Shrink by moving, not cutting: when STATUS grows, history goes to WORKLOG and units' CHANGELOGs.
 
 ## Blockers

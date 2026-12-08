@@ -1,6 +1,7 @@
 """The `check` command: the CI gate over generated files, doc health, code headers and portability."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -28,18 +29,90 @@ from .users import guide_warnings, readme_status_warnings
 HEADER_FORMS = "# // -- % ; /* /**"
 
 
-def newer_docmap() -> str | None:
-    """The skill's DOCMAP_VERSION when the person's clone of the skills (strange-loop genome) has a newer one."""
+def _version_key(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+
+
+def installed_skills() -> list[tuple[str, str]]:
+    """(version, where) of every project-foundations copy installed on this machine: PROJECT_FOUNDATIONS_DIR (a skill folder),
+    the strange-loop genome clone, and Claude Code's installed plugins in $CLAUDE_CONFIG_DIR, ~/.claude and ~/.claude-*."""
+    found: list[tuple[str, str]] = []
+
+    def skill_dir(d: Path, where: str) -> None:
+        src = d / "scripts" / "docmap.py"
+        try:
+            if src.resolve() != LAUNCHER and (m := re.search(r'^DOCMAP_VERSION = "([\d.]+)"', src.read_text(encoding="utf-8"), re.M)):
+                found.append((m.group(1), where))
+        except OSError:
+            pass
+    if env := os.environ.get("PROJECT_FOUNDATIONS_DIR"):
+        skill_dir(Path(env).expanduser(), "PROJECT_FOUNDATIONS_DIR")
     try:
         genome = Path((Path.home() / ".config" / "strange-loop" / "genome").read_text(encoding="utf-8").strip()).expanduser()
-        src = genome / "plugins" / "project-foundations" / "skills" / "project-foundations" / "scripts" / "docmap.py"
-        if src.resolve() == LAUNCHER or os.environ.get("CI"):
-            return None
-        m = re.search(r'^DOCMAP_VERSION = "([\d.]+)"', src.read_text(encoding="utf-8"), re.M)
-        key = lambda v: tuple(int(x) for x in v.split("."))
-        return m.group(1) if m and key(m.group(1)) > key(DOCMAP_VERSION) else None
+        skill_dir(genome / "plugins" / "project-foundations" / "skills" / "project-foundations", "the skills clone")
+    except OSError:
+        pass
+    dirs = [Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser()] if os.environ.get("CLAUDE_CONFIG_DIR") else []
+    try:
+        dirs += [Path.home() / ".claude", *sorted(Path.home().glob(".claude-*"))]
+    except OSError:
+        pass
+    for d in dict.fromkeys(dirs):
+        try:
+            data = json.loads((d / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for key, entries in (data.get("plugins") or {}).items() if isinstance(data, dict) else ():
+            if key.split("@")[0] == "project-foundations":
+                for e in entries if isinstance(entries, list) else []:
+                    if isinstance(e, dict) and e.get("installPath"):
+                        skill_dir(Path(e["installPath"]) / "skills" / "project-foundations", f"Claude Code ({d.name})")
+    return found
+
+
+def project_foundations_version() -> str:
+    """The project's foundations version: [tool.docmap.foundations] version when recorded, else this copy's DOCMAP_VERSION."""
+    rec = ctx.CFG.get("foundations") or {}
+    v = rec.get("version") if isinstance(rec, dict) else None
+    return v if isinstance(v, str) and re.fullmatch(r"\d+\.\d+(\.\d+)?", v) else DOCMAP_VERSION
+
+
+def newer_docmap() -> str | None:
+    """One info line when this machine has a newer project-foundations than the project uses (never in CI, never a warning)."""
+    if os.environ.get("CI"):
+        return None
+    try:
+        mine = project_foundations_version()
+        newer = [(v, w) for v, w in installed_skills() if _version_key(v) > _version_key(mine)]
     except (OSError, ValueError):
         return None
+    if not newer:
+        return None
+    v, where = max(newer, key=lambda x: _version_key(x[0]))
+    return (f"info: this project uses project-foundations {mine}; the project-foundations skill has {v} on this machine ({where}). "
+            "Tell the person once; upgrade only when they ask (\"upgrade project foundations\"). "
+            "What changed, and what is optional: the skill's references/changes.md")
+
+
+# Every warning has a class, read from its text so the modules that raise them stay simple (references/docmap-config.md):
+#   fix:    mechanical or structural; any agent fixes it now, whoever caused it (with fix_as_errors, an error)
+#   review: needs re-checking against the code or is time-based; never re-date or rotate without doing the check
+#   owner:  needs the person's decision; list it under STATUS's "Waiting for the owner"
+REVIEW = re.compile(r"no Status line in its first lines|Status current without a verified date|last verified \d+ days ago"
+                    r"|, superseded by .+; update the claim|Works row\(s\) last verified|was expected to end"
+                    r"|last changed \d+ commits ago|changed by \d+ lines since|has entries from earlier months")
+OWNER = re.compile(r"proposal open for \d+ days|agents read it whole every time|files agents read whole at session start"
+                   r"|AGENTS\.md is over \d+ lines|public export would leak|provenance; set results_provenance_since")
+NOT_PROMOTED = re.compile(r" is missing; create it from | lacks .+ \(see |retired docs in live folders|which is merged into")
+
+
+def warning_class(msg: str) -> str:
+    return "review" if REVIEW.search(msg) else "owner" if OWNER.search(msg) else "fix"
+
+
+GROUPS = {"owner": "for the owner (a decision; list it once under STATUS's Waiting for the owner):",   # printed in this order
+          "review": "review (re-check against the code before changing; never re-date or rotate without the check):",
+          "fix": "fix now (mechanical; any agent, whoever caused it; a separate commit when it is not from your change):"}
 
 
 def _status_works_missing(ln: str, files_set: set[str], basenames: set[str], mods: dict, pkg_tops: set[str]) -> list[str]:
@@ -271,9 +344,6 @@ def cmd_check(args):
             for target, _name, line, top in m.imports:
                 if top and any(target == b or target.startswith(b + ".") for b in rule["imports"]):
                     errors.append(f"{m.path}:{line}: imports {target} ({rule.get('reason', 'forbidden by [tool.docmap].forbid')})")
-    if newer := newer_docmap():
-        warn(0, f"tools/docmap.py is {DOCMAP_VERSION}; the project-foundations skill has {newer}: "
-                        "follow its Upgrade procedure (step 6b) to bring this project up to date")
     if ctx.UNKNOWN_KEYS:
         warn(0, f"unknown config key(s) {', '.join(ctx.UNKNOWN_KEYS)} (a typo? or a key from a newer docmap); known keys: DEFAULTS in docmap.py "
                 "or references/docmap-config.md")
@@ -346,13 +416,27 @@ def cmd_check(args):
             errors.append(f"{msg}; idle {idle:.0f} day(s), over worktree_stale_days = {ctx.CFG['worktree_stale_days']}")
         else:
             warn(2, msg)
-    for line in diff_hints(base) if base else []:   # info only: not counted, never changes the exit code
+    if notice := newer_docmap():   # info only: not counted, never changes the exit code
+        print(notice)
+    for line in diff_hints(base) if base else []:
         print(line)
+    by_class: dict[str, list[str]] = {c: [] for c in GROUPS}
     for _rank, w in sorted(warnings, key=lambda x: x[0]):
-        print(f"warning: {w}")
+        cls = warning_class(w)
+        if cls == "fix" and ctx.CFG["fix_as_errors"] and not NOT_PROMOTED.search(w):
+            errors.append(f"{w} (fix_as_errors)")
+        else:
+            by_class[cls].append(w)
+    for cls, ws in by_class.items():
+        if ws:
+            print(f"-- {GROUPS[cls]}")
+            for w in ws:
+                print(f"warning: {w}")
     for e in errors:
         print(f"error: {e}")
-    print(f"docmap check: {len(errors)} error(s), {len(warnings)} warning(s)")
+    n = sum(map(len, by_class.values()))
+    split = ", ".join(f"{len(ws)} {'for the owner' if c == 'owner' else 'to ' + c}" for c, ws in by_class.items() if ws)
+    print(f"docmap check: {len(errors)} error(s), {n} warning(s)" + (f" ({split})" if n else ""))
     sys.exit(1 if errors else 0)
 
 
