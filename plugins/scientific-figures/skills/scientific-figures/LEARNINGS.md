@@ -6,6 +6,7 @@ Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen 
 
 ## Open
 - O15 2026-12-05 [friction] plot.raster/ax.vlines: each spike exported as its own <path> (20-trial raster = 337 kB); one NaN-separated ax.plot line gave 74 kB. raster() and spike_train() should draw one path per figure (claude-code, 76901 Lecture 7 study guide)
+- O16 2026-12-09 [missing] lib: no cyclic (phase) colour map that stays visible on white; had to build a CIELAB one by hand for afferent phase on morphologies; also P.nolint on a text does not exempt a LineCollection crossing it (claude-code, DendroGrad)
 
 ## Resolved
 - O14 2026-11-20 [friction] toy decoding figures: a model calibrated to the paper's noise ceiling gave ~100% identification, so the curve taught nothing; check the figure's message against the toy's numbers before accepting, and lower signal SD for that figure only (claude-code, 76901 Lecture 6 identification figure) → 7.5.2
