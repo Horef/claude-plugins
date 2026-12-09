@@ -6,6 +6,7 @@ Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen 
 
 ## Open
 - O66 2026-12-09 [misled] docmap tests-for --paths: lists helper modules under tests/ that are not test files (golden_harness.py, *_worker.py, real_task_side.py); passed to pytest they are collected and error (2 per xdist worker, 8 errors at -n 4), which looks like a failing change. Would help: --paths emits only files pytest would collect (test_*.py / *_test.py, or the project's python_files), helpers listed separately. (DendroGrad)
+- O67 2026-12-09 [failure] docmap.py worktrees --remove deleted a merged helper worktree together with its git-ignored outputs/ (2.5 h of run outputs), since ignored files do not block git worktree remove. Wanted: --remove lists ignored files under the output dirs and refuses unless --force (or moves them to the main checkout); helper rule: long-run outputs go to the main checkout. (DendroGrad)
 
 ## Resolved
 - O65 2026-12-08 [misled] testing.md section 5 / CI parity: I imitated CI for a stdlib-runner repo by swapping HOME for an empty folder on macOS; any GUI app or keychain call (Chrome, security find-generic-password) then raised dialogs on the owner's screen. Would help: say that on a Mac an empty HOME is not CI's conditions; reproduce CI in a Linux container (docker run with the workflow's steps) and keep the conftest blocker for package differences (claude-plugins) → 6.7.1
