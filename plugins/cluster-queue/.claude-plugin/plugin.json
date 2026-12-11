@@ -1,0 +1,6 @@
+{
+  "name": "cluster-queue",
+  "version": "0.1.0",
+  "description": "Run Slurm jobs on the ELSC lab cluster with the clusterq command-line tool (installed from github.com/Horef/clusterq, not bundled here): submit a command or an array, chain runs on each other's success, watch in the background, read counts of done and failed tasks, retry with corrected resources. Use when submitting, checking, retrying, chaining or watching Slurm jobs on the ELSC cluster.",
+  "license": "MIT"
+}

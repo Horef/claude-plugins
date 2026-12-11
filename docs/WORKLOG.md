@@ -2,6 +2,13 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-11 - cluster-queue as a pointer to the clusterq repository
+
+Owner (via the lead): clusterq became its own repository (Horef/clusterq), independent of Claude and of any project; this repository keeps only a thin skill.
+- New plugin cluster-queue 0.1.0 (`loop.py new`): SKILL.md says when to use clusterq on ELSC, how to install it, the commands agents use most, and points to `clusterq --help` and the README. No tool code, no design doc, no fake Slurm here; they live in the clusterq repository. Judged cases written (array with a health check, missing tool, failed chain stage, triggers), not run blind.
+- Replaces the unmerged skill that carried the code on branch `feature/cluster-queue` (closed by the lead).
+Commands: `loop.py check --base origin/main` 0/0, `docmap.py update` and `check` 0/0.
+
 ## 2026-12-08 - CI's steps in a container; Copilot helpers unpolled
 
 Owner: Docker may be used for CI's conditions (quit it afterwards); and Copilot helpers send an hc blocked note, so they need no continuous monitoring.

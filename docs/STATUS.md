@@ -1,11 +1,12 @@
 # Status
-Updated 2026-12-08. Snapshot only - overwrite each session; history is in `docs/WORKLOG.md`, per-version detail in each unit's `CHANGELOG.md`.
+Updated 2026-12-11. Snapshot only - overwrite each session; history is in `docs/WORKLOG.md`, per-version detail in each unit's `CHANGELOG.md`.
 
 One row per unit: version (from `plugin.json`), the latest verification only, what is still unverified, open observations (`loop.py status`, 2026-12-06). Judged cases (`evals/cases.md`) have never been graded blind in any unit; that is not repeated per row.
 
 ## Units
 | Unit | Version | Last verified | Still unverified | Open obs |
 |---|---|---|---|---|
+| cluster-queue | 0.1.0 | 2026-12-11: `loop.py check` 0/0 (thin pointer to the clusterq repository; no code here) | judged cases not run; the tool itself is tested in Horef/clusterq (22 offline cases; one short ELSC run) | 0 |
 | course-lecture-notes | 1.10.0 | 2026-12-01: eval exit 0 | - | 1 |
 | gemini-consult | 0.2.0 | 2026-12-06: eval exit 0 (56 cases); live api (free key, gemini-4-hydrogen) and a messenger round trip | web backend never run on the live site (owner declined); paid key never called | 1 (O1: evals opened a visible Chrome under an imitated CI) |
 | gui-design | 0.6.3 | 2026-12-08: eval pass (headless Chrome never asks the OS keychain) | mod panes cannot be seen by the agent | 2 |
@@ -27,7 +28,7 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 |---|---|
 | Checks | `loop.py check --base origin/main` 0/0 and `docmap.py check` 0 errors, 0 warnings (2026-12-08; was 18 warnings) |
 | CI | steps in `.github/ci.sh` (check.yml calls its stages); `bash .github/ci.sh --container` reproduces them in a Linux container: all stages passed on 2026-12-08, as on GitHub (model-router not run in both) |
-| Marketplace | 15 plugins, all adopted; installed in the personal, uni and home accounts |
+| Marketplace | 16 plugins, all adopted; installed in the personal, uni and home accounts |
 | Guide site (D13) | https://horef.github.io/claude-plugins/ from `site/`; owner guide for project-foundations at `project-foundations.html` |
 | Reading budget | session start ~8.5k tokens (`docmap.py stats`, 2026-12-08: the code conventions added ~0.8k), under the 12k budget |
 
