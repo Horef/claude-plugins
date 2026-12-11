@@ -94,6 +94,12 @@
       "source": "./plugins/gemini-consult",
       "description": "Ask a Gemini model for a consult (second opinion, review, explanation, research question) from the terminal with gconsult: one brief plus files in, one markdown answer out. Three backends: messenger (the default: packs prompt and files for a human to carry to any web model and bring the reply back), api (Gemini API key, free or paid) and web (your logged-in gemini.google.com in a dedicated Chrome profile, opt-in, uses the Gemini app quota). Use when asked for a Gemini opinion or consult, when a router or herdr step goes to the second tier, or to hand a question to a web chat model through the person.",
       "category": "general"
+    },
+    {
+      "name": "cluster-queue",
+      "source": "./plugins/cluster-queue",
+      "description": "Run Slurm jobs on the ELSC lab cluster with the clusterq command-line tool (installed from github.com/Horef/clusterq, not bundled here): submit a command or an array, chain runs on each other's success, watch in the background, read counts of done and failed tasks, retry with corrected resources. Use when submitting, checking, retrying, chaining or watching Slurm jobs on the ELSC cluster.",
+      "category": "general"
     }
   ]
 }
