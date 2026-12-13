@@ -252,7 +252,8 @@ CMAP_PERCEPTUAL = "viridis"
 # first. Matplotlib's cyclic maps (twilight, hsv) pass through near-white or near-saturated yellow, which
 # vanishes on a white page; this one keeps every colour dark enough to read on white.
 CMAP_CYCLIC = "sf_phase"
-CYCLIC_MIN_CONTRAST = 3.0   # WCAG 2.1 success criterion 1.4.11 (non-text contrast): graphics against their background
+CYCLIC_MIN_CONTRAST = 2.0   # owner's choice (2026-12-13, comparison of 3.0 / 2.0 / 1.5): 2.0 keeps thin lines readable on white
+                            # with much more colour than WCAG 1.4.11's 3.0 (which constant chroma makes muted); pass 3.0 or 4.5 for stricter uses
 CYCLIC_L_SWING = 0.20       # OKLab L range along the loop; DeltaL = 0.2 is a clear step in the grayscale copy
 CYCLIC_HUE0 = 0.0           # OKLab hue (degrees) at position 0
 CYCLIC_LIGHT_HUE = 110.0    # OKLab hue of yellow: the hue the sRGB gamut lets be lightest (and blue, 290 deg, darkest)
