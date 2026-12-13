@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 2.10.0 (2026-12-13)
+- adoption step 1 asks the owner about a file it cannot place; size exception kept (O34)
+
 ## 2.9.2 (2026-12-13)
 - check --base also audits uncommitted work against 'graders and the graded don't change together': staged changes are checked as the next commit (error), the whole uncommitted tree as a warning, so the pre-commit run catches a case edited with the code it grades (O33) (O33)
 
