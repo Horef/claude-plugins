@@ -2,6 +2,14 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-13 - project-foundations 6.8.0: the three open lessons
+
+Owner: act on project-foundations' open lessons.
+- O66: `tests-for` counts only files pytest collects (the project's `python_files` from pytest.ini, pyproject.toml, tox.ini or setup.cfg in pytest's order, else its default); helpers reached under tests/ get a line of their own and never appear in `--paths`.
+- O67: `worktrees --remove` keeps a merged worktree holding git-ignored files other than tool caches (`worktree_disposable`), listing them with sizes; `--remove --force` deletes them. Template: long-run outputs go to the main checkout.
+- O68: decision entries carry **Decided by**; `check` (for the owner) warns about entries without one where git log shows more than one person, leaving out bots and shared noreply addresses (agents commit as `Claude <noreply@anthropic.com>`). Here: 2 people (owner, his father), so `decided_by_since = "2026-12-13"` and this repo's foundations record moved to 6.8.0.
+Commands: project-foundations `evals/run.py` 0 failures (3 new cases); `loop.py check` 0/0; `docmap.py update`, `check` 0/0.
+
 ## 2026-12-11 - cluster-queue as a pointer to the clusterq repository
 
 Owner (via the lead): clusterq became its own repository (Horef/clusterq), independent of Claude and of any project; this repository keeps only a thin skill.

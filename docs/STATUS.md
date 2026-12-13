@@ -1,5 +1,5 @@
 # Status
-Updated 2026-12-11. Snapshot only - overwrite each session; history is in `docs/WORKLOG.md`, per-version detail in each unit's `CHANGELOG.md`.
+Updated 2026-12-13. Snapshot only - overwrite each session; history is in `docs/WORKLOG.md`, per-version detail in each unit's `CHANGELOG.md`.
 
 One row per unit: version (from `plugin.json`), the latest verification only, what is still unverified, open observations (`loop.py status`, 2026-12-06). Judged cases (`evals/cases.md`) have never been graded blind in any unit; that is not repeated per row.
 
@@ -16,7 +16,7 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 | model-router | 0.48.0 | 2026-12-01: `claude plugin test` 250 pass, eval exit 0 | live: two accounts syncing settings, a real cluster job check and wake turn, the pane on phone and desktop app, rules after a real compaction on Team | 1 |
 | model-routing | 0.4.0 | 2026-12-01: eval exit 0 | tier table and rerun ladder drifted from `tiers.ts` (audit items 14, 16) | 0 |
 | paper-premark | 1.5.1 | 2026-11-15: eval exit 0 | `validate_marks.py` on a real DEVONthink extract; reading notes O2, O5 unconfirmed by use | 1 |
-| project-foundations | 6.7.1 | 2026-12-08: evals 0 failures (warning groups, fix_as_errors, notice via installed_plugins.json, changes.md covers every release); design reviewed by Gemini 4 Neon | the notice and the four-part upgrade report in a real upgrade (the father's desktop app); not on a real Windows machine; Node ports at 5.10.0 | 0 |
+| project-foundations | 6.8.0 | 2026-12-13: evals 0 failures (O66 tests-for collected files only, O67 worktrees --remove keeps ignored outputs, O68 Decided by check; 3 new cases) | the notice and the four-part upgrade report in a real upgrade (the father's desktop app); not on a real Windows machine; Node ports at 5.10.0 | 0 |
 | research-assistant | 0.7.0 | 2026-12-08: eval pass; open decisions get a line in STATUS's Waiting for the owner (judged case) | runner notes from 2026-11-14 (`ra.py status` hand-over with an unfilled audit, `## 60.` headings, `gate` writes without confirm) | 0 |
 | research-writing | 0.11.0 | 2026-11-17: eval exit 0; tried on a pilot copy | 0.11.0 on the real pilot; reword tasks on a light model | 3 |
 | scientific-figures | 7.5.2 | 2026-12-01: eval NOT RUN here (no matplotlib); CI runs it with MorphIO | a local venv run on the Mac | 1 |
@@ -26,7 +26,7 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 ## Genome-wide
 | What | State |
 |---|---|
-| Checks | `loop.py check --base origin/main` 0/0 and `docmap.py check` 0 errors, 0 warnings (2026-12-08; was 18 warnings) |
+| Checks | `loop.py check --base origin/main` 0/0 and `docmap.py check` 0 errors, 0 warnings (2026-12-13; decisions from 2026-12-13 name who decided) |
 | CI | steps in `.github/ci.sh` (check.yml calls its stages); `bash .github/ci.sh --container` reproduces them in a Linux container: all stages passed on 2026-12-08, as on GitHub (model-router not run in both) |
 | Marketplace | 16 plugins, all adopted; installed in the personal, uni and home accounts |
 | Guide site (D13) | https://horef.github.io/claude-plugins/ from `site/`; owner guide for project-foundations at `project-foundations.html` |
