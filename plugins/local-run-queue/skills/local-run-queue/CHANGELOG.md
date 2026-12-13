@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.4.1 (2026-12-13)
+- a lone job over the kill line fails at once, not retried (owner)
+
 ## 0.4.0 (2026-12-13)
 - Torlio first where present (references/torlio.md); runq: kill line stops a lone job (requeue once with its peak, then failed), add --may-exceed, add --replace, add wakes the driver; evals poll instead of sleeping (O3, O4, O5)
 
