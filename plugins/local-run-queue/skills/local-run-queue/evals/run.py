@@ -32,6 +32,13 @@ def hold(mb):
 if "--child" in args:
     cm = args[args.index("--child") + 1]
     subprocess.Popen([sys.executable, __file__, cm, str(secs)])
+if "--lean-after" in args:   # first attempt holds mb, later ones (the marker exists) only 20 MB
+    import os
+    m = args[args.index("--lean-after") + 1]
+    if os.path.exists(m):
+        mb = 20
+    else:
+        open(m, "w").write("1")
 b = hold(mb)
 if "--gate" in args:   # hold until the test creates this file, at most secs (a stuck test must not hang the job)
     import os
@@ -85,6 +92,14 @@ class Q:
                 args += [f"--{k.replace('_', '-')}", x]
         r = runq(*args)
         assert r.returncode == 0, r.stderr
+
+    def raw_add(self, name, mb=5, secs=0.2, *flags, extra="", **kw):
+        """`add` without asserting success: returns the CompletedProcess (for refusals and messages)."""
+        cmd = f"{PY} {self.worker} {mb} {secs} {extra}"
+        args = ["add", self.dir, "--name", name, "--cmd", cmd, "--cwd", self.work, *flags]
+        for k, v in kw.items():
+            args += [f"--{k.replace('_', '-')}", v]
+        return runq(*args)
 
     def run(self, timeout=60):
         r = runq("run", self.dir, "--sample-s", 0.3, timeout=timeout)
@@ -387,9 +402,120 @@ def test_unsampled_job_keeps_estimate(tmp):
     assert idx(L, "END b") < idx(L, "START c"), "unsampled job dropped estimate to 0 and ran b, c together:\n" + "\n".join(L)
 
 
+def test_lone_job_above_kill_is_stopped(tmp):
+    """O5: the kill line applies to a single job: stopped, requeued once with its peak as estimate, then failed."""
+    q = Q(tmp, "oversize", budget=0.5, kill=0.12)
+    q.add("small", 5, 0.3, prio=1)
+    q.add("big", 200, 30, est_gb=0.05, prio=2)  # holds ~0.2 GB, declared 0.05; would run 30 s if never stopped
+    q.add("child", 5, 0.2, after="big")
+    t0 = time.time()
+    L = q.run(timeout=40)
+    assert time.time() - t0 < 25, "the lone job was not stopped"
+    assert count(L, "OVERSIZE big") == 1 and "STOPPED and requeued" in L[idx(L, "OVERSIZE big")], "\n".join(L)
+    assert count(L, "START big") == 2, "one requeue, then failed: " + "\n".join(L)
+    s = q.state()["jobs"]
+    assert s["big"]["status"] == "failed" and s["big"]["floor_gb"] > 0.12 and s["big"]["pid"] is None, s["big"]
+    assert s["small"]["status"] == "done" and s["child"]["status"] == "blocked", s
+    fail = L[idx(L, "FAILED big")]
+    assert "may_exceed" in fail and "kill_gb" in fail and "cannot fit" in fail, fail  # actionable
+    out = runq("status", q.dir).stdout
+    assert "!! big: FAILED" in out, out
+    plan = runq("plan", q.dir).stdout  # the requeue estimate is the measured peak, not the declared 0.05
+    assert "est  0.05" not in plan.replace("0.05 GB", "0.05"), plan
+
+
+def test_lone_job_second_chance(tmp):
+    """O5: above the line once, within it the second time: requeued, then runs to the end with its measured estimate."""
+    q = Q(tmp, "second", budget=0.5, kill=0.12)
+    q.add("big", 200, 1.0, f"--lean-after {q.work}/marker", est_gb=0.05)
+    L = q.run(timeout=40)
+    assert count(L, "OVERSIZE big") == 1 and count(L, "START big") == 2 and count(L, "FAILED big") == 0, "\n".join(L)
+    j = q.state()["jobs"]["big"]
+    assert j["status"] == "done" and j["attempt"] == 2 and j["floor_gb"] > 0.12 and j["fails"] == 0, j
+    assert "est" in L[idx(L, "START big attempt 2")] and "est 0.05" not in L[idx(L, "START big attempt 2")]
+
+
+def test_may_exceed_opt_out(tmp):
+    """O5: a job marked may_exceed is not stopped alone, and is not the victim when others run."""
+    # the flag is shown in status; the job may run above the line
+    q2 = Q(tmp, "mayex2", budget=0.5, kill=0.12)
+    assert q2.raw_add("big", 200, 1.0, "--may-exceed", est_gb=0.25).returncode == 0
+    L = q2.run(timeout=40)
+    assert count(L, "OVERSIZE") == 0 and count(L, "FAILED") == 0 and count(L, "START big") == 1, "\n".join(L)
+    assert "[may-exceed]" in runq("status", q2.dir).stdout
+    assert "allowed: it has may_exceed" in "\n".join(L) and q2.state()["jobs"]["big"]["status"] == "done"
+    # two jobs over the line: the older, ordinary one is the victim, the newer may_exceed job is not
+    q3 = Q(tmp, "mayex3", budget=5.0, kill=0.15)
+    q3.add("a", 100, 4.0, prio=1)
+    assert q3.raw_add("b", 100, 2.0, "--may-exceed", prio=2).returncode == 0
+    L = q3.run()
+    assert count(L, "KILL a") == 1 and count(L, "KILL b") == 0, "\n".join(L)
+    assert all(q3.state()["jobs"][n]["status"] == "done" for n in "ab")
+
+
+def test_add_replace(tmp):
+    """O4: add refuses an existing name and says how; --replace rewrites a pending job only."""
+    q = Q(tmp, "replace", budget=5.0, maxpar=1)
+    q.add("a", 5, 0.2)
+    q.add("b", 5, 0.2, after="a")
+    r = q.raw_add("b", 5, 0.2)
+    assert r.returncode == 1 and "--replace" in r.stderr, (r.returncode, r.stderr)
+    r = q.raw_add("b", 5, 0.2, "--replace", prio=7)
+    assert r.returncode == 0 and "replaced" in r.stdout, (r.stdout, r.stderr)
+    assert not json.loads((q.dir / "jobs" / "b.json").read_text())["after"] and \
+        json.loads((q.dir / "jobs" / "b.json").read_text())["prio"] == 7
+    assert q.raw_add("new", 5, 0.2, "--replace").returncode == 0  # nothing to replace: just adds
+    # running: refused
+    gate = tmp / "replace.gate"
+    q.add("held", 5, 15, f"--gate {gate}", prio=0)
+    p = q.popen()
+    q.wait_for(lambda: "START held" in "\n".join(q.lines()))
+    r = q.raw_add("held", 5, 0.2, "--replace")
+    gate.write_text("go")
+    p.wait(timeout=30)
+    assert r.returncode == 1 and "is running" in r.stderr, (r.returncode, r.stderr)
+    # done: refused
+    r = q.raw_add("a", 5, 0.2, "--replace")
+    assert r.returncode == 1 and "is done" in r.stderr, (r.returncode, r.stderr)
+
+
+def test_add_wakes_driver(tmp):
+    """O4: a job added after the driver left is started, or the reminder says how; stop/pause/--no-start are respected."""
+    q = Q(tmp, "wake", budget=5.0)
+    # never started: nothing starts, the reminder names the command
+    r = q.raw_add("a", 5, 0.2)
+    assert r.returncode == 0 and "never started" in r.stderr and "start" in r.stderr and "driver: not running" in \
+        runq("status", q.dir).stdout, (r.stdout, r.stderr)
+    q.run()  # the queue has now been started once and the driver has left
+    assert runq("set", q.dir, "sample_s=0.3").returncode == 0
+    # --no-start and stop: reminder only
+    r = q.raw_add("n1", 5, 0.2, "--no-start")
+    assert "--no-start" in r.stderr and not (q.dir / "driver.pid").exists(), r.stderr
+    runq("set", q.dir, "stop=true")
+    r = q.raw_add("n2", 5, 0.2)
+    assert "stop" in r.stderr and not (q.dir / "driver.pid").exists(), r.stderr
+    runq("set", q.dir, "stop=null")
+    # a started queue with no driver: add starts one, and the job runs to the end
+    r = q.raw_add("late", 5, 0.2)
+    assert r.returncode == 0 and "started it" in r.stderr, (r.stdout, r.stderr)
+    r = runq("wait", q.dir, "--timeout", 60)
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+    assert all(q.state()["jobs"][n]["status"] == "done" for n in ("a", "n1", "n2", "late"))
+    # a driver alive: add does not start a second one
+    q.add("slow", 5, 15, f"--gate {tmp / 'wake.gate'}")
+    runq("start", q.dir)
+    q.wait_for(lambda: "START slow" in "\n".join(q.lines()))
+    r = q.raw_add("more", 5, 0.2)
+    (tmp / "wake.gate").write_text("go")
+    assert r.returncode == 0 and "started it" not in r.stderr and "!!" not in r.stderr, r.stderr
+    assert runq("wait", q.dir, "--timeout", 60).returncode == 0
+
+
 TESTS = [test_tree_measurement, test_admission_budget, test_est_override_and_peak, test_kill_requeue,
          test_after_and_blocked, test_restart_skips_done, test_dynamic_job, test_stop_and_pause, test_status_plan,
-         test_start_detaches, test_wait, test_unsampled_job_keeps_estimate]
+         test_start_detaches, test_wait, test_unsampled_job_keeps_estimate,
+         test_lone_job_above_kill_is_stopped, test_lone_job_second_chance, test_may_exceed_opt_out, test_add_replace,
+         test_add_wakes_driver]
 
 
 def main() -> int:
