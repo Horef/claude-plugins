@@ -5,6 +5,7 @@ One line each: `- O<n> <date> [<kind>] <section>: <what happened, what would hav
 Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen N times; ` → <version>` = resolved there.
 
 ## Open
+- O69 2026-12-13 [friction] decided_by_warnings (6.8.0) reads only the index whose ids regex matches the literal 'D1'; in repos whose decision ids are A<n>, M<n> or TS<n> the check is silently off even where several people commit (3 of 6 Node-port repos). Matching the index by file (DECISIONS) or a configured key would cover them. Also: the Node port has no tests-for (python-graph unsupported), so the evals' tests-for cases cannot run against it; a JS/TS rule (vitest include / *.test.*) was added in the port. (rights_authority)
 
 ## Resolved
 - O68 2026-12-13 [missing] templates/decisions.md: templates/decisions.md: a decision entry records date and status but not WHO decided. In a two-person repo (benefits app: the PM commits to main, Sergiy works through MRs) entries say 'the user' for both; D65 (removing the engines tab) was read as Sergiy's decision when the PM made it (git log showed guyl.warint as committer). Would have helped: a required 'decided by <name/role>' in the heading or a '- **Decided by:**' line, a docmap check that flags entries without it in repos with more than one committer, and AGENTS.md wording that 'the user' is ambiguous in shared repos. (benefits) → 6.8.0
