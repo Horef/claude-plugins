@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.11.1 (2026-12-13)
+- check reads '% acronyms-ok: A, B' with commas or spaces; evals call wr.py in-process (71 s to 54 s), one end-to-end subprocess sequence kept (O39, O40)
+
 ## 0.11.0 (2026-11-17)
 - numbers skips set labels, counts ambiguous digits instead of listing them, scans every ledger paragraph and honours Accepted; reword counts quantity words only near the change, hands over the clause of a long sentence, fills ledger rows, flags singular/plural; \valw[none] and \valp; upgrade adds next to \val (O31, O32, O33, O34, O35, O36, O37)
 
