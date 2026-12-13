@@ -1,6 +1,6 @@
 {
   "name": "session-handoff",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Lets the model move a chat into a fresh session by itself near the end of its context: it writes a detailed brief for its successor and calls the handoff tool (you approve it in the usual tool prompt, or let it decide with /handoff auto on); when the turn ends the mod opens a new session, submits the brief as its first prompt, and gives the new session a previous_session tool to search the old transcript. Terminal only.",
   "license": "MIT",
   "types": "./types/index.d.ts"

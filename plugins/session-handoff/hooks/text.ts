@@ -111,7 +111,7 @@ export const openingPrompt = (h: Handoff) => [
   h.brief,
   '--- end of brief ---',
   '',
-  `previous_session reads the old chat (query: "words" to search, or no arguments for its last rows); its transcript file is ${h.transcript || '(none kept)'}. Begin by saying in a line where you are picking up, then go on with the next step.`,
+  `previous_session reads the old chat (query: "words" to search, or no arguments for its last rows); its transcript file is ${h.transcript || '(none kept)'}. Begin your reply with one line the person cannot miss, for example "Fresh session, handed off from ${h.from.slice(0, 8)} (/resume ${h.from} goes back); picking up at …", then go on with the next step.`,
 ].join('\n')
 
 /** The notice in the old chat when the call is accepted. Its first line is what the terminal shows dim. */

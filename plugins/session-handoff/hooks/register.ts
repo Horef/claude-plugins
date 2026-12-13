@@ -327,10 +327,10 @@ async function runCommand($: $, args: string) {
   const list = await loadAll($)
   switch (sub.toLowerCase()) {
     case '': {
-      if (helper) return `${MOD}: this is a helper chat (MODEL_ROUTER_HELPER is set); helper chats never hand off.`
-      if (!(await inTerminal($))) return `${MOD}: Claude Code switches sessions only in the terminal; this chat is not in one.`
+      if (helper) return `this is a helper chat (MODEL_ROUTER_HELPER is set); helper chats never hand off.`
+      if (!(await inTerminal($))) return `Claude Code switches sessions only in the terminal; this chat is not in one.`
       const pending = ownIn(list, sid, ['pending', 'held'])
-      if (pending) return `${MOD}: a hand-off is already ${pending.state} here. /handoff resume switches now; /handoff cancel drops it.`
+      if (pending) return `a hand-off is already ${pending.state} here. /handoff resume switches now; /handoff cancel drops it.`
       // With the person's consent from their typed command the call resolves as soon as the prompt is queued.
       try {
         await $.prompt.submit({
@@ -338,67 +338,67 @@ async function runCommand($: $, args: string) {
           consent: 'Typed /handoff',
         })
       } catch (err) {
-        return `${MOD}: could not ask the model (${err instanceof Error ? err.message : String(err)}). Ask it yourself: "hand this chat off to a fresh session now".`
+        return `could not ask the model (${err instanceof Error ? err.message : String(err)}). Ask it yourself: "hand this chat off to a fresh session now".`
       }
-      return `${MOD}: asked the model to write its brief and call the hand-off tool.`
+      return `asked the model to write its brief and call the hand-off tool.`
     }
     case 'status': return status($, sid, list)
     case 'last': {
       const n = arg ? Number(arg) : undefined
-      if (n !== undefined && !(Number.isInteger(n) && n >= 1)) return `${MOD}: /handoff last takes a number from /handoff list, e.g. /handoff last 2.`
+      if (n !== undefined && !(Number.isInteger(n) && n >= 1)) return `/handoff last takes a number from /handoff list, e.g. /handoff last 2.`
       const pick = n !== undefined
         ? [...list].reverse()[n - 1]
         : [...list].reverse().find(h => h.from === sid || h.to === sid) ?? [...list].reverse()[0]
-      if (!pick) return `${MOD}: no brief kept${n !== undefined ? ` at number ${n}` : ''}.`
+      if (!pick) return `no brief kept${n !== undefined ? ` at number ${n}` : ''}.`
       return `${describe(pick)}\n\n${pick.brief}`
     }
     case 'list': {
-      if (list.length === 0) return `${MOD}: no briefs kept yet.`
+      if (list.length === 0) return `no briefs kept yet.`
       return [...list].reverse().map((h, i) => `${i + 1}. ${describe(h)}`).join('\n')
     }
     case 'resume': {
       const unsent = [...list].reverse().find(h => h.to === sid && h.state === 'unsent')
       if (unsent) {
         const isSent = await sendOpening($, unsent, 'Typed /handoff resume')
-        return isSent ? `${MOD}: sent the brief from ${unsent.from}.` : `${MOD}: the brief could not be sent: ${unsent.reason}.`
+        return isSent ? `sent the brief from ${unsent.from}.` : `the brief could not be sent: ${unsent.reason}.`
       }
       const h = ownIn(list, sid, ['pending', 'held', 'refused'])
-      if (!h) return `${MOD}: nothing to resume in this chat.`
-      if (!(await inTerminal($))) return `${MOD}: Claude Code switches sessions only in the terminal; /handoff last shows the brief to paste into a new chat.`
+      if (!h) return `nothing to resume in this chat.`
+      if (!(await inTerminal($))) return `Claude Code switches sessions only in the terminal; /handoff last shows the brief to paste into a new chat.`
       await change($, h.id, { state: 'pending', reason: undefined })
       due.add(h.id)
       toldWaiting.delete(h.id)
       schedule($)
-      return `${MOD}: switching to a fresh session as soon as this one is idle.`
+      return `switching to a fresh session as soon as this one is idle.`
     }
     case 'cancel': {
       const h = ownIn(list, sid, ['pending', 'held', 'refused'])
-      if (!h) return `${MOD}: no hand-off pending in this chat.`
+      if (!h) return `no hand-off pending in this chat.`
       due.delete(h.id)
       await change($, h.id, { state: 'cancelled', reason: 'cancelled by the person' })
       await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: `${MOD}: the person cancelled the hand-off; this chat goes on here.` }] } })
-      return `${MOD}: cancelled; this chat stays. /handoff last still shows the brief.`
+      return `cancelled; this chat stays. /handoff last still shows the brief.`
     }
     case 'auto': {
-      if (arg !== 'on' && arg !== 'off') return `${MOD}: auto mode is ${(await isAuto($)) ? 'on' : 'off'}. /handoff auto on | off.`
+      if (arg !== 'on' && arg !== 'off') return `auto mode is ${(await isAuto($)) ? 'on' : 'off'}. /handoff auto on | off.`
       await $.store.set('auto', arg === 'on')
       await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: arg === 'on'
         ? `${MOD}: the person switched on auto mode: a handoff call now runs without a permission prompt (whatever the tool description says).`
         : `${MOD}: the person switched off auto mode: each handoff call now asks for their approval (whatever the tool description says).` }] } })
       return arg === 'on'
-        ? `${MOD}: auto mode on. The model may hand off without asking you; a rule of yours that asks or denies still holds. /handoff auto off to ask again.`
-        : `${MOD}: auto mode off. Each hand-off asks you first.`
+        ? `auto mode on. The model may hand off without asking you; a rule of yours that asks or denies still holds. /handoff auto off to ask again.`
+        : `auto mode off. Each hand-off asks you first.`
     }
     case 'nudge': {
       const v = arg.replace(/%$/, '')
       if (v === 'off') await $.store.set('nudge', 'off')
       else if (v === 'auto') await $.store.delete('nudge')
       else if (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 99) await $.store.set('nudge', Number(v))
-      else return `${MOD}: nudge is ${await nudgeSetting($)}. /handoff nudge <1-99> | auto | off.`
-      return `${MOD}: nudge ${v === 'off' ? 'off' : v === 'auto' ? 'auto: one reminder shortly before auto-compaction' : `at ${v}%: one reminder per session when the context passes it`}.`
+      else return `nudge is ${await nudgeSetting($)}. /handoff nudge <1-99> | auto | off.`
+      return `nudge ${v === 'off' ? 'off' : v === 'auto' ? 'auto: one reminder shortly before auto-compaction' : `at ${v}%: one reminder per session when the context passes it`}.`
     }
     case 'help': return HELP
-    default: return `${MOD}: unknown "${sub}".\n${HELP}`
+    default: return `unknown "${sub}".\n${HELP}`
   }
 }
 
@@ -410,7 +410,7 @@ async function status($: $, sid: string, list: readonly Handoff[]) {
   const mine = ownIn(list, sid, ['pending', 'held', 'refused'])
   const prev = await previousOf($)
   return [
-    `${MOD}: approval ${(await isAuto($)) ? 'auto (no prompt)' : 'ask (the usual tool prompt)'}; nudge ${nudge === 'auto' ? 'auto (shortly before auto-compaction)' : nudge === 'off' ? 'off' : `at ${nudge}%`}.`,
+    `approval ${(await isAuto($)) ? 'auto (no prompt)' : 'ask (the usual tool prompt)'}; nudge ${nudge === 'auto' ? 'auto (shortly before auto-compaction)' : nudge === 'off' ? 'off' : `at ${nudge}%`}.`,
     helper ? 'This is a helper chat: it never hands off.' : (await inTerminal($)) ? 'In the terminal: hand-offs can switch here.' : 'Not in the terminal: a brief is kept, but no switch happens here.',
     mine ? `Here: a hand-off is ${mine.state}${mine.reason ? ` (${mine.reason})` : ''}. /handoff resume, /handoff cancel.` : 'Here: no hand-off pending.',
     prev ? `This chat continues ${prev.id} (${shortDate(prev.at)}); previous_session reads it, /resume ${prev.id} goes back.` : '',
