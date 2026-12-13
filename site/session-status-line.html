@@ -13,6 +13,7 @@
   <a href="index.html">Home</a>
   <a href="model-router.html">model-router</a>
   <a href="session-status-line.html" aria-current="page">status line</a>
+  <a href="session-handoff.html">hand-off</a>
   <a href="project-foundations.html">project-foundations</a>
   <a href="updating.html">Updating</a>
 </div></nav>
@@ -104,6 +105,24 @@
 </div>
 </details>
 
+<details class="card" id="usage-tool">
+<summary><span class="t">Let Claude see your limits</span><span class="d">A <code>usage</code> tool: the model reads what the line shows</span></summary>
+<div class="card-body">
+<h4>What it is</h4>
+<p>The mod gives Claude a tool called <code>usage</code> (<code>mcp__session-status-line__usage</code>). Claude calls it to see this chat's own usage (model, context, 5h and 7d limits with their resets, the ⚠ pace warning, cost, cache) and what is left in your other tools: Kiro, Copilot, Codex, Antigravity, Claude extra usage, and your other Claude accounts. Claude is told to call it before long or parallel work, before it picks a helper or another account, and when you ask about limits. You can also just ask: <em>"how much of my 7d limit is left, and which helper has room?"</em></p>
+<h4>Do you need it?</h4>
+<p>If Claude hands work to helpers (model-router, herdr-delegate) or you run several accounts, it lets Claude choose by what is actually left instead of guessing. It needs nothing from you.</p>
+<h4>What you need</h4>
+<p>Nothing beyond the mod. The readings are the ones the line already takes every five minutes, so they can be up to five minutes old; when Claude needs them current it asks for a fresh read, which re-reads only the ones older than five minutes. No token, email or account key is in what Claude sees.</p>
+<h4>Turn it on</h4>
+<p>It is on by default. In chats already open, type <code>/reload-plugins</code>.</p>
+<h4>Check it works</h4>
+<p>Ask Claude <em>"call the usage tool and tell me my 5h limit"</em>. A budget that could not be read shows up in the answer with the error and the age of its last good reading.</p>
+<h4>Turn it off</h4>
+<p><code>/status-line quotas off</code> stops the outside reads, including the fresh ones: the tool then answers with this chat's own figures only. On a Team or Enterprise account Claude Code's built-in <code>cc-plugin-sec-default</code> plugin may hide tools that mods register; if Claude says it has no such tool, that is why, and the line stays your only view.</p>
+</div>
+</details>
+
 <details class="card" id="warmer">
 <summary><span class="t">The cache warmer</span><span class="d">Keeps a waiting chat cheap to come back to</span></summary>
 <div class="card-body">
@@ -185,6 +204,7 @@
   <div><dt>A budget I expect is missing</dt><dd>A part appears only when its tool is installed and logged in. For Kiro the line says <code>Kiro log in</code> when its login has expired: run <code>kiro-cli login</code>. Check that <code>/status-line quotas</code> is on.</dd></div>
   <div><dt>Numbers are dim with a ~</dt><dd>That reading is old (over 30 minutes; other accounts, over 6 hours). Its tool could not be reached the last few times. Reconnect or log in again.</dd></div>
   <div><dt>The line is cut off or too tall</dt><dd>Try <code>/status-line rows</code> or <code>/status-line one</code>. When rows do not fit, the mod drops parts, reset times first.</dd></div>
+  <div><dt>Claude says it has no usage tool</dt><dd>Type <code>/reload-plugins</code> so the chat loads the current version. On a Team or Enterprise account the built-in <code>cc-plugin-sec-default</code> plugin may hide tools that mods register; the line is then the only view of your limits.</dd></div>
   <div><dt>The warmer switched itself off</dt><dd>It does that on an error that will not pass, or when the cache lapsed (the computer slept). It says why in the chat. Switch it on again with <code>/status-line warm</code>.</dd></div>
   <div><dt>Something else</dt><dd>Run <code>/status-line debug</code> and send the output.</dd></div>
 </dl>

@@ -2,6 +2,14 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-13 - lessons in ten units, session-handoff mod, usage tool
+
+Owner: act on every open lesson; give the model its usage data; let the model hand a chat off to a fresh session (ask or auto mode; the brief written for itself). Approved the owner-call items (paper-premark O5, model-router O18, strange-loop O31 retry).
+- Eleven workers, each in its own worktree; the account's 5h limit ran out mid-batch (paused at 81% and again at 99%, resumed after the reset in two rounds); the hand-off mod moved to a copilot-deep helper (925 AIC).
+- session-status-line 0.18.0 (`usage` tool), session-handoff 0.1.0 (new mod: `handoff`, `previous_session`, `/handoff`, auto mode through its own tool.check), herdr-delegate 0.21.0 (O46, O48-O50: `helpers.py kill`), local-run-queue 0.4.0 (O3-O5, Torlio preferred), gemini-consult 0.2.1 (O1), research-writing 0.11.1 (O39, O40), scientific-figures 7.6.0 (O15, O16), gui-design 0.6.5 (O20), paper-premark 1.6.0 (O5), model-router 0.49.0 (O18), strange-loop 2.9.2 (O33; the section 8 restructure lost its blind run again, 2 of 3, and was reverted; O34 new).
+- Reviewed by the lead: `helpers.py kill`'s protected sets and worktree scoping; the hand-off's tool.check only turns its own tool's ask into allow in auto mode on the main loop.
+Commands: each worker's unit evals through torlio (all pass; scientific-figures in a scratch venv, 3 morphio figures not run); `loop.py check --base origin/main` 0 errors (5 warnings: docstring and case-list lines of eval runners, read and harmless); `docmap.py check` 0 errors.
+
 ## 2026-12-13 - project-foundations 6.8.0: the three open lessons
 
 Owner: act on project-foundations' open lessons.

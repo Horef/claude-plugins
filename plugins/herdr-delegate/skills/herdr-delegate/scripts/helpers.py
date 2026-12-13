@@ -12,6 +12,10 @@
                                                 to you from the person or a live helper; one JSON line {reason: child|message|timeout,
                                                 children (noted: hc also sends a note)|from|working, ignored}; exit 0 for news, 1 for timeout. Use it instead of
                                                 `hc wait --children any`, which returns at once for every idle child
+  helpers.py kill <name> [--keep PID,..] [--keep-match REGEX] [--worktree DIR] [--grace SECONDS] [--dry-run]
+                                                clean-up for a helper: list its process tree (descendants, process-group mates) and any process
+                                                whose cwd is inside its worktree, `hc kill` it, TERM then KILL what is left (after the grace
+                                                period), recheck and report survivors loudly (exit 1); then run `hc rm <name>` yourself
   helpers.py usage <name>                       the helper's session usage as JSON {provider, amount, unit}; run before hc kill
   helpers.py mark <template>                    record a fresh usage mark (Claude account, Codex, agy) right before an `hc run` that was not just picked
 
@@ -49,7 +53,8 @@ Quota marks expire on their date by themselves; login marks last until `back`, o
 quota left in `agy -p /usage`, and a provider whose spend today (ledger fed by `usage`) is over its `daily_share` is skipped. `pick`
 prints the template name, or nothing and exit code 1 when none is usable (then run the step with the harness's own subagent).
 `prompt` reads each screen with `hc read` (after hc reports a helper blocked: the command it waits on and the options)
-and exits 0 when at least one is waiting on an approval, 1 when none is.
+and exits 0 when at least one is waiting on an approval, 1 when none is, 3 when a helper needs the person (a Claude folder-trust
+dialog) or hc says it is blocked and no known prompt matches (the screen is shown: read it yourself).
 Rendered templates carry a `generated-by: herdr-delegate` line; render never touches a template without it unless --force.
 """
 import datetime as dt
@@ -612,39 +617,303 @@ def usable(name, state, today, check_config=True):
 
 
 # A pending approval box: a question, then a numbered option list and the key help line.
-QUESTION = re.compile(r"Do you want to |Allow this |Do you trust ")
+QUESTION = re.compile(r"Do you want to\b|Allow this\b|Do you trust\b|Permission is checked against")  # no trailing space: a narrow screen wraps after "to"
 KEYS = re.compile(r"enter (to )?select|esc (to )?cancel", re.I)  # Copilot words the help line both ways
+OPTION = re.compile(r"^\s*[❯>]?\s*1\.\s+Yes", re.M)  # the first option of a numbered list (box characters stripped)
+# Copilot's approval of a long command shows "N more lines below · pgdn/space to view before approving" and ignores enter and
+# the digit keys until the whole command has been paged (O50).
+PAGED = re.compile(r"more lines? below[^\n]*(pgdn|page ?down|space)|(pgdn|page ?down|space)[^\n]*before approving", re.I)
+# Claude Code's folder-trust dialog (a new git worktree shows it, O46); other CLIs' trust dialogs the lead answers (CLI quirks).
+CLAUDE_TRUST = re.compile(r"Yes, I trust this folder|Is this a project you created or one you trust", re.I)
 BOX = str.maketrans("", "", "│╭╮╰╯─")
 
 
 def pending_prompt(screen):
     """The prompt's lines (command, checks, question, options) if the screen is waiting on one."""
-    lines = screen.splitlines()
-    ask = max((i for i, l in enumerate(lines) if QUESTION.search(l)), default=None)
-    if ask is None or not any(KEYS.search(l) for l in lines[ask:]):
+    lines = [l.translate(BOX) for l in screen.splitlines()]
+    asks = [i for i, l in enumerate(lines) if QUESTION.search(l)]
+    paged = [i for i, l in enumerate(lines) if PAGED.search(l)]
+    ask = max(asks, default=None)
+    if ask is None:
+        ask = max(paged, default=None)  # a paged command may not show its question yet
+    if ask is None:  # a dialog worded in a way we do not know: a numbered list that starts with Yes and has a No still is one (O48)
+        ask = max((i for i, l in enumerate(lines) if OPTION.match(l) and any(re.search(r"\bNo\b", m) for m in lines[i + 1:i + 8])), default=None)
+    if ask is None:
+        return None
+    tail = "\n".join(lines[ask:])
+    if not (any(KEYS.search(l) for l in lines[ask:]) or OPTION.search(tail) or paged):
         return None
     start = max(0, ask - 14)
     for i in range(ask, start - 1, -1):  # from the tool header (Copilot: "$ Shell ...") if near
         if lines[i].lstrip().startswith(("$ ", "Approval checks")):
             start = i
-    out = [l.translate(BOX).strip() for l in lines[start:] if not KEYS.search(l)]
+    out = [l.strip() for l in lines[start:] if not KEYS.search(l)]
     return [l for l in out if l and not set(l) <= set("▄▀ ")]
 
 
+def prompt_notes(screen, name):
+    """What the lead must do differently for this screen: lines to print after the prompt (O46, O50)."""
+    notes = []
+    if CLAUDE_TRUST.search(screen):
+        notes.append("NEEDS THE PERSON: Claude Code folder-trust dialog. Do not answer it with hc keys (a lead in auto mode is refused for it, O46): "
+                     "ask the person to answer it in the Herdr app, or kill the helper and relaunch in a folder its account already trusts.")
+    if PAGED.search(screen):
+        notes.append(f"paged: enter and the digit keys are ignored until the whole command has been shown. Run `hc keys {name} space` "
+                     f"(repeat, `hc read {name} --lines 30` between presses) until 'more lines below' is gone, judge the whole command, then answer (O50).")
+    return notes
+
+
+def hc_blocked(name):
+    """True when hc reports the terminal blocked (any reason); False when it does not or hc cannot say."""
+    r = subprocess.run(["hc", "get", name, "--json"], capture_output=True, text=True)
+    try:
+        return status_word(json.loads(r.stdout)) == "blocked"
+    except (ValueError, AttributeError):
+        return False
+
+
 def prompts(names):
-    found = False
+    """Print each helper's pending prompt. Exit 0: a known prompt is waiting; 1: none; 3: a helper needs the person (Claude trust
+    dialog) or hc says blocked and no known prompt matched (never reported as 'no prompt', O48)."""
+    found = loud = False
     for name in names:
         r = subprocess.run(["hc", "read", name], capture_output=True, text=True)
         if r.returncode != 0:
             print(f"{name}: hc read failed: {(r.stderr or r.stdout).strip()}")
             continue
         got = pending_prompt(r.stdout)
+        notes = prompt_notes(r.stdout, name)
         if got:
             found = True
             print(f"{name}: waiting on approval\n  " + "\n  ".join(got))
+        elif CLAUDE_TRUST.search(r.stdout):
+            print(f"{name}: waiting on a dialog")
+        elif hc_blocked(name):
+            loud = True
+            print(f"{name}: hc says blocked; no known prompt matched: show the screen (hc read {name} --lines 40) and read it yourself\n  "
+                  + "\n  ".join(l for l in r.stdout.splitlines() if l.strip()))
         else:
             print(f"{name}: no prompt")
-    return 0 if found else 1
+        for note in notes:
+            loud = loud or note.startswith("NEEDS THE PERSON")
+            print(f"  -> {note}")
+    return 3 if loud else 0 if found else 1
+
+
+# Clean-up of a helper (O49). `hc kill` ends the terminal's own program and foreground job, nothing detached: a Claude helper's
+# `python -` analysis script survived as an orphan (ppid 1, own process group, cwd in the removed worktree) and ran at 100% CPU
+# for 2 h. `kill` finds, before hc kill, the helper's tree (descendants by ppid), its process-group mates and every process whose
+# cwd is inside the helper's worktree, then ends them. Nothing outside those three sets is ever touched, and never the lead
+# itself, its ancestors, another live helper's tree, or what --keep / --keep-match name (a job that must outlive the helper).
+def ps_table():
+    """{pid: {ppid, pgid, stat, cmd}} of every process (ps columns are the same on macOS and Linux)."""
+    r = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,stat=,command="], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"ps failed: {r.stderr.strip()}")
+    table = {}
+    for line in r.stdout.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) >= 4 and parts[0].isdigit():
+            table[int(parts[0])] = {"ppid": int(parts[1]), "pgid": int(parts[2]), "stat": parts[3], "cmd": parts[4] if len(parts) > 4 else ""}
+    return table
+
+
+def process_cwds():
+    """{pid: real path of its cwd} for every process we may read: /proc on Linux, `lsof -a -d cwd` on macOS."""
+    out = {}
+    if Path("/proc/self/cwd").exists():
+        for d in Path("/proc").iterdir():
+            if d.name.isdigit():
+                try:
+                    out[int(d.name)] = os.path.realpath(os.readlink(d / "cwd"))
+                except OSError:
+                    pass
+        return out
+    try:
+        r = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn"], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise RuntimeError(f"cannot read process working directories (no /proc, and lsof failed: {err}); "
+                           "install lsof or pass --dry-run to see what the tree alone holds") from err
+    pid = None
+    for line in r.stdout.splitlines():
+        if line.startswith("p"):
+            pid = int(line[1:])
+        elif line.startswith("n") and pid is not None:
+            out[pid] = os.path.realpath(line[1:])
+    return out
+
+
+def inside(path, root):
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def descendants(table, roots):
+    kids = {}
+    for pid, p in table.items():
+        kids.setdefault(p["ppid"], []).append(pid)
+    seen, todo = set(), [r for r in roots if r in table]
+    while todo:
+        pid = todo.pop()
+        if pid not in seen:
+            seen.add(pid)
+            todo.extend(kids.get(pid, []))
+    return seen
+
+
+def ancestors(table, pid):
+    seen = set()
+    while pid in table and pid not in seen and pid > 1:
+        seen.add(pid)
+        pid = table[pid]["ppid"]
+    return seen
+
+
+def alive(table, pid):
+    return pid in table and not table[pid]["stat"].startswith("Z")
+
+
+def worktree_root(path):
+    """The top folder of `path` when it is a linked git worktree (not the main checkout), else None: only such a folder is the
+    helper's own, so a process with its cwd there is the helper's (a helper in the main checkout shares it with the lead)."""
+    r = subprocess.run(["git", "-C", path, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    top, git_dir, common = (os.path.realpath(x) for x in r.stdout.split("\n")[:3])
+    return top if git_dir != common else None
+
+
+def find_targets(table, cwds, roots, scope_dirs, protected, keep):
+    """{pid: why} to end: the roots' descendants ("tree"), their process-group mates ("group"), processes with a cwd inside a scope
+    folder ("cwd"); minus protected pids and `keep` (pids; their descendants stay too)."""
+    why = {pid: "tree" for pid in descendants(table, roots)}
+    groups = {table[pid]["pgid"] for pid in why} - {table[pid]["pgid"] for pid in protected if pid in table}
+    for pid, p in table.items():
+        if pid not in why and p["pgid"] in groups:
+            why[pid] = "group"
+    for pid, cwd in cwds.items():
+        if pid not in why and pid in table and any(inside(cwd, d) for d in scope_dirs):
+            why[pid] = "cwd"
+    skip = set(protected) | descendants(table, keep)
+    return {pid: w for pid, w in why.items() if pid not in skip and alive(table, pid)}
+
+
+def hc_json(*args):
+    r = subprocess.run(["hc", *args, "--json"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"hc {' '.join(args)} failed: {(r.stderr or r.stdout).strip()}")
+    return json.loads(r.stdout)
+
+
+def record_pids(rec):
+    return [p for p in (rec.get("pid"), (rec.get("foreground") or {}).get("pid")) if isinstance(p, int)]
+
+
+def other_helper_pids(target):
+    """Shell and foreground pids of every other live hc terminal: their trees are not this helper's."""
+    out = []
+    for t in hc_json("ls").get("terminals", []):
+        if t["address"] != target:
+            out += record_pids(hc_json("get", t["address"]))
+    return out
+
+
+def stop_all(pids, table_fn, grace, sleep=time.sleep, kill=os.kill):
+    """TERM every pid, wait up to `grace` seconds for them to go, KILL what is left; returns {pid: "TERM"|"KILL"}."""
+    how = {}
+    for pid in pids:
+        try:
+            kill(pid, signal.SIGTERM)
+            how[pid] = "TERM"
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline and any(alive(table_fn(), p) for p in how):
+        sleep(0.2)
+    table = table_fn()
+    for pid in how:
+        if alive(table, pid):
+            try:
+                kill(pid, signal.SIGKILL)
+                how[pid] = "KILL"
+            except ProcessLookupError:
+                pass
+    end = time.monotonic() + 3  # a KILLed process goes within moments; a longer wait would only hide a stuck one
+    while time.monotonic() < end and any(alive(table_fn(), p) for p, h in how.items() if h == "KILL"):
+        sleep(0.1)
+    return how
+
+
+def kill_cmd(args):
+    """helpers.py kill <name> ...: see the module docstring. Exit 0 clean, 1 survivors (or a failed step), 2 usage."""
+    opts, dry, rest = {}, False, []
+    it = iter(args)
+    for a in it:
+        if a == "--dry-run":
+            dry = True
+        elif a in ("--keep", "--keep-match", "--worktree", "--grace"):
+            opts[a] = next(it, None)
+        else:
+            rest.append(a)
+    if len(rest) != 1 or None in opts.values():
+        print("usage: helpers.py kill <name> [--keep PID,..] [--keep-match REGEX] [--worktree DIR[,DIR]] [--grace SECONDS] [--dry-run]", file=sys.stderr)
+        return 2
+    name = rest[0]
+    try:
+        keep = {int(x) for x in opts.get("--keep", "").split(",") if x}
+        # The grace is the time a process gets to exit on TERM before KILL: a decision, so it is set in the config
+        # (`reap.grace_seconds`, helpers.default.json) and recorded in the report, not hard-coded here.
+        grace = float(opts.get("--grace") or effective_config().get("reap", {}).get("grace_seconds", ""))
+        keep_re = re.compile(opts["--keep-match"]) if opts.get("--keep-match") else None
+    except (ValueError, re.error) as err:
+        print(f"kill: bad option value ({err}); --keep takes pids, --grace seconds, --keep-match a regex; without --grace the config "
+              "needs `reap.grace_seconds`", file=sys.stderr)
+        return 2
+    try:
+        rec = hc_json("get", name)
+        scope = {os.path.realpath(d) for d in opts.get("--worktree", "").split(",") if d}
+        if any(d in (os.sep, os.path.realpath(os.path.expanduser("~"))) for d in scope):
+            raise RuntimeError(f"--worktree must be the helper's own worktree, not {sorted(scope)}")
+        for d in (rec.get("cwd"), (rec.get("foreground") or {}).get("cwd")):
+            if d and os.path.isdir(d) and (top := worktree_root(d)):
+                scope.add(top)
+        table = ps_table()
+        me = os.getpid()
+        protected = ancestors(table, me) | {me} | descendants(table, other_helper_pids(rec["address"]))
+        keep |= {pid for pid, p in table.items() if keep_re and keep_re.search(p["cmd"])}
+        targets = find_targets(table, process_cwds(), record_pids(rec), scope, protected, keep)
+    except (RuntimeError, OSError, ValueError, KeyError) as err:
+        print(f"kill: {err}", file=sys.stderr)
+        return 1
+    snapshot = {pid: {"why": w, "cmd": table[pid]["cmd"][:160]} for pid, w in targets.items()}
+    report = {"helper": name, "grace_seconds": grace, "scanned_worktrees": sorted(scope), "found": snapshot, "kept": sorted(keep & set(table))}
+    if not scope:
+        report["note"] = "no linked worktree to scan for cwd matches (the helper ran in the main checkout): pass --worktree DIR to scan one"
+    if dry:
+        print(json.dumps(report))
+        return 0
+    k = subprocess.run(["hc", "kill", name], capture_output=True, text=True)
+    if k.returncode != 0:
+        print(f"kill: `hc kill {name}` failed ({(k.stderr or k.stdout).strip()}); the processes found are still stopped below", file=sys.stderr)
+    try:
+        # After hc kill the tree is reparented, so what is left is judged by the snapshot (same pid and command) and found again
+        # from it: its descendants, its group mates, and anything with its cwd in the worktree.
+        table = ps_table()
+        still = {pid for pid, info in snapshot.items() if alive(table, pid) and table[pid]["cmd"][:160] == info["cmd"]}
+        victims = set(find_targets(table, process_cwds(), still, scope, protected, keep)) | still
+        stopped = stop_all(sorted(victims), ps_table, grace)
+        table = ps_table()
+        survivors = {pid: table[pid]["cmd"][:160] for pid in find_targets(table, process_cwds(), set(stopped), scope, protected, keep)}
+    except (RuntimeError, OSError) as err:
+        print(f"kill: {err}", file=sys.stderr)
+        return 1
+    report.update(stopped={str(pid): how for pid, how in stopped.items()}, survivors={str(pid): cmd for pid, cmd in survivors.items()})
+    print(json.dumps(report))
+    if survivors:
+        print(f"SURVIVORS after killing {name}: {len(survivors)} process(es) still run: "
+              + "; ".join(f"{pid} {cmd[:60]}" for pid, cmd in survivors.items()) + ". Stop them yourself or tell the person.", file=sys.stderr)
+        return 1
+    return 0
 
 
 # Waiting for helpers (O37). `hc wait --children any` returns at once while any child is idle or done, and a lead with
@@ -2132,6 +2401,8 @@ def main(argv, today=None):
         return 0
     if cmd == "prompt" and args:
         return prompts(args)
+    if cmd == "kill":
+        return kill_cmd(args)
     if cmd == "wait":
         return wait_cmd(args)
     if cmd == "usage" and len(args) == 1:

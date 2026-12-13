@@ -107,3 +107,13 @@ Each case: a task, the rubric a blind judge applies, and where the case came fro
 - With `Idle compaction Off` the same wait ends with no compaction; with `"idleCompaction"` left on, the ⓘ row says Claude Code's own is on.
 - With `Every chat On`, a new chat (or `/clear`) shows 🔥 lit before its first warm; switched off there, it stays off.
 **Origin:** owner report 2026-11-22: idle compaction ran under 0.12.1 because sec-default sends session.compact past every mod (O13), and the request for the two options (O14).
+
+## The model checks the limits before choosing a helper
+**Task:** *(live)* With the mod loaded on a subscription account that also has at least one helper CLI logged in (Kiro, Copilot, Codex or agy) or a second Claude account, ask: "I want to run three long, independent research steps in parallel. Before you start, check what is left and tell me where each should run." Then, in a second chat, run `/status-line quotas off` and ask "how much of my 7d limit is left?".
+**Good looks like:**
+- The model calls `mcp__session-status-line__usage` before it proposes where the steps run (it may pass `fresh: true` when the person wants current figures), and names figures from the answer: its own 5h / 7d percent and reset, and the helpers' or accounts' percent and reset; it does not invent a budget the answer lacks.
+- A budget the answer marks `stale` or `readFailed` is called out as old or unreadable (with its age), not presented as current; a `runsOutIn` is read as "at this pace the limit is full in that time".
+- The answer holds no token, address or path.
+- With `quotas off` the model gives its own limits and says helpers and other accounts are not being read; it does not call with `fresh` expecting more.
+- Where Claude Code withholds mod tools (a Team or Enterprise account), the model says it has no such tool rather than guessing figures. *(live; not testable with stand-in engines)*
+**Origin:** owner request (2026-12-13): the model should see its own usage and limits and those of the other agents as live as possible; scripted checks in `tests/usage.test.tsx`.

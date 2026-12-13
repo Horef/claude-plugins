@@ -5,9 +5,9 @@ One line each: `- O<n> <date> [<kind>] <section>: <what happened, what would hav
 Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen N times; ` → <version>` = resolved there.
 
 ## Open
-- O5 2026-10-31 [wish] Colour scheme: the hex palette is the owner's personal choice and sits in the body; scientific-figures keeps personal choices in a profile file (D9). Consider the same here so a second person could use the skill with their own colours. Owner decides. (adoption, read while adopting)
 
 ## Resolved
+- O5 2026-10-31 [wish] Colour scheme: the hex palette is the owner's personal choice and sits in the body; scientific-figures keeps personal choices in a profile file (D9). Consider the same here so a second person could use the skill with their own colours. Owner decides. (adoption, read while adopting) → 1.6.0
 - O8 2026-11-10 [friction] Step 7: PyMuPDF absent from project env; needed a throwaway venv in scratch. Name a fallback (uv run --with pymupdf / scratch venv). (copilot-cli, simple_complex_v1) → 1.4.0
 - O7 2026-11-10 [win] Step 4: slicing mark strings from extract.json between start/end anchors (bioRxiv: cut before glued line numbers) gave 93/93 validator matches first try. (copilot-cli, simple_complex_v1) → 1.4.0
 - O2 2026-10-31 [wish] Workflow 4: 'strings cannot span pages' may be out of date: the current mark_record_text schema says a multi-line PDF occurrence yields one count and one annotation per page. Test once on a page break before keeping the split-at-page-break rule. (adoption, compared with the tool schema in Claude Code, not tested on a PDF) → 1.4.0

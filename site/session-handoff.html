@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>session-handoff guide</title>
+<meta name="description" content="Let Claude move a full chat into a fresh session with a brief it writes for itself: what you will see, how to approve it, and how to go back.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="nav" aria-label="Site"><div class="nav-in">
+  <a href="index.html">Home</a>
+  <a href="model-router.html">model-router</a>
+  <a href="session-status-line.html">status line</a>
+  <a href="session-handoff.html" aria-current="page">hand-off</a>
+  <a href="project-foundations.html">project-foundations</a>
+  <a href="updating.html">Updating</a>
+</div></nav>
+<main>
+
+<h1>session-handoff</h1>
+<p class="lede">When a chat's context is nearly full, Claude writes a detailed brief for itself and moves the work into a fresh session in the same terminal, instead of you copying a hand-off message into a new chat. The old chat stays where it was; <code>/resume</code> takes you back.</p>
+<ul class="toc" aria-label="On this page">
+  <li><a href="#see">What you will see</a></li>
+  <li><a href="#install">Install</a></li>
+  <li><a href="#approve">Who approves</a></li>
+  <li><a href="#brief">What the brief holds</a></li>
+  <li><a href="#commands">Commands</a></li>
+  <li><a href="#limits">Limits</a></li>
+  <li><a href="#trouble">Troubleshooting</a></li>
+</ul>
+
+<h2 id="see">1. What you will see</h2>
+<ol class="steps">
+  <li><strong>The call.</strong> Near the end of its context, or when you type <code>/handoff</code>, Claude writes a brief and calls the <code>handoff</code> tool. Normally you get the usual tool prompt: allowing it is your OK.</li>
+  <li><strong>In the old chat</strong>, a dim notice: the chat moves to a fresh session when this reply ends; the brief is in the verbose view (ctrl+o) and in <code>/handoff last</code>; <code>/handoff cancel</code> stops it; <code>/resume &lt;old id&gt;</code> comes back. Claude finishes its reply in a line or two.</li>
+  <li><strong>The switch.</strong> Once the turn has ended and nothing is still running in the background, the mod opens a new session, as <code>/clear</code> would. If a background agent is still working, a toast says it is waiting for it.</li>
+  <li><strong>In the new chat</strong>: a notice and a toast naming the old session and how to go back, then the first prompt, marked as sent by the session-handoff plugin: a short frame, the brief word for word, and a note about the <code>previous_session</code> tool, which lets Claude search the old chat for anything the brief left out.</li>
+  <li><strong>Going back</strong>: <code>/resume &lt;old id&gt;</code> opens the old chat, untouched.</li>
+</ol>
+<p class="muted">If the switch cannot happen (a dialog is open, you interrupted the turn, you are not in the terminal), nothing is lost: the brief is kept, a notice says why, and <code>/handoff resume</code> tries again.</p>
+
+<h2 id="install">2. Install</h2>
+<ol class="steps">
+  <li>In Claude Code in a terminal, type:
+    <div class="code"><pre>/plugin install session-handoff --marketplace Horef/claude-plugins</pre></div>
+    Confirm adding the marketplace if asked, then choose a scope (<em>Install for you</em> is the usual one).</li>
+  <li>In chats that were already open, type <code>/reload-plugins</code>. New chats load it by themselves.</li>
+  <li>Check it is there: <code>/handoff status</code> shows the approval mode and the nudge.</li>
+</ol>
+
+<h2 id="approve">3. Who approves</h2>
+<ul class="list">
+  <li><b>ask</b><span>The default. Every hand-off goes through the usual tool prompt. Your own permission rules for <code>mcp__session-handoff__handoff</code> apply as always.</span></li>
+  <li><b>auto</b><span><code>/handoff auto on</code>: Claude hands off by itself, with no prompt. Your own deny rules still win, subagents never hand off, and plan mode still asks. <code>/handoff auto off</code> goes back to asking.</span></li>
+</ul>
+<p class="muted">Claude is told which mode is on, so it knows whether it may hand off unasked. Once per chat, shortly before Claude Code would compact the chat, the mod reminds Claude that a hand-off is available (<code>/handoff nudge</code> changes or stops that).</p>
+
+<h2 id="brief">4. What the brief holds</h2>
+<p>Claude writes the brief for itself, a fresh copy with no memory of the chat, so it asks for more than a message to a person would: the goal; what is done and how it was checked; decisions and who made them; your preferences and standing instructions, in your words; approvals you made standing, quoted exactly (any other approval ends with the old chat, and the new one asks again); project rules; what failed; open questions; exact names of files, branches, commands and running jobs; gotchas; and search words for the old chat. It is as long as it needs to be, never a transcript dump. <code>/handoff last</code> shows it.</p>
+
+<h2 id="commands">5. Commands</h2>
+<dl class="trouble">
+  <div><dt><code>/handoff</code></dt><dd>Ask Claude to write its brief and hand off now.</dd></div>
+  <div><dt><code>/handoff status</code></dt><dd>Approval mode, nudge, a hand-off pending here, and which chat this one continues.</dd></div>
+  <div><dt><code>/handoff last [n]</code> and <code>/handoff list</code></dt><dd>The last brief in full, and the briefs kept (the newest few, within 1 MiB).</dd></div>
+  <div><dt><code>/handoff resume</code> and <code>/handoff cancel</code></dt><dd>Try a held or refused hand-off again, or drop it.</dd></div>
+  <div><dt><code>/handoff auto on|off</code></dt><dd>Hand off without the prompt, or ask each time.</dd></div>
+  <div><dt><code>/handoff nudge &lt;percent&gt;|auto|off</code></dt><dd>When to remind Claude: at a context percentage, shortly before compaction (the default), or never.</dd></div>
+</dl>
+
+<h2 id="limits">6. Limits</h2>
+<ul class="list">
+  <li><b>Terminal only</b><span>Claude Code switches sessions only in the terminal. In the desktop app the brief is kept: <code>/handoff last</code> prints it to paste into a new chat.</span></li>
+  <li><b>Team and Enterprise</b><span>The built-in sec-default plugin may withhold mod tools and skip mod hooks; then Claude never sees the tool.</span></li>
+  <li><b>Cold cache</b><span>The new session starts with an empty prompt cache, so its first turn costs more.</span></li>
+  <li><b>Helper chats</b><span>Chats a lead started for a step (model-router's helpers) never hand off; they report to their lead instead.</span></li>
+</ul>
+
+<h2 id="trouble">7. Troubleshooting</h2>
+<dl class="trouble">
+  <div><dt>Claude never hands off</dt><dd>Type <code>/handoff status</code>. If the command is unknown, the mod is not loaded: type <code>/reload-plugins</code>. On a Team or Enterprise account, sec-default may hide the tool.</dd></div>
+  <div><dt>It said it would switch, and did not</dt><dd>Look for the notice in the chat: it says why (an open dialog, an interrupted turn, a background agent still running). <code>/handoff resume</code> tries again.</dd></div>
+  <div><dt>The new chat did not get the brief</dt><dd><code>/handoff resume</code> sends it there; <code>/handoff last</code> shows it.</dd></div>
+</dl>
+
+</main>
+<footer class="foot">
+  <p>Source and full reference: <a href="https://github.com/Horef/claude-plugins/tree/main/plugins/session-handoff">the session-handoff folder on GitHub</a>. Repository: <a href="https://github.com/Horef/claude-plugins">github.com/Horef/claude-plugins</a>.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

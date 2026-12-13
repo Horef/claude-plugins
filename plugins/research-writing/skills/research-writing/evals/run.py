@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Scripted checks of research-writing: wr.py init, check (on a planted-fault fixture), readers, status; build and
 pages when LaTeX and poppler are installed (skipped otherwise, and said so)."""
+import contextlib
+import importlib.util
+import io
 import json
 import re
 import shutil
@@ -12,8 +15,29 @@ from pathlib import Path
 WR = Path(__file__).resolve().parent.parent / "scripts" / "wr.py"
 
 
-def run(*a):
+def run_sub(*a):
+    """wr.py as a command line in its own process: the end-to-end path (argv, exit status, real stdout)."""
     return subprocess.run([sys.executable, str(WR), *a], capture_output=True, text=True)
+
+
+_WR_MODULE = None
+
+
+def run(*a):
+    """wr.py's main() called in this process (O39: ~115 interpreter starts cost a fifth of the run). Same result shape
+    as run_sub: returncode, stdout, stderr. A SystemExit (argparse errors) becomes its exit status."""
+    global _WR_MODULE
+    if _WR_MODULE is None:
+        spec = importlib.util.spec_from_file_location("wr_under_test", WR)
+        _WR_MODULE = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_WR_MODULE)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = _WR_MODULE.main(list(a))
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+    return subprocess.CompletedProcess(["wr.py", *a], code or 0, out.getvalue(), err.getvalue())
 
 
 def tiny_pdf(path: Path, texts: list[str], w: int = 200, h: int = 100) -> None:
@@ -166,6 +190,29 @@ def colour_checks() -> list[str]:
             (d / "main.tex").write_text(m[:i] + body + m[j:])
             if run("build", str(d)).returncode:
                 fails.append("a \\figref inside a caption does not build")
+    return fails
+
+
+def acronym_ok_checks() -> list[str]:
+    """O40: '% acronyms-ok: A, B' is read with commas, spaces or both as separators; an unlisted acronym is still flagged."""
+    fails = []
+    with tempfile.TemporaryDirectory() as t:
+        d = Path(t) / "w"
+        run("init", str(d))
+        (d / "ledger.md").write_text("# L\n\n## Message\nWe found X.\n\n## Claims\n| id | claim | status | evidence | figure |\n"
+                                     "|---|---|---|---|---|\n| C1 | X rises | established | R1 | none |\n\n## Out of scope\n")
+        m = (d / "main.tex").read_text()
+        i, j = m.index("\\begin{inshort}"), m.index("\\printbibliography")
+        body = "\\begin{inshort}We found X.\\end{inshort}\n\\section{X rises}\n\\claim{C1}\nThe RMP, EPSP and LTP all rise; so does the XYZ.\n"
+        for tag, line, flagged in (("none", "", {"RMP", "EPSP", "LTP", "XYZ"}),
+                                   ("commas", "% acronyms-ok: RMP, EPSP,LTP\n", {"XYZ"}),
+                                   ("spaces", "% acronyms-ok: RMP EPSP LTP\n", {"XYZ"}),
+                                   ("mixed", "% acronyms-ok: RMP, EPSP LTP,  XYZ\n", set())):
+            (d / "main.tex").write_text(line + m[:i] + body + m[j:])
+            out = run("check", str(d)).stdout
+            got = set(re.findall(r"acronym (\w+) used before", out))
+            if got != flagged:
+                fails.append(f"acronyms-ok ({tag}): flagged {sorted(got)}, want {sorted(flagged)}:\n{out}")
     return fails
 
 
@@ -814,7 +861,7 @@ def main() -> int:
     fails = []
     with tempfile.TemporaryDirectory() as t:
         d = Path(t) / "w"
-        r = run("init", str(d), "--title", "A finding")
+        r = run_sub("init", str(d), "--title", "A finding")
         if r.returncode or not (d / "main.tex").exists():
             fails.append("init")
         # a clean small document
@@ -826,7 +873,7 @@ def main() -> int:
         m = (d / "main.tex").read_text()
         start, end = m.index("\\begin{inshort}"), m.index("\\printbibliography")
         (d / "main.tex").write_text(m[:start] + "\\begin{inshort}We found X.\\end{inshort}\n" + body + m[end:])
-        r = run("check", str(d))
+        r = run_sub("check", str(d))
         if r.returncode != 0:
             fails.append("check on a clean document: " + r.stdout)
         # planted faults: figure before citation, no bold title, unledgered claim, undefined acronym
@@ -837,25 +884,26 @@ def main() -> int:
         s0 = m.index("\\section{X rises}")
         e0 = m.index("\\printbibliography")
         (d / "main.tex").write_text(m[:s0] + bad + m[e0:])
-        out = run("check", str(d)).stdout
+        out = run_sub("check", str(d)).stdout
         for want in ("comes before its first citation", "bold title", "C2", "acronym RMP", "C1 is not carried"):
             if want not in out:
                 fails.append(f"check missed: {want}\n{out}")
-        if run("status", str(d)).returncode:
+        if run_sub("status", str(d)).returncode:
             fails.append("status")
         if shutil.which("latexmk") and shutil.which("lualatex"):
             (d / "main.tex").write_text(m)
-            r = run("build", str(d))
+            r = run_sub("build", str(d))
             if r.returncode != 0:
                 fails.append("build: " + r.stdout[-800:])
-            elif shutil.which("pdftoppm") and run("pages", str(d)).returncode:
+            elif shutil.which("pdftoppm") and run_sub("pages", str(d)).returncode:
                 fails.append("pages")
-            if not fails and run("readers", str(d), "--round", "1", "--roles", "pi").returncode:
+            if not fails and run_sub("readers", str(d), "--round", "1", "--roles", "pi").returncode:
                 fails.append("readers")
         else:
             print("LaTeX not installed: build, pages and readers not checked")
     fails += new_checks()
     fails += edge_checks()
+    fails += acronym_ok_checks()
     fails += source_checks()
     fails += colour_checks()
     fails += reader_checks()

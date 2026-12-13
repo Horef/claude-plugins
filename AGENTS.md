@@ -44,7 +44,7 @@ Design and rationale: `plugins/strange-loop/README.md`; research behind it: `doc
 | change what a plugin does for its users | its README and the root `README.md` table; for a mod also its guide page `site/<mod>.html` (D13) |
 | write or revise a doc in `docs/` | its `Status:` line |
 
-- Before every commit: `loop.py check`, `docmap.py update` + `check`, the evals of the units you changed (`loop.py eval --changed -j 4`; `loop.py eval --all -j 4` for a full pass), `git diff --check`.
+- Before every commit: `loop.py check`, `docmap.py update` + `check`, the evals of the units you changed (`loop.py eval --changed -j 4`; `loop.py eval --all -j 4` for a full pass), `git diff --check`. `loop.py check --base origin/main` also audits staged changes (as the next commit) and warns on the uncommitted tree; run it again after committing, before pushing.
 - `docmap.py check`'s warnings belong to the project, not to whoever caused them. Fix the "fix now" group whatever its origin (a separate commit when it is not from your change). Re-check a "review" item before touching it: never re-date a doc or a Works row you did not verify. Add each "for the owner" item you cannot settle to STATUS's Waiting for the owner, once. An `info:` line about a newer project-foundations: tell the person once; upgrade only when they ask.
 - Never describe planned or partial work as done; say how it was verified.
 

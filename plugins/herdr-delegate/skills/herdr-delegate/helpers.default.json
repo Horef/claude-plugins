@@ -110,5 +110,6 @@
       }
     }
   },
+  "reap": {"grace_seconds": 10},
   "custom": []
 }

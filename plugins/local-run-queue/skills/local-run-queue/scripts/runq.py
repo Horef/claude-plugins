@@ -9,7 +9,8 @@ A queue lives in one directory QDIR:
 
 Job fields: name (unique, [A-Za-z0-9._-]), cmd (list, or string run by /bin/sh -c), cwd (relative paths are taken
 against the jobs file's directory; `add` stores the caller's cwd), kind (default "default"), est_gb (default 1.0),
-prio (default 50, lower first), after [names], done [paths or globs relative to cwd], env {k: v}, retries (default 0).
+prio (default 50, lower first), after [names], done [paths or globs relative to cwd], env {k: v}, retries (default 0),
+may_exceed (default false: the kill line does not stop this job; for jobs known to need more than the kill line).
 Each job gets RUNQ_DIR and RUNQ_JOB in its environment (a job writes follow-ups to $RUNQ_DIR/jobs/<x>.json).
 
 Memory is the PRIVATE footprint of the whole process tree (the job and every descendant): macOS `footprint`
@@ -27,11 +28,21 @@ Policy:
   use `pause`/`priority`/`max_parallel` to drain. A job alone always starts (above budget it is logged).
 - Protection by measurement: measured total > kill_gb with more than one job running -> SIGTERM the newest job's
   process group (SIGKILL after 60 s), requeue it (attempt+1, not counted as a failure) and hold it until the jobs
-  that were running have ended. A single job above kill_gb is only logged.
+  that were running have ended. Jobs with may_exceed are never the victim of that.
+  A single job above kill_gb is stopped too (the line protects the machine, also from one job): it is requeued once
+  with its measured peak as its own estimate (job record floor_gb; it then runs alone), and if it again measures
+  above the line alone it is marked failed (its dependents blocked) with a message naming the two ways out: raise
+  budget_gb / kill_gb, or give the job may_exceed (`add --may-exceed`, `add --replace` for a job already queued).
+  A may_exceed job alone above the line is only logged. The stop happens at the next sample (sample_s).
 - Restart-safe: a job is done when all its `done` paths exist, or (no `done`) when it ended with exit 0. On start,
   done jobs are skipped, orphaned running jobs are restarted (attempt+1), failed/blocked ones get a fresh try.
   The driver refuses to start while a job of a previous driver is still alive. Outputs are never deleted.
 - Stopping the driver (SIGTERM) leaves running jobs alone (own process groups); use `stop` for a clean drain.
+
+`add` starts the detached driver when the queue was started before (it has a state.json) and no driver is running, so
+a job added after the driver left (it exits when only blocked jobs remain) is not left pending; on a queue never
+started it only prints the command to start (so `plan` can still be looked at); --no-start never starts. `add
+--replace` rewrites a job that is pending (or failed/blocked while no driver runs), never a running or done one.
 
 Exit codes: 0 ok, 1 usage/state error, 2 a needed system tool missing (e.g. `footprint` on macOS).
 `wait` adds: 3 the driver is gone but not every job is done (failed, blocked or never run), 4 --timeout reached.
@@ -221,7 +232,8 @@ def normalize_job(raw: dict, base: Path, src: str) -> dict:
         "name": name, "cmd": cmd, "cwd": str(cwd), "kind": str(raw.get("kind") or "default"),
         "est_gb": float(raw.get("est_gb", 1.0)), "prio": int(raw.get("prio", 50)),
         "after": as_list(raw.get("after")), "done": as_list(raw.get("done")),
-        "env": {str(k): str(v) for k, v in env.items()}, "retries": int(raw.get("retries", 0)), "_src": src,
+        "env": {str(k): str(v) for k, v in env.items()}, "retries": int(raw.get("retries", 0)),
+        "may_exceed": bool(raw.get("may_exceed", False)), "_src": src,
     }
 
 
@@ -259,17 +271,18 @@ def read_json(path: Path, default):
         return default
 
 
-def est_of(ov: dict, kind_peaks: dict, done_peaks: dict, d: dict) -> float:
+def est_of(ov: dict, kind_peaks: dict, done_peaks: dict, d: dict, floor: float = 0.0) -> float:
     """A job's memory estimate. An override for its kind wins (and may lower it). Otherwise the base is the declared
     est_gb until a job of the kind has finished cleanly, then that kind's largest finished peak plus 10% (so a declared
     estimate that came out too high comes down by itself: a smoke run that saved extra data once declared 8 GB for runs
     that peaked at 3.7 GB). Any peak measured in this queue, finished or still running, only raises it; a running job's
-    ramp-up samples never lower it."""
+    ramp-up samples never lower it. `floor` is the job's own measured peak when it was stopped alone above the kill
+    line: it applies on top of everything, an override included."""
     o = ov.get("est_gb") or {}
     if d["kind"] in o:
-        return float(o[d["kind"]])
+        return max(float(o[d["kind"]]), floor)
     base = round(done_peaks[d["kind"]] * 1.1, 3) if d["kind"] in done_peaks else d["est_gb"]
-    return max(base, float(kind_peaks.get(d["kind"], 0.0)))
+    return max(base, float(kind_peaks.get(d["kind"], 0.0)), floor)
 
 
 def settings(ov: dict) -> tuple[float, float, int, float]:
@@ -345,7 +358,7 @@ class Driver:
                 rec["status"], rec["pid"] = "pending", None
                 self.log(f"ORPHAN {name} was running when the previous driver ended; restarting (attempt {rec['attempt'] + 1})")
             elif s in ("failed", "blocked"):
-                rec["status"], rec["fails"] = "pending", 0
+                rec["status"], rec["fails"], rec["oversize"] = "pending", 0, 0
             elif s == "done" and name in defs and defs[name]["done"] and not done_satisfied(defs[name]):
                 rec["status"] = "pending"
                 self.log(f"REDO {name}: marked done but its done paths are missing")
@@ -380,16 +393,7 @@ class Driver:
         for pr_name, n in (ov.get("priority") or {}).items():
             if pr_name in jobs:
                 jobs[pr_name]["prio"] = int(n)
-        changed = True
-        while changed:  # a failed or blocked dependency blocks its dependents
-            changed = False
-            for name, rec in jobs.items():
-                d = defs.get(name)
-                if d and rec["status"] == "pending":
-                    bad = [a for a in d["after"] if jobs.get(a, {}).get("status") in ("failed", "blocked")]
-                    if bad:
-                        rec["status"], changed = "blocked", True
-                        self.log(f"BLOCKED {name} (dependency {bad[0]} {jobs[bad[0]]['status']})")
+        self.block_dependents(defs)
         running = [n for n, r in jobs.items() if r["status"] == "running"]
         measured = 0.0
         if running:
@@ -407,13 +411,25 @@ class Driver:
                 self.last_mem_log = now
                 self.log("MEM " + ", ".join(f"{n}:{jobs[n]['cur_gb']:.2f}" for n in running)
                          + f" = {measured:.2f} GB (budget {budget:g}, kill {kill:g})")
+            exempt = {n for n in running if defs.get(n, {}).get("may_exceed")}
             if measured > kill and len(running) == 1:
-                self.warn_once(f"alone:{running[0]}:{jobs[running[0]]['attempt']}",
-                               f"{running[0]} alone measures {measured:.2f} GB > kill {kill:g} GB (not stopped)")
-            if measured > kill and len(running) > 1:
-                victim = max(running, key=lambda n: (jobs[n]["t_start"], jobs[n]["seq"]))
-                self.kill_requeue(victim, measured, kill, [n for n in running if n != victim])
-                running.remove(victim)
+                n = running[0]
+                if n in exempt:
+                    self.warn_once(f"alone:{n}:{jobs[n]['attempt']}",
+                                   f"{n} alone measures {measured:.2f} GB > kill {kill:g} GB (allowed: it has may_exceed)")
+                else:
+                    self.oversize(n, measured, kill)
+                    running.remove(n)
+                    self.block_dependents(defs)
+            elif measured > kill and len(running) > 1:
+                pool = [n for n in running if n not in exempt]
+                if pool:
+                    victim = max(pool, key=lambda n: (jobs[n]["t_start"], jobs[n]["seq"]))
+                    self.kill_requeue(victim, measured, kill, [n for n in running if n != victim])
+                    running.remove(victim)
+                else:
+                    self.warn_once("exempt-all:" + ",".join(sorted(running)),
+                                   f"{measured:.2f} GB > kill {kill:g} GB but every running job has may_exceed (not stopped)")
         self.st["measured_gb"] = round(measured, 3)
         stop, pause = bool(ov.get("stop")), bool(ov.get("pause"))
         if stop and not self.stop_logged:
@@ -434,13 +450,13 @@ class Driver:
             cands.append(name)
         cands.sort(key=lambda n: (jobs[n]["prio"], jobs[n]["seq"]))
         if not stop and not pause:
-            run_est = [max(est_of(ov, kp, dp, defs[n]) if n in defs else 0.0, jobs[n]["cur_gb"]) for n in running]
-            dec = admit([(n, est_of(ov, kp, dp, defs[n])) for n in cands], run_est, budget, maxpar)
+            run_est = [max(self.est(ov, n, defs) if n in defs else 0.0, jobs[n]["cur_gb"]) for n in running]
+            dec = admit([(n, self.est(ov, n, defs)) for n in cands], run_est, budget, maxpar)
             for n in cands:
                 if dec[n].startswith("start"):
                     if "alone" in dec[n]:
                         self.log(f"!! {n}: {dec[n]}")
-                    self.start(n, defs[n], est_of(ov, kp, dp, defs[n]))
+                    self.start(n, defs[n], self.est(ov, n, defs))
         self.save()
         if self.procs:
             return True
@@ -452,6 +468,23 @@ class Driver:
             self.log("QUEUE STOP: " + self.summary() + (f"; {len(left)} pending that cannot run now: {left}" if left else ""))
             return False
         return True
+
+    def block_dependents(self, defs: dict) -> None:
+        """A failed or blocked dependency blocks its dependents."""
+        jobs = self.st["jobs"]
+        changed = True
+        while changed:
+            changed = False
+            for name, rec in jobs.items():
+                d = defs.get(name)
+                if d and rec["status"] == "pending":
+                    bad = [a for a in d["after"] if jobs.get(a, {}).get("status") in ("failed", "blocked")]
+                    if bad:
+                        rec["status"], changed = "blocked", True
+                        self.log(f"BLOCKED {name} (dependency {bad[0]} {jobs[bad[0]]['status']})")
+
+    def est(self, ov: dict, name: str, defs: dict) -> float:
+        return est_of(ov, self.st["kind_peaks"], self.st["done_peaks"], defs[name], self.st["jobs"][name].get("floor_gb", 0.0))
 
     def summary(self) -> str:
         c = defaultdict(int)
@@ -504,6 +537,12 @@ class Driver:
         rec, p = self.st["jobs"][name], self.procs[name]
         self.log(f"KILL {name} attempt {rec['attempt']} pid {p.pid}: measured {measured:.2f} GB > kill {kill:g} GB "
                  f"with {len(others) + 1} jobs running; requeued behind {others}")
+        self.stop_proc(name)
+        rec.update(status="pending", pid=None, cur_gb=0.0, hold_for=others)
+
+    def stop_proc(self, name: str) -> None:
+        """SIGTERM the job's process group (SIGKILL after 60 s) and forget the process."""
+        p = self.procs[name]
         try:
             if os.getpgid(p.pid) == p.pid:  # our own session leader; never signal a foreign group
                 os.killpg(p.pid, signal.SIGTERM)
@@ -514,7 +553,31 @@ class Driver:
         except (ProcessLookupError, PermissionError):
             pass
         del self.procs[name]
-        rec.update(status="pending", pid=None, cur_gb=0.0, hold_for=others)
+
+    def oversize(self, name: str, measured: float, kill: float) -> None:
+        """A job alone measures above the kill line: stop it. The first time it is requeued with its measured peak as
+        its own estimate (it can only run alone, never beside others); the second time it is marked failed, because
+        it has shown twice that it cannot fit, and retrying forever would hold the machine above the line."""
+        rec = self.st["jobs"][name]
+        rec["oversize"] = rec.get("oversize", 0) + 1
+        rec["floor_gb"] = max(rec.get("floor_gb", 0.0), round(measured, 3))
+        self.stop_proc(name)
+        rec.update(pid=None, cur_gb=0.0, hold_for=None)
+        fix = (f"to run it anyway raise the limits (runq.py set {self.q} budget_gb=N kill_gb=M) or give the job "
+               f"may_exceed (runq.py add {self.q} --replace --name {name} ... --may-exceed), then runq.py start {self.q}")
+        if rec["oversize"] == 1:
+            rec["status"] = "pending"
+            rec["note"] = (f"stopped alone at {measured:.2f} GB > kill {kill:g} GB; requeued with {measured:.2f} GB as its "
+                           f"estimate; a second time above the line marks it failed")
+            self.log(f"!! OVERSIZE {name} attempt {rec['attempt']}: alone measures {measured:.2f} GB > kill {kill:g} GB; "
+                     f"STOPPED and requeued with its measured peak {measured:.2f} GB as its estimate. If it is above the "
+                     f"line alone again it is marked failed. {fix}")
+        else:
+            rec["status"], rec["fails"] = "failed", rec["fails"] + 1
+            rec["note"] = (f"FAILED: alone above kill {kill:g} GB on {rec['oversize']} attempts (peak {measured:.2f} GB); "
+                           f"not retried. {fix}")
+            self.log(f"!! FAILED {name}: alone measures {measured:.2f} GB > kill {kill:g} GB again on attempt "
+                     f"{rec['attempt']}; it cannot fit, not retried. {fix}")
 
     # ---- main loop
     def run(self) -> int:
@@ -596,24 +659,74 @@ def cmd_add(a) -> int:
     path = q / "jobs" / f"{a.name}.json"
     job = {"name": a.name, "cmd": a.cmd, "cwd": str(Path(a.cwd).expanduser().resolve()) if a.cwd else os.getcwd(),
            "kind": a.kind, "est_gb": a.est_gb, "prio": a.prio, "after": a.after, "done": a.done or [],
-           "retries": a.retries}
+           "retries": a.retries, "may_exceed": a.may_exceed}
     normalize_job(job, q / "jobs", path.name)  # validate
-    if path.exists():
-        raise UsageError(f"{path} already exists (job names are unique)")
     defs, _ = load_defs(q)
-    if a.name in defs:
-        raise UsageError(f"job name {a.name} already defined in {defs[a.name]['_src']}")
+    if a.replace:
+        replaced = check_replaceable(q, a.name, defs, path)
+    else:
+        replaced = False
+        if path.exists():
+            raise UsageError(f"{path} already exists (job names are unique); to change a pending job use: add --replace")
+        if a.name in defs:
+            raise UsageError(f"job name {a.name} already defined in {defs[a.name]['_src']}; "
+                             "to change a pending job use: add --replace")
     atomic_write(path, json.dumps(job, indent=1) + "\n")
-    print(f"wrote {path}")
+    print(f"{'replaced' if replaced else 'wrote'} {path}")
+    wake_driver(q, a)
     return 0
+
+
+def check_replaceable(q: Path, name: str, defs: dict, path: Path) -> bool:
+    """Raise UsageError unless job `name` may be rewritten now; True when it replaces an existing definition."""
+    if name not in defs:
+        return False
+    st = read_json(q / "state.json", {}).get("jobs", {}).get(name, {})
+    status = st.get("status", "pending")
+    if status == "running":
+        raise UsageError(f"job {name} is running; only a pending job can be replaced (stop it first, or add a job with "
+                         "another name)")
+    if status == "done":
+        raise UsageError(f"job {name} is done; only a pending job can be replaced (add a job with another name)")
+    if status in ("failed", "blocked") and driver_pid(q):
+        raise UsageError(f"job {name} is {status} and the driver is running, which would not retry the new definition "
+                         f"until it restarts; wait for it to end (runq.py wait {q}), then add --replace again")
+    if defs[name]["_src"] != path.name:
+        raise UsageError(f"job {name} is defined in {defs[name]['_src']}, which `add` did not write; edit it there")
+    return True
+
+
+def wake_driver(q: Path, a) -> None:
+    """After `add`: make sure the job will run. A queue that was started before and has no driver gets one now (the
+    driver exits when only blocked or stale jobs remain, which used to leave later jobs pending unnoticed). A queue
+    never started, or one told to stop or pause, only gets a loud reminder with the exact command."""
+    cmd = f"{os.path.basename(sys.executable)} {os.path.abspath(__file__)} start {q}"
+    if driver_pid(q):
+        return
+    ov = read_json(q / "overrides.json", {})
+    if ov.get("stop") or ov.get("pause"):
+        print(f"!! no driver is running and the queue is set to {'stop' if ov.get('stop') else 'pause'}: the job waits. "
+              f"Clear it (runq.py set {q} stop=null pause=null) and start the driver: {cmd}", file=sys.stderr)
+        return
+    if a.no_start or not (q / "state.json").exists():
+        why = "--no-start given" if a.no_start else "this queue was never started"
+        print(f"!! no driver is running ({why}); the job stays pending until you start it: {cmd}", file=sys.stderr)
+        return
+    try:
+        start_driver(q, None)
+    except (UsageError, ToolMissing) as e:
+        print(f"!! the job was added but the driver could not be started ({e}); it stays pending until you run: {cmd}",
+              file=sys.stderr)
+        return
+    print("driver was not running: started it for the new job", file=sys.stderr)
 
 
 def cmd_run(a) -> int:
     return Driver(need_qdir(a), a.sample_s).run()
 
 
-def cmd_start(a) -> int:
-    q = need_qdir(a)
+def start_driver(q: Path, sample_s: float | None) -> int:
+    """Start the detached driver for q and return its pid; raises UsageError / ToolMissing."""
     check_measurement()
     pid = driver_pid(q)
     if pid:
@@ -621,13 +734,18 @@ def cmd_start(a) -> int:
     preflight_orphans_state(q)
     with (q / "driver.out").open("a") as out:
         p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "run", str(q)]
-                             + (["--sample-s", str(a.sample_s)] if a.sample_s else []),
+                             + (["--sample-s", str(sample_s)] if sample_s else []),
                              stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     atomic_write(q / "driver.pid", f"{p.pid}\n")
     time.sleep(0.5)
-    if p.poll() is not None:
+    if p.poll() not in (None, 0):  # code 0 at once: a short queue that already finished
         raise UsageError(f"the driver exited at once (code {p.returncode}); see {q / 'driver.out'}")
-    print(p.pid)
+    return p.pid
+
+
+def cmd_start(a) -> int:
+    q = need_qdir(a)
+    print(start_driver(q, a.sample_s))
     print(f"driver started detached; log {q / 'queue.log'}", file=sys.stderr)
     return 0
 
@@ -699,17 +817,21 @@ def cmd_status(a) -> int:
     tot_est = 0.0
     for n, r in sorted(recs.items(), key=lambda kv: (kv[1]["prio"], kv[1].get("seq", 0))):
         d = defs.get(n)
-        est = est_of(ov, kp, dp, d) if d else 0.0
+        est = est_of(ov, kp, dp, d, r.get("floor_gb", 0.0)) if d else 0.0
         mins = (time.time() - r["t_start"]) / 60 if r["status"] == "running" and r.get("t_start") else (r.get("elapsed_s") or 0) / 60
         if r["status"] == "running":
             tot_est += max(est, r.get("cur_gb", 0))
         print(f"{n[:32]:32s} {r.get('kind', d['kind'] if d else '?')[:14]:14s} {r['status']:9s} {est:6.2f} "
-              f"{r.get('peak_gb', 0):6.2f} {mins:6.1f}" + (f"  attempt {r['attempt']}" if r.get("attempt", 0) > 1 else ""))
+              f"{r.get('peak_gb', 0):6.2f} {mins:6.1f}" + (f"  attempt {r['attempt']}" if r.get("attempt", 0) > 1 else "")
+              + ("  [may-exceed]" if d and d["may_exceed"] else ""))
     c = defaultdict(int)
     for r in recs.values():
         c[r["status"]] += 1
     print(f"totals: {dict(c)}; running estimate {tot_est:.2f} GB, measured {st.get('measured_gb', 0):.2f} GB "
           f"(state {st.get('updated', 'never')}); kind peaks {kp}")
+    for n, r in sorted(recs.items()):
+        if r.get("note") and r["status"] != "done":
+            print(f"!! {n}: {r['note']}")
     for pr in problems:
         print("!! job file problem:", pr)
     return 0
@@ -761,12 +883,13 @@ def cmd_plan(a) -> int:
         else:
             cands.append(n)
     cands.sort(key=lambda n: (recs[n]["prio"], recs[n].get("seq", 0)))
-    dec = admit([(n, est_of(ov, kp, dp, defs[n])) for n in cands], [est_of(ov, kp, dp, defs[n]) for n in running if n in defs],
-                budget, maxpar)
+    fl = lambda n: recs[n].get("floor_gb", 0.0)  # noqa: E731
+    dec = admit([(n, est_of(ov, kp, dp, defs[n], fl(n))) for n in cands],
+                [est_of(ov, kp, dp, defs[n], fl(n)) for n in running if n in defs], budget, maxpar)
     print(f"plan under budget {budget:g} GB, max_parallel {maxpar}; running now: {running or 'none'}"
           + ("; STOP set" if ov.get("stop") else "") + ("; PAUSE set" if ov.get("pause") else ""))
     for n in cands:
-        print(f"{recs[n]['prio']:4d} {n:32s} est {est_of(ov, kp, dp, defs[n]):5.2f} GB  {dec[n]}")
+        print(f"{recs[n]['prio']:4d} {n:32s} est {est_of(ov, kp, dp, defs[n], fl(n)):5.2f} GB  {dec[n]}")
     for n, why in notes.items():
         print(f"{recs[n]['prio']:4d} {n:32s} {why}")
     done = [n for n, r in recs.items() if r["status"] == "done"]
@@ -822,6 +945,13 @@ def main(argv=None) -> int:
     s.add_argument("--done", action="append", help="path or glob relative to cwd (repeatable)")
     s.add_argument("--cwd", help="default: the current directory")
     s.add_argument("--retries", type=int, default=0)
+    s.add_argument("--may-exceed", action="store_true",
+                   help="the kill line never stops this job on its own (for a job known to need more than the kill line); "
+                        "give it an honest --est-gb so admission leaves it room")
+    s.add_argument("--replace", action="store_true",
+                   help="rewrite an existing job that is pending (not running, not done) instead of refusing")
+    s.add_argument("--no-start", action="store_true",
+                   help="do not start the driver even if the queue was started before and no driver runs")
     s.set_defaults(fn=cmd_add)
     s = qp("run", "run the driver in the foreground")
     s.add_argument("--sample-s", type=float, help="sampling interval, overrides overrides.json")

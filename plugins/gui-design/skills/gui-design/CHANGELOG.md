@@ -2,6 +2,12 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.6.5 (2026-12-13)
+- evals/run.py: lint runs that only feed cases go through one lint_ui.py --batch (no case assertion changed; O20 follow-up)
+
+## 0.6.4 (2026-12-13)
+- lint_ui.py batch mode: several pages or --batch JOBS.json share one browser start (new eval case) (O20)
+
 ## 0.6.3 (2026-12-08)
 - headless Chrome never asks the OS keychain (--use-mock-keychain, --password-store=basic) (O21)
 

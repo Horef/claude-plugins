@@ -197,6 +197,8 @@ export type Settings = {
   /** Auto mode picks a rung only with at least this many runs on it, and at least `autoOkPercent` of them ok. */
   autoMinRuns: number
   autoOkPercent: number
+  /** Auto mode raises a kind one rung when its weak runs on a rung are too many to be chance at this confidence (percent), given the weak share `autoOkPercent` allows. */
+  autoConfidence: number
   /** Auto mode tries the rung below a learned one now and then (one run in EXPLORE.every + 1), so a cheaper rung can earn its place. */
   autoExplore: boolean
   /** Models known beyond the defaults: seen in usage or added by name. */

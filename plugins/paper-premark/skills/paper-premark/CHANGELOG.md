@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 1.6.0 (2026-12-13)
+- Colour palette moves out of SKILL.md into a profile: profile.default.md ships the owner's colours as the default, ~/.config/paper-premark/profile.md overrides it per layer; validate_marks.py reads it (--palette, --profile), names the palette in use and fails loudly on a malformed profile; red limit comes from the profile; scripted cases added (D9) (O5)
+
 ## 1.5.1 (2026-11-15)
 - Learning loop footer shortened to the self-contained template (restructure R2, owner-approved 2026-11-15, D12); skill-specific hints kept under '### Observations'.
 

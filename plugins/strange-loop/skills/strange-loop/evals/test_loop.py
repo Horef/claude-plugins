@@ -741,6 +741,29 @@ class HistoryCheckTest(unittest.TestCase):
         code, out = self.check()
         self.assertEqual(code, 0, out)
 
+    def test_uncommitted_case_edit_with_code_is_caught_before_the_commit(self):
+        """O33: check --base run before committing (AGENTS.md's pre-commit list) must see the pairing too."""
+        cases = self.unit / "evals/cases.md"
+        cases.write_text(cases.read_text().replace("- one is done.", "- one is roughly done."))
+        self.change_skill()
+        code, out = self.check()                                    # nothing staged: a warning, it may still be split
+        self.assertEqual(code, 0, out)
+        self.assertIn("warning: uncommitted changes", out)
+        self.assertIn("evals/cases.md", out)
+        git_in(self.g, "add", "-A")                                  # staged together: the next commit would fail
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("error: staged changes (the next commit)", out)
+        self.assertNotIn("warning: uncommitted changes", out)       # one finding per file, not two
+        git_in(self.g, "reset", "-q", "--", str(self.unit / "SKILL.md"))  # case staged alone: fine, rest still warned
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("warning: uncommitted changes", out)
+        self.commit("both")                                          # and once committed, the per-commit error holds
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("same commit", out)
+
     def test_deleted_learnings_and_changelog_entries_are_errors(self):
         lp = self.unit / "LEARNINGS.md"
         lp.write_text(lp.read_text().replace("- O1 2026-01-01 [wish] a lesson (cc, x)\n", ""))

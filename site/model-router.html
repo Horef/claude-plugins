@@ -13,6 +13,7 @@
   <a href="index.html">Home</a>
   <a href="model-router.html" aria-current="page">model-router</a>
   <a href="session-status-line.html">status line</a>
+  <a href="session-handoff.html">hand-off</a>
   <a href="project-foundations.html">project-foundations</a>
   <a href="updating.html">Updating</a>
 </div></nav>
@@ -153,6 +154,7 @@
 <div class="card-body">
 <h4>What it is</h4>
 <p><strong>Auto mode</strong> sends a kind of step to the cheapest rung that has worked well for it before: by default, at least 90% ok over at least 5 runs on that rung. Your own picks on a step still win. <strong>Try a cheaper rung now and then</strong> is a second switch, off by default: auto mode alone only chooses among rungs it has seen, so a kind that always ran on Sonnet never finds out that Haiku would do. With this on, after every 4 runs on the learned rung, the next run of that kind tries one rung down. If the try was weak (or you reran it), the router stops trying that rung. If it works enough times, it becomes the new learned rung.</p>
+<p>Auto mode also <strong>climbs</strong>: when a kind's runs on a rung were weak (or reruns) more often than chance allows, the next step of that kind starts one rung higher. How many weak runs that takes comes from the counts and a confidence you can set under Learning (95% by default): 2 weak runs of 2, or 4 of 7, but never 1 of 10. Your own picks, and a kind default or level already higher, are never lowered.</p>
 <h4>Do you need it?</h4>
 <p>Only if you plan many steps of the same kinds and want the router to tune itself. Auto mode changes routing without asking, so wait until the advice has proved right a few times. The cheaper-rung switch is an experiment that spends a few runs to learn; leave it off if you would rather not risk a weaker answer now and then.</p>
 <h4>What you need</h4>
