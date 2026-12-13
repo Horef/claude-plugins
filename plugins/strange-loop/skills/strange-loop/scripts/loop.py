@@ -24,8 +24,9 @@ A "unit" is a skill folder or a plugin root that holds a LEARNINGS.md; its versi
   python loop.py check [--base REF]          CI gate: manifests, versions, changelogs, learnings format, budgets;
                                              with --base, a plugin changed since REF must have bumped its version
                                              (LEARNINGS.md, CHANGELOG.md and evals/ changes are exempt), no commit may
-                                             edit existing eval lines together with the code they grade, and no
-                                             LEARNINGS id or CHANGELOG version may disappear
+                                             edit existing eval lines together with the code they grade (staged
+                                             changes audited as the next commit, the rest of the uncommitted tree
+                                             warned about), and no LEARNINGS id or CHANGELOG version may disappear
   python loop.py eval UNIT                   run UNIT's evals/run.py (if present) and list its cases
   python loop.py eval [UNIT ...] [--all | --changed [--base REF]] [--skip A,B] [-j N]
                                              several units: --all = every unit, --changed = units with files changed since
@@ -660,10 +661,12 @@ def python_floor_warnings(g: Path, d: Path) -> list[str]:
     return out
 
 
-def _removed_lines(g: Path, commit: str, path: str) -> list[str]:
-    """Lines a commit removed from `path` and did not add back (moves and no-newline-at-end churn cancel out)."""
+def _removed_lines(g: Path, commit: str | tuple[str, ...], path: str) -> list[str]:
+    """Lines a commit removed from `path` and did not add back (moves and no-newline-at-end churn cancel out).
+    `commit` may instead be the `git diff` arguments of an uncommitted change set, e.g. ("--cached",) or ("HEAD",)."""
     from collections import Counter
-    diff = git(g, "show", "--format=", "-U0", "--no-color", commit, "--", path).splitlines()
+    cmd = ("diff", *commit) if isinstance(commit, tuple) else ("show", "--format=", commit)
+    diff = git(g, *cmd, "-U0", "--no-color", "--", path).splitlines()
     removed = Counter(l[1:].rstrip() for l in diff if l.startswith("-") and not l.startswith("---"))
     added = Counter(l[1:].rstrip() for l in diff if l.startswith("+") and not l.startswith("+++"))
     return [l for l in (removed - added).elements() if l.strip()]
@@ -679,24 +682,43 @@ def history_errors(g: Path, base: str) -> tuple[list[str], list[str]]:
     Edited lines of judged cases or assertion lines are errors; other edited lines of eval code (docstrings, runner
     plumbing, fixture text) are warnings, since they rarely change what is graded. Returns (errors, warnings)."""
     errs, warns = [], []
-    for c in git(g, "rev-list", "--no-merges", "--reverse", f"{base}..HEAD").split():
-        files = [f for f in git(g, "diff-tree", "--no-commit-id", "-r", "--name-only", c).splitlines() if f.startswith("plugins/")]
+
+    def audit(label: str, files: list[str], rev, out_errs: list[str], hint: str, together: str = "in the same commit as",
+              skip: set[str] = frozenset()) -> set[str]:
+        """One change set (a commit, or the uncommitted changes): eval files edited together with the unit's code."""
         by_plugin: dict[str, list[str]] = {}
-        for f in files:
-            by_plugin.setdefault(f.split("/")[1], []).append(f)
+        for f in dict.fromkeys(files):
+            if f.startswith("plugins/"):
+                by_plugin.setdefault(f.split("/")[1], []).append(f)
+        hit = set()
         for plugin, fs in by_plugin.items():
-            evals = [f for f in fs if "/evals/" in f"/{f}"]
+            evals = [f for f in fs if "/evals/" in f"/{f}" and f not in skip]
             code = [f for f in fs if not is_bookkeeping(f) and "/.claude-plugin/" not in f"/{f}"]
             if not (evals and code):
                 continue
             for f in evals:
-                edited = [l for l in _removed_lines(g, c, f) if "TODO(new)" not in l]
+                edited = [l for l in _removed_lines(g, rev, f) if "TODO(new)" not in l]
                 graded = edited if f.endswith(".md") else [l for l in edited if ASSERTION.search(l)]
                 if edited:
-                    (errs if graded else warns).append(
-                        f"commit {c[:9]}: changes {len(graded or edited)} existing {'graded ' if graded else ''}line(s) of {f} "
-                        f"in the same commit as {plugin}'s code or SKILL.md ({code[0]}); edit cases and checks in a commit "
-                        "of their own (strange-loop section 5)")
+                    hit.add(f)
+                    (out_errs if graded else warns).append(
+                        f"{label}: changes {len(graded or edited)} existing {'graded ' if graded else ''}line(s) of {f} "
+                        f"{together} {plugin}'s code or SKILL.md ({code[0]}); {hint} (strange-loop section 5)")
+        return hit
+
+    for c in git(g, "rev-list", "--no-merges", "--reverse", f"{base}..HEAD").split():
+        audit(f"commit {c[:9]}", git(g, "diff-tree", "--no-commit-id", "-r", "--name-only", c).splitlines(), c, errs,
+              "edit cases and checks in a commit of their own")
+    # O33: the rule binds commits, but check runs before committing too: the staged index is the next commit (an error
+    # now, not after the commit is made), and the whole uncommitted tree would be if committed at once (a warning,
+    # since it may still be split into two commits).
+    names = ("--name-only", "--no-renames")
+    staged = audit("staged changes (the next commit)", git(g, "diff", "--cached", *names).splitlines(), ("--cached",),
+                   errs, "unstage one of them and commit the case or check edit on its own")
+    audit("uncommitted changes (staged, unstaged, untracked)", git(g, "diff", "HEAD", *names).splitlines()
+          + git(g, "ls-files", "--others", "--exclude-standard").splitlines(), ("HEAD",), warns,
+          "commit the case or check edit on its own, or check --base fails after the commit",
+          together="alongside uncommitted changes to", skip=staged)
     for f in git(g, "ls-tree", "-r", "--name-only", base, "--", "plugins").splitlines():
         name = Path(f).name
         if name not in ("LEARNINGS.md", "CHANGELOG.md"):
