@@ -60,10 +60,12 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
                                        --dry-run: print the plan (added, changed, removed, binary files, leaks), write
                                        nothing. Never commits, tags or pushes: it prints the commands for you
   python tools/docmap.py local         print what can be detected about this machine, for AGENTS.local.md
-  python tools/docmap.py worktrees [--remove]
+  python tools/docmap.py worktrees [--remove [--force]]
                                        linked worktrees whose branch is merged; --remove removes the clean ones
-                                       and deletes their branches (git branch -d). check: warning, error once idle
-                                       longer than worktree_stale_days
+                                       and deletes their branches (git branch -d). One that holds git-ignored files
+                                       other than tool caches (worktree_disposable) is kept unless --force; uncommitted
+                                       changes always keep it. check: warning, error once idle longer than
+                                       worktree_stale_days
   python tools/docmap.py docs [--all]  the audit queue: live (current, proposal) docs with their Status line, oldest
                                        verification first, then counts of retired docs and kept records; --all: every doc
   python tools/docmap.py next DIR      next free numeric prefix in DIR (keeps zero-padding; scans local branches and worktrees)

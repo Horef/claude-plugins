@@ -188,6 +188,64 @@ def results_provenance_warnings() -> list[str]:
     return out
 
 
+DECIDED_BY = re.compile(r"\bdecided by\b\W{0,4}\w", re.I)
+
+
+def repo_people() -> list[str]:
+    """Distinct commit authors by name (case folded): who could have made a decision. Tools are left out: a `[bot]`
+    name or address, and a shared address whose local part is noreply (agents commit as `Claude <noreply@anthropic.com>`;
+    GitHub's per-person `<id>+<login>@users.noreply.github.com` stays a person)."""
+    names = set()
+    for ln in git_out("log", "--format=%an\t%ae").splitlines():
+        name, _, email = ln.partition("\t")
+        local = email.strip().casefold().partition("@")[0]
+        if name.strip() and "[bot]" not in ln.casefold() and local not in ("noreply", "no-reply"):
+            names.add(name.strip().casefold())
+    return sorted(names)
+
+
+def decided_by_warnings() -> list[str]:
+    """Warn on decision entries that do not say who decided (a `Decided by:` line, or `decided by X` in the heading).
+    In a repo several people commit to, an entry that says "the user" was misread as the wrong person's decision (O68).
+    `decided_by = "auto"` checks only where git log shows more than one person; until `decided_by_since` is set, one
+    summary warning, so old logs are not flooded; then per entry, for entries dated on or after it."""
+    mode = str(ctx.CFG.get("decided_by", "auto")).lower()
+    if mode == "off":
+        return []
+    if mode not in ("auto", "warn"):
+        return [f'decided_by = "{mode}" is not a known value; use "auto", "warn" or "off"']
+    ix = next((ix for ix in ctx.CFG["indexes"] if ix.get("ids") and re.search(ix["ids"], "D1")), None)
+    if ix is None or not (ctx.ROOT / ix["file"]).exists():
+        return []
+    people = repo_people()
+    if mode == "auto" and len(people) < 2:
+        return []
+    since = str(ctx.CFG.get("decided_by_since") or "").strip()
+    since = (entry_dates(since) or [since])[0] if since else ""
+    from .docs import doc_entries
+    pat = re.compile(ix["pattern"])
+    out, missing = [], 0
+    for line_no, _head, body in doc_entries(ix["file"]):
+        m = pat.match(body.splitlines()[0])
+        if not m or DECIDED_BY.search(body.replace("**", "")):
+            continue
+        if since:
+            dates = entry_dates(body.splitlines()[0]) or entry_dates(body)
+            if dates and max(dates) < since:
+                continue
+            out.append(f"{ix['file']}:{line_no}: decision {m.group(1)} has no Decided by line ({len(people)} people commit "
+                       f"here; name who made the call, from the conversation or git log, never \"the user\")")
+        else:
+            missing += 1
+    if missing and not since:
+        import datetime
+        today = datetime.date.today().isoformat()
+        out.append(f'{ix["file"]}: {missing} decision {"entry has" if missing == 1 else "entries have"} no Decided by line '
+                   f'and {len(people)} people commit here; set decided_by_since = "{today}" to check only new ones, '
+                   f'or decided_by = "off"')
+    return out
+
+
 def runs_index_ids() -> tuple[str, set[str]]:
     """(runs_file, run_ids) parsed from the run index table (docs/RUNS.md or [tool.docmap.runs].out)."""
     rc = ctx.CFG.get("runs")
