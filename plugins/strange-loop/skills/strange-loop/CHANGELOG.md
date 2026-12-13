@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 2.9.2 (2026-12-13)
+- check --base also audits uncommitted work against 'graders and the graded don't change together': staged changes are checked as the next commit (error), the whole uncommitted tree as a warning, so the pre-commit run catches a case edited with the code it grades (O33) (O33)
+
 ## 2.9.1 (2026-12-08)
 - installed artifacts: version check against every installed copy, changes tagged auto/do/offer (from project-foundations 6.7.0)
 
