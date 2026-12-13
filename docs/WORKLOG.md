@@ -2,6 +2,13 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-13 - the owner's calls on the batch
+
+Owner: phase map row 3 (contrast 2.0); keep strange-loop's size exception; ask about a file adoption cannot place (O34); fail a lone oversize job at once (a retry alone cannot fit); model-router needs a lowest and highest allowed level and a way to drop poor-value rungs (xhigh).
+- scientific-figures 7.6.1, strange-loop 2.10.0 (O34), local-run-queue 0.4.1 (cases changed in their own commit first), model-router 0.50.0 (`settings.ladder`: floor, ceiling, off; one `allowedLadder` for reruns, auto mode, the raise, exploration and advice; the person's own picks win; `/router ladder`). The ladder change was built by a uni-deep helper (Opus 5.5 high, 1% of uni's 7d) and closed with the new `helpers.py kill` (no survivors).
+- Correction: the 0.49.0 report said the owner's auto mode was off; it is on, so a weak kind climbs by itself.
+Commands: scientific-figures eval pass (scratch venv; 3 morphio figures not run), strange-loop 63 tests OK, local-run-queue 17/17, model-router 268 pass + eval exit 0; `loop.py check --base origin/main` 0/0; `docmap.py check` 0 errors.
+
 ## 2026-12-13 - lessons in ten units, session-handoff mod, usage tool
 
 Owner: act on every open lesson; give the model its usage data; let the model hand a chat off to a fresh session (ask or auto mode; the brief written for itself). Approved the owner-call items (paper-premark O5, model-router O18, strange-loop O31 retry).

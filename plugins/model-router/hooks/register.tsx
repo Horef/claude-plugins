@@ -76,6 +76,15 @@ import {
   helpersLive,
   noHelperCli,
   nextRung,
+  atCeiling,
+  isAllowedRung,
+  ladderOf,
+  ladderProblems,
+  ladderText,
+  outsideBounds,
+  parseRung,
+  toggleRungOff,
+  withLadder,
   normKind,
   offeredModels,
   orderIsCustom,
@@ -3462,6 +3471,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     autoMinRuns: set.autoMinRuns !== D.autoMinRuns,
     autoOkPercent: set.autoOkPercent !== D.autoOkPercent,
     autoConfidence: set.autoConfidence !== D.autoConfidence,
+    ladder: !!set.ladder,
     run: set.helpers.run !== D.helpers.run,
     log: set.log !== D.log,
     herdrView: set.herdrView !== D.herdrView,
@@ -3485,7 +3495,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     helpers:
       set.helpers.enabled &&
       (differs.run || differs.fusion || set.helpers.script !== D.helpers.script || Object.keys(set.helpers.kinds).length > 0 || helperTiersDiffering.length > 0 || TIER_ORDER.some(orderDiffers)),
-    learning: differs.autoRoute || differs.autoExplore || differs.autoMinRuns || differs.autoOkPercent || differs.autoConfidence || Object.keys(set.kinds).length > 0 || Object.keys(set.kindTags).length > 0,
+    learning: differs.autoRoute || differs.autoExplore || differs.autoMinRuns || differs.autoOkPercent || differs.autoConfidence || differs.ladder || Object.keys(set.kinds).length > 0 || Object.keys(set.kindTags).length > 0,
     prices: set.models.length > 0 || models.some(priceDiffers),
     skills: Object.keys(set.skills).length > 0,
     diagnostics: differs.log || differs.herdrView || differs.updateCheck,
@@ -4156,6 +4166,9 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
               {`↑ Rerun on ${rungLabel(up)}`}
             </Button>
           )}
+          {!up && own.where === 'agent' && own.status === 'done' && atCeiling(runsOn(own, set, learned), set) && (
+            <Text key={`ceiling:${s.id}`} dimColor size="footnote">at the ceiling</Text>
+          )}
         </Box>
         {isOpen(s) && (
           <Box key={`details:${s.id}`} flexDirection="column" rowGap="xs" paddingLeft={4}>
@@ -4661,6 +4674,67 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
   const noPrice = models.filter(x => !priceOf(x, set)).length
   const notesCount = Object.keys(allNotes).length
   const kindsTuned = Object.keys(set.kinds).length
+
+  // Settings → Learning → Ladder (0.50.0): the rungs automatic moves may use. Press a rung to switch it off or on; the lowest and
+  // highest are pickers that offer only rungs on their side of the other bound, so the pane never sets a floor above the ceiling.
+  const ladderRow = () => {
+    const rungs = ladderOf(set)
+    const labels = rungs.map(rungLabel)
+    const b = set.ladder
+    const editBounds = (patch: { floor?: string; ceiling?: string }) => void editSettings($, s => withLadder(s, { ...s.ladder, ...patch }))
+    const withStored = (v: string | undefined, xs: string[]) => (v && !xs.includes(v) ? [v, ...xs] : xs)
+    const lo = b?.floor ? labels.indexOf(b.floor) : -1
+    const hi = b?.ceiling ? labels.indexOf(b.ceiling) : -1
+    const floorOpts = withStored(b?.floor, labels.filter((_, i) => hi < 0 || i <= hi))
+    const ceilOpts = withStored(b?.ceiling, labels.filter((_, i) => lo < 0 || i >= lo))
+    const outside = TIER_ORDER.flatMap(t => {
+      const where = outsideBounds(set.tiers[t], set)
+      return where ? [{ t, where }] : []
+    })
+    const problems = ladderProblems(set)
+
+    return settingRow(
+      'ladder',
+      'Ladder',
+      'Automatic moves (reruns, auto mode) stay inside these; your own picks win.',
+      null,
+      differs.ladder,
+      <Box key="ladder-body" flexDirection="column" rowGap="xs">
+        <Box key="ladder-rungs" flexDirection="row" flexWrap="wrap" columnGap="xs" rowGap="xs">
+          {rungs.map(r => {
+            const l = rungLabel(r)
+            const off = !!b?.off?.includes(l)
+            const inside = isAllowedRung(r, set)
+
+            return (
+              <Button key={`rung:${l}`} variant={inside ? 'primary' : 'secondary'} dimColor={!inside} onPress={() => void editSettings($, s => toggleRungOff(s, l))}>
+                {off ? `${l} off` : l}
+              </Button>
+            )
+          })}
+        </Box>
+        <Box key="ladder-bounds" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="xs" rowGap="xs">
+          <Text dimColor size="footnote">Lowest</Text>
+          {pick('ladder-floor', b?.floor ?? 'none', [{ value: 'none', label: 'none' }, ...floorOpts.map(x => ({ value: x, label: x }))], v => editBounds({ floor: v === 'none' ? undefined : v }))}
+          <Text dimColor size="footnote">highest</Text>
+          {pick('ladder-ceiling', b?.ceiling ?? 'none', [{ value: 'none', label: 'none' }, ...ceilOpts.map(x => ({ value: x, label: x }))], v => editBounds({ ceiling: v === 'none' ? undefined : v }))}
+          {b ? (
+            <Button key="ladder-reset" plain dimColor onPress={() => void editSettings($, s => withLadder(s, {}))}>
+              reset
+            </Button>
+          ) : null}
+        </Box>
+        {outside.map(({ t, where }) => (
+          <Text key={`ladder-tier:${t}`} dimColor size="footnote" wrap="wrap">
+            {`${t}'s default ${rungLabel(set.tiers[t])} is ${where === 'off' ? 'switched off' : where === 'below' ? 'below the lowest rung' : 'above the highest rung'}: your pick wins, its steps start there.`}
+          </Text>
+        ))}
+        {problems.map((p, i) => (
+          <Text key={`ladder-problem:${i}`} color="warning" size="footnote" wrap="wrap">{`⚠ ${p[0]!.toUpperCase()}${p.slice(1)}.`}</Text>
+        ))}
+      </Box>,
+    )
+  }
   const tagsEditedCount = Object.keys(set.kindTags).length
 
   // The three resets: the first click names what goes, the second does it.
@@ -5141,6 +5215,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
                   {dot(`model:${t}`, tierDiffers(t).model)}
                   {pick(`set-effort:${t}`, ts.effort, EFFORTS.map(x => ({ value: x, label: `${x} effort` })), v => edit({ effort: v as typeof ts.effort }))}
                   {dot(`effort:${t}`, tierDiffers(t).effort)}
+                  {outsideBounds(ts, set) ? <Text key={`tier-outside:${t}`} dimColor size="footnote">outside the ladder (Learning)</Text> : null}
                 </Box>
                 <Text dimColor size="footnote" wrap="wrap">{TIER_USE[t]}</Text>
               </Box>
@@ -5153,7 +5228,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
 
         {settingsGroup('helpers', 'Other subscriptions', !set.helpers.enabled ? 'off' : helperFails ? helperState : `${liveProviders(set).join(', ') || 'none'} · ${helperState.replace(/^ready · /, '')}`, { fail: helperFails, custom: groupDiffers.helpers }, helpersBody)}
 
-        {settingsGroup('learning', 'Learning', `auto ${set.autoRoute ? 'on' : 'off'} · ${kindsTuned ? `${kindsTuned} kind${kindsTuned === 1 ? '' : 's'} tuned` : 'no kinds tuned'}`, { custom: groupDiffers.learning }, () => [
+        {settingsGroup('learning', 'Learning', `auto ${set.autoRoute ? 'on' : 'off'} · ${kindsTuned ? `${kindsTuned} kind${kindsTuned === 1 ? '' : 's'} tuned` : 'no kinds tuned'}${set.ladder ? ` · ladder ${ladderOf(set).filter(r => isAllowedRung(r, set)).length} of ${ladderOf(set).length} rungs` : ''}`, { custom: groupDiffers.learning }, () => [
           switchRow(
             'auto-route',
             'Auto mode',
@@ -5193,6 +5268,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
             )}
             {dot('auto-confidence', differs.autoConfidence)}
           </Box>,
+          ladderRow(),
           ...Object.entries(set.kinds).map(([kind, r]) => (
             <Box key={`kind-default:${kind}`} flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" columnGap="sm">
               <Box flexDirection="row" columnGap="xs" flexShrink={1}>
@@ -5768,6 +5844,7 @@ const HELP = [
   '  /router                 open the pane',
   '  /router report          write a diagnostics report to send',
   '  /router update          check for a newer version and update it from here',
+  '  /router ladder          the lowest and highest rung automatic moves may use, and rungs switched off',
 ].join('\n')
 
 /** The installed version, read from this plugin's own plugin.json (undefined when it cannot be read). */
@@ -6001,6 +6078,32 @@ export const register: Register = (on, options) => {
       const waits = pendingJobs(set, projectInfo.key).map(w => `A command the lead set waits for your OK (${w.scope === 'project' ? 'this project' : 'all projects'}): ${w.command}`)
 
       return { text: [now, ...waits, `Change and test it in the pane: Settings → Cluster jobs (opened).`].join('\n') }
+    }
+    const ladderCmd = /^ladder(?:\s+(floor|ceiling|lowest|highest|off|on)\s+(\S+))?$/.exec(arg)
+    if (ladderCmd) {
+      const [, what, value] = ladderCmd as unknown as [string, string | undefined, string | undefined]
+      if (what && value) {
+        const set = await read($, settings)
+        const rung = parseRung(value)
+        const onLadder = rung && ladderOf(set).some(r => rungLabel(r) === rungLabel(rung))
+        const bound = what === 'floor' || what === 'lowest' ? 'floor' : what === 'ceiling' || what === 'highest' ? 'ceiling' : undefined
+        if (!(bound && value === 'none') && !onLadder) {
+          return { text: `Not a rung on the ladder: ${value}. Give one as model/effort, e.g. opus/xhigh.\n${ladderText(set)}` }
+        }
+        if (bound) await editSettings($, s => withLadder(s, { ...s.ladder, [bound]: value === 'none' ? undefined : rungLabel(rung!) }))
+        else {
+          const label = rungLabel(rung!)
+          const isOff = !!set.ladder?.off?.includes(label)
+          if (isOff !== (what === 'off')) await editSettings($, s => toggleRungOff(s, label))
+        }
+      } else if (arg !== 'ladder') {
+        return { text: 'Usage: /router ladder, /router ladder floor|ceiling <rung|none>, /router ladder off|on <rung> (a rung is model/effort, e.g. opus/xhigh).' }
+      }
+
+      return { text: `${ladderText(await read($, settings))}\nChange it in the pane: Settings → Learning → Ladder.` }
+    }
+    if (arg.startsWith('ladder')) {
+      return { text: 'Usage: /router ladder, /router ladder floor|ceiling <rung|none>, /router ladder off|on <rung> (a rung is model/effort, e.g. opus/xhigh).' }
     }
     const plansCmd = /^plans\s+(open|close|save)(?:\s+(\S+))?$/.exec(arg)
     if (plansCmd) {

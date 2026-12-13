@@ -29,9 +29,9 @@ Policy:
 - Protection by measurement: measured total > kill_gb with more than one job running -> SIGTERM the newest job's
   process group (SIGKILL after 60 s), requeue it (attempt+1, not counted as a failure) and hold it until the jobs
   that were running have ended. Jobs with may_exceed are never the victim of that.
-  A single job above kill_gb is stopped too (the line protects the machine, also from one job): it is requeued once
-  with its measured peak as its own estimate (job record floor_gb; it then runs alone), and if it again measures
-  above the line alone it is marked failed (its dependents blocked) with a message naming the two ways out: raise
+  A single job above kill_gb is stopped too (the line protects the machine, also from one job) and marked failed at
+  once (its dependents blocked; its measured peak kept as floor_gb): a job alone always starts, so a retry could only
+  cross the line again. The message names the two ways out: raise
   budget_gb / kill_gb, or give the job may_exceed (`add --may-exceed`, `add --replace` for a job already queued).
   A may_exceed job alone above the line is only logged. The stop happens at the next sample (sample_s).
 - Restart-safe: a job is done when all its `done` paths exist, or (no `done`) when it ended with exit 0. On start,
@@ -555,9 +555,9 @@ class Driver:
         del self.procs[name]
 
     def oversize(self, name: str, measured: float, kill: float) -> None:
-        """A job alone measures above the kill line: stop it. The first time it is requeued with its measured peak as
-        its own estimate (it can only run alone, never beside others); the second time it is marked failed, because
-        it has shown twice that it cannot fit, and retrying forever would hold the machine above the line."""
+        """A job alone measures above the kill line: stop it and mark it failed (dependents blocked). It is not
+        requeued: a job alone always starts, so a new estimate changes nothing and a rerun would cross the line again
+        (owner, 2026-12-13). Its measured peak is kept (floor_gb) for when the person reruns it."""
         rec = self.st["jobs"][name]
         rec["oversize"] = rec.get("oversize", 0) + 1
         rec["floor_gb"] = max(rec.get("floor_gb", 0.0), round(measured, 3))
@@ -565,19 +565,10 @@ class Driver:
         rec.update(pid=None, cur_gb=0.0, hold_for=None)
         fix = (f"to run it anyway raise the limits (runq.py set {self.q} budget_gb=N kill_gb=M) or give the job "
                f"may_exceed (runq.py add {self.q} --replace --name {name} ... --may-exceed), then runq.py start {self.q}")
-        if rec["oversize"] == 1:
-            rec["status"] = "pending"
-            rec["note"] = (f"stopped alone at {measured:.2f} GB > kill {kill:g} GB; requeued with {measured:.2f} GB as its "
-                           f"estimate; a second time above the line marks it failed")
-            self.log(f"!! OVERSIZE {name} attempt {rec['attempt']}: alone measures {measured:.2f} GB > kill {kill:g} GB; "
-                     f"STOPPED and requeued with its measured peak {measured:.2f} GB as its estimate. If it is above the "
-                     f"line alone again it is marked failed. {fix}")
-        else:
-            rec["status"], rec["fails"] = "failed", rec["fails"] + 1
-            rec["note"] = (f"FAILED: alone above kill {kill:g} GB on {rec['oversize']} attempts (peak {measured:.2f} GB); "
-                           f"not retried. {fix}")
-            self.log(f"!! FAILED {name}: alone measures {measured:.2f} GB > kill {kill:g} GB again on attempt "
-                     f"{rec['attempt']}; it cannot fit, not retried. {fix}")
+        rec["status"], rec["fails"] = "failed", rec["fails"] + 1
+        rec["note"] = f"FAILED: alone above kill {kill:g} GB (peak {measured:.2f} GB); it cannot fit, not retried. {fix}"
+        self.log(f"!! FAILED {name} attempt {rec['attempt']}: alone measures {measured:.2f} GB > kill {kill:g} GB; "
+                 f"STOPPED; it cannot fit alone, so it is not retried. {fix}")
 
     # ---- main loop
     def run(self) -> int:

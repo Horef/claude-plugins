@@ -4581,6 +4581,7 @@ test('/router help: at most 12 plain lines: what it does, the three steps, the c
       '  /router                 open the pane',
       '  /router report          write a diagnostics report to send',
       '  /router update          check for a newer version and update it from here',
+      '  /router ladder          the lowest and highest rung automatic moves may use, and rungs switched off',
       `Guide: ${GUIDE_URL}`,
       'Version 7.8.9.',
     ].join('\n'),

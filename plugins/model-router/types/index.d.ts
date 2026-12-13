@@ -201,6 +201,8 @@ export type Settings = {
   autoConfidence: number
   /** Auto mode tries the rung below a learned one now and then (one run in EXPLORE.every + 1), so a cheaper rung can earn its place. */
   autoExplore: boolean
+  /** Bounds on automatic moves along the ladder (reruns, auto mode, its tries below, advice) (0.50.0); absent while none is set. */
+  ladder?: LadderBounds
   /** Models known beyond the defaults: seen in usage or added by name. */
   models: Model[]
   /** Prices set in Settings, over the defaults; a model with none has no price. */
@@ -224,6 +226,13 @@ export type Settings = {
   jobPending?: Record<string, { command: string; at?: string }>
   /** Who approved the command in force for a scope, when not the person in the pane: 'auto-approve', or their words the lead quoted (0.45). */
   jobApprovedBy?: Record<string, string>
+}
+
+/** The rungs automatic moves may use, as rung labels ("opus/xhigh"): at or above `floor`, at or below `ceiling`, none of `off`. */
+export type LadderBounds = {
+  floor?: string
+  ceiling?: string
+  off?: string[]
 }
 
 export type JobCheckConfig = {

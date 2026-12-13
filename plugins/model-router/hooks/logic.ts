@@ -1,12 +1,12 @@
 // Pure helpers for model-router: prices, the escalation ladder, history statistics, text formatting.
-import type { Effort, HelperChoice, HelperConfig, HelperPick, HelperRuns, HelperState, HelperTotals, HelperUsage, HistoryEntry, Model, ModelNews, ModelNote, ModelsCache, ModelTag, ModelsReport, PlanNode, Proposal, Price, Rung, Settings, Step, StepDraft, StepKnown, StepLinks, Tier, Usage, Verdict, Where } from '../types'
+import type { Effort, HelperChoice, LadderBounds, HelperConfig, HelperPick, HelperRuns, HelperState, HelperTotals, HelperUsage, HistoryEntry, Model, ModelNews, ModelNote, ModelsCache, ModelTag, ModelsReport, PlanNode, Proposal, Price, Rung, Settings, Step, StepDraft, StepKnown, StepLinks, Tier, Usage, Verdict, Where } from '../types'
 import { TAGS, findNote, normId } from './notes'
 import { asDeps, asGate, cleanLinks, stepMetaText } from './plans'
 import { DEFAULT_SETTINGS, EFFORTS, FUSION, LADDER, LEARN, MODELS, NEW_MODEL_RUNGS, PRESETS, PRICES, SETUP_HEAVY, TIER_ORDER } from './tiers'
 
 // Pure helpers: no engine, no state. The hooks module owns everything that touches `$`.
 
-export const VERSION = '0.49.0'
+export const VERSION = '0.50.1'
 export const PANE = 'model-router'
 export const PLAN_TOOL = 'mcp__model-router__plan'
 export const STEP_TAG = /^\s*\[([^\]]+)\]/
@@ -80,7 +80,7 @@ export const addUsage = (a: Usage, b: Usage): Usage => ({
 export const isSetupHeavy = (u: Usage) =>
   u.output < SETUP_HEAVY.maxOutput && u.input + u.cacheWrite + u.cacheRead > SETUP_HEAVY.minRead
 
-type Ladder = Pick<Settings, 'models' | 'prices'>
+type Ladder = Pick<Settings, 'models' | 'prices'> & { ladder?: LadderBounds }
 
 /** Where a rung sits: by its model's price, then its thinking level; undefined for a model with no price. */
 const rank = (r: Rung, set?: Ladder) => {
@@ -89,21 +89,145 @@ const rank = (r: Rung, set?: Ladder) => {
   return at < 0 ? undefined : at * 10 + EFFORTS.indexOf(r.effort)
 }
 
-/** The rung above where a step runs now, or undefined at the top (or on a model with no price). */
+/** A rung label as stored ("opus/xhigh"): a model name, a slash and one of the thinking levels; anything else is undefined. */
+export const parseRung = (v: unknown): Rung | undefined => {
+  if (typeof v !== 'string') return undefined
+  const m = /^([A-Za-z0-9][\w.-]{0,79})\/([a-z]+)$/.exec(v.trim())
+
+  return m && EFFORTS.includes(m[2] as Effort) ? { model: m[1]!, effort: m[2] as Effort } : undefined
+}
+
+/** Stored ladder bounds, cleaned: valid rung labels only, each switched-off rung once; undefined when nothing is set. */
+export const ladderBoundsOf = (v: unknown): LadderBounds | undefined => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const b = v as Record<string, unknown>
+  const label = (x: unknown) => {
+    const r = parseRung(x)
+
+    return r ? rungLabel(r) : undefined
+  }
+  const floor = label(b.floor)
+  const ceiling = label(b.ceiling)
+  const off = Array.isArray(b.off) ? [...new Set(b.off.map(label).filter((x): x is string => !!x))] : []
+  const out: LadderBounds = { ...(floor ? { floor } : {}), ...(ceiling ? { ceiling } : {}), ...(off.length ? { off } : {}) }
+
+  return Object.keys(out).length ? out : undefined
+}
+
+/** Why the bounds cannot all apply, in the person's words: a bound whose model has no price, or a floor above the ceiling. */
+export const ladderProblems = (set: Ladder): string[] => {
+  const b = set.ladder
+  if (!b) return []
+  const out: string[] = []
+  for (const [name, v] of [['lowest', b.floor], ['highest', b.ceiling]] as const) {
+    const r = v ? parseRung(v) : undefined
+    if (r && rank(r, set) === undefined) out.push(`the ${name} rung ${v} has no price, so it is not on the ladder and does not apply: give ${r.model} a price or pick another`)
+  }
+  const lo = b.floor ? parseRung(b.floor) : undefined
+  const hi = b.ceiling ? parseRung(b.ceiling) : undefined
+  if (lo && hi && rank(lo, set) !== undefined && rank(hi, set) !== undefined && rank(lo, set)! > rank(hi, set)!) {
+    out.push(`the lowest rung ${b.floor} is above the highest ${b.ceiling}, so no rung is allowed and nothing moves by itself`)
+  }
+  if (b.ceiling || b.floor || b.off?.length) {
+    if (allowedLadder(set).length === 0 && !out.some(x => x.includes('no rung is allowed'))) out.push('every rung of the ladder is switched off or outside the bounds, so nothing moves by itself')
+  }
+
+  return out
+}
+
+/**
+ * Whether automatic moves may use a rung: it has a price, is not switched off and lies within the floor and ceiling (by rank, so
+ * a rung off the ladder between them counts too). With no bounds set every priced rung is allowed, as before 0.50.0. A bound
+ * whose model has no price cannot be placed and does not apply (ladderProblems says so in the pane and in /router ladder).
+ */
+export const isAllowedRung = (r: Rung, set?: Ladder) => {
+  const at = rank(r, set)
+  if (at === undefined) return false
+  const b = set?.ladder
+  if (!b) return true
+  if (b.off?.includes(rungLabel(r))) return false
+  const bound = (v: string | undefined) => {
+    const x = v ? parseRung(v) : undefined
+
+    return x ? rank(x, set) : undefined
+  }
+  const lo = bound(b.floor)
+  const hi = bound(b.ceiling)
+
+  return (lo === undefined || at >= lo) && (hi === undefined || at <= hi)
+}
+
+/** The ladder automatic moves use (reruns, auto mode's rungs, its tries below, advice): `ladderOf` within the person's bounds. */
+export const allowedLadder = (set?: Ladder): Rung[] => ladderOf(set).filter(r => isAllowedRung(r, set))
+
+/** The ladder without the person's bounds (what is above or below a rung on the whole ladder). */
+const unbounded = (set?: Ladder): Ladder | undefined => (set ? { models: set.models, prices: set.prices } : undefined)
+
+/** The rung above where a step runs now on the allowed ladder, or undefined at the top, at the ceiling (or on a model with no price). */
 export const nextRung = (r: Rung, set?: Ladder) => {
   const at = rank(r, set)
 
-  return at === undefined ? undefined : ladderOf(set).find(x => rank(x, set)! > at)
+  return at === undefined ? undefined : allowedLadder(set).find(x => rank(x, set)! > at)
 }
 
-/** The rung below, for a tier or kind that runs above what it needs. */
+/** The rung below on the allowed ladder, for a tier or kind that runs above what it needs; undefined at the floor. */
 export const prevRung = (r: Rung, set?: Ladder) => {
   const at = rank(r, set)
 
-  return at === undefined ? undefined : [...ladderOf(set)].reverse().find(x => rank(x, set)! < at)
+  return at === undefined ? undefined : [...allowedLadder(set)].reverse().find(x => rank(x, set)! < at)
+}
+
+/** A rung with nothing allowed above it although the whole ladder goes higher: the person's ceiling (or switched-off rungs) stop the climb there. */
+export const atCeiling = (r: Rung, set?: Ladder) => !nextRung(r, set) && !!nextRung(r, unbounded(set))
+
+/** A person's tier default outside the bounds (their pick wins; the pane notes it): 'below' the floor, 'above' the ceiling, 'off'. */
+export const outsideBounds = (r: Rung, set: Ladder): 'below' | 'above' | 'off' | undefined => {
+  const b = set.ladder
+  const at = rank(r, set)
+  if (!b || at === undefined) return undefined
+  if (b.off?.includes(rungLabel(r))) return 'off'
+  const lo = b.floor ? parseRung(b.floor) : undefined
+  const hi = b.ceiling ? parseRung(b.ceiling) : undefined
+  if (lo && rank(lo, set) !== undefined && at < rank(lo, set)!) return 'below'
+  if (hi && rank(hi, set) !== undefined && at > rank(hi, set)!) return 'above'
+
+  return undefined
 }
 
 export const rungLabel = (r: Rung) => `${r.model}/${r.effort}`
+
+/** The settings with new ladder bounds (cleaned by ladderBoundsOf), the `ladder` key left out when none is set. */
+export const withLadder = (s: Settings, b: LadderBounds): Settings => {
+  const { ladder: _old, ...rest } = s
+  void _old
+  const ladder = ladderBoundsOf(b)
+
+  return ladder ? { ...rest, ladder } : rest
+}
+
+/** A rung switched off if on, back on if off (pane: press a rung; /router ladder off|on). */
+export const toggleRungOff = (s: Settings, label: string): Settings => {
+  const off = s.ladder?.off ?? []
+
+  return withLadder(s, { ...s.ladder, off: off.includes(label) ? off.filter(x => x !== label) : [...off, label] })
+}
+
+/** The ladder in one line for /router ladder: each rung, marked when switched off (×) or outside the lowest and highest (·), with the bounds. */
+export const ladderText = (set: Settings) => {
+  const b = set.ladder
+  const rungs = ladderOf(set).map(r => {
+    const l = rungLabel(r)
+
+    return b?.off?.includes(l) ? `×${l}` : isAllowedRung(r, set) ? l : `·${l}`
+  })
+
+  return [
+    `Ladder: ${rungs.join('  ')}`,
+    `Lowest: ${b?.floor ?? 'none'} · highest: ${b?.ceiling ?? 'none'} · switched off: ${b?.off?.join(', ') || 'none'}`,
+    'Automatic moves (reruns, auto mode) stay inside these; your own picks win. (× switched off, · outside lowest/highest)',
+    ...ladderProblems(set).map(p => `Note: ${p}.`),
+  ].join('\n')
+}
 
 /** Per kind, the rung auto mode runs it on, and from how many runs that was learned. */
 export type Learned = Record<string, { rung: Rung; n: number; explore?: Rung; raised?: { weak: number } }>
@@ -448,6 +572,8 @@ export const mergeSettings = (stored: (Partial<Settings> & { compact?: boolean }
   autoOkPercent: wholeIn(stored?.autoOkPercent, 1, 100) ?? DEFAULT_SETTINGS.autoOkPercent,
   autoConfidence: wholeIn(stored?.autoConfidence, 50, 99) ?? DEFAULT_SETTINGS.autoConfidence,
   autoExplore: stored?.autoExplore === true,
+  // Kept out while none is set, so settings without bounds read and write back as before 0.50.
+  ...((b => (b ? { ladder: b } : {}))(ladderBoundsOf(stored?.ladder))),
   models: Array.isArray(stored?.models) ? stored.models.filter(m => typeof m === 'string' && !MODELS.includes(m)) : [],
   prices: { ...(stored?.prices && typeof stored.prices === 'object' ? stored.prices : {}) },
   log: stored?.log !== false,
@@ -1062,7 +1188,7 @@ export const suggestions = (h: readonly HistoryEntry[], set: Settings): Suggesti
   return [...byTier, ...byKind]
 }
 
-/** Auto mode: per kind, the cheapest rung that did it well (ok or overkill in at least `autoOkPercent` of at least `autoMinRuns` runs there). */
+/** Auto mode: per kind, the cheapest allowed rung (allowedLadder's bounds) that did it well (ok or overkill in at least `autoOkPercent` of at least `autoMinRuns` runs there). */
 export const learnedRungs = (h: readonly HistoryEntry[], set: Settings): Learned => {
   const out: Learned = {}
   const runs = voicedRuns(h).filter(isAgentRun)
@@ -1072,7 +1198,7 @@ export const learnedRungs = (h: readonly HistoryEntry[], set: Settings): Learned
     const good = [...by.values()]
       .filter(xs => xs.length >= set.autoMinRuns && (xs.filter(isGood).length * 100) / xs.length >= set.autoOkPercent)
       .map(xs => ({ rung: { model: xs[0]!.model!, effort: xs[0]!.effort! }, n: xs.length }))
-      .filter(g => rank(g.rung, set) !== undefined)
+      .filter(g => isAllowedRung(g.rung, set))
       .sort((a, b) => rank(a.rung, set)! - rank(b.rung, set)!)
     if (good[0]) out[kind] = good[0]
   }

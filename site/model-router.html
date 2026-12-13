@@ -173,6 +173,29 @@
 </div>
 </details>
 
+<details class="card" id="ladder">
+<summary><span class="t">Ladder: the lowest, the highest and switched-off rungs <span class="tag">needs 0.50.0</span></span><span class="d">Keep reruns and auto mode away from rungs that are poor value</span></summary>
+<div class="card-body">
+<h4>What it is</h4>
+<p>Reruns and auto mode move a step one rung at a time along the ladder (Haiku low → … → Opus xhigh → Fable high). The <strong>Ladder</strong> row sets how far they may go: a <em>lowest</em> rung, a <em>highest</em> rung, and rungs you switch off. Automatic moves (a rerun's next rung, auto mode's learned rung, its climb, its tries one rung down, and the advice) stay inside these; a switched-off rung is skipped, so with Opus xhigh off a rerun from Opus high goes straight to Fable high. At the highest rung a rerun is not offered and the finished step says <code>at the ceiling</code>. Your own picks win: a model set on a step, a level's default or a kind's default you applied are used as they are.</p>
+<h4>Do you need it?</h4>
+<p>Only if you know a rung costs much more than it gives (xhigh thinking often does), or a level is never worth it for your work. With nothing set, the ladder is used whole, as before.</p>
+<h4>What you need</h4>
+<p>model-router 0.50.0 or later.</p>
+<h4>Turn it on</h4>
+<ol class="steps">
+  <li>Press <em>Settings ▸</em>, then open the group <em>Learning</em>.</li>
+  <li>Under <em>Ladder</em>, press a rung to switch it off (it then reads <code>opus/xhigh off</code>); press it again to switch it back on.</li>
+  <li>Optional: pick the <em>Lowest</em> and <em>highest</em> rung.</li>
+  <li>Or type <code>/router ladder off opus/xhigh</code>, <code>/router ladder ceiling opus/high</code>, <code>/router ladder floor sonnet/medium</code> (<code>none</code> clears a bound); <code>/router ladder</code> shows what is set.</li>
+</ol>
+<h4>Check it works</h4>
+<p>The group's closed line adds <code>ladder 6 of 8 rungs</code>. A level whose default lies outside the bounds is noted under the Ladder row and beside the level in Models per level.</p>
+<h4>Turn it off</h4>
+<p>Press <em>reset</em> beside the pickers, or switch the rungs back on and set both pickers to <em>none</em>.</p>
+</div>
+</details>
+
 <details class="card" id="helpers">
 <summary><span class="t">Helpers: run steps on your other subscriptions</span><span class="d">Kiro, GitHub Copilot, Antigravity, Codex, another Claude account</span></summary>
 <div class="card-body">

@@ -2,6 +2,12 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.50.1 (2026-12-13)
+- /router help lists /router ladder (owner)
+
+## 0.50.0 (2026-12-13)
+- ladder bounds (owner request 2026-12-13): a lowest and highest rung and rungs switched off (Settings > Learning > Ladder, /router ladder); reruns, auto mode's learned, raised and explored rungs and the advice use only the allowed rungs (opus/xhigh off: opus/high climbs to fable/high), a climb at the highest says at the ceiling; your own picks win, a level default outside is noted
+
 ## 0.49.0 (2026-12-13)
 - auto mode climbs: a kind weak too often on its rung to be chance (exact binomial test at a stated confidence, autoConfidence 95 default, Settings > Learning) starts one rung higher; before it only learned rungs that did well, so a kind always weak on Sonnet never left it (O18)
 

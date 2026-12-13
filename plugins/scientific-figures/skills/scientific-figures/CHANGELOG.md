@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 7.6.1 (2026-12-13)
+- phase map default contrast 2.0 (owner's choice from the comparison)
+
 ## 7.6.0 (2026-12-13)
 - raster and spike_train draw one path per colour group (SVG 4-5x smaller); cyclic colour map sf_phase (OKLab, WCAG contrast >= 3 on white); P.nolint on a text exempts everything crossing it (O15, O16)
 
