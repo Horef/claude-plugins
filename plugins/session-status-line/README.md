@@ -1,6 +1,6 @@
 # session-status-line
 
-A compact status line above the prompt that shows the state of a session at a glance. Besides what Claude Code exposes to mods, it reads a few outside budgets (Kiro, Copilot, Codex, Antigravity, Claude extra usage) every five minutes where their logins exist, and shows the 5h / 7d limits of your other Claude accounts on the same machine; `/status-line quotas off` stops that.
+A compact status line above the prompt that shows the state of a session at a glance. Besides what Claude Code exposes to mods, it reads a few outside budgets (Kiro, Copilot, Codex, Antigravity, Claude extra usage) every five minutes where their logins exist, and shows the 5h / 7d limits of your other Claude accounts on the same machine; `/status-line quotas off` stops that. The model in the chat can read the same figures through a `usage` tool (see "For the model").
 
 **Start here**
 
@@ -86,12 +86,27 @@ Each Claude account has its own config dir (`CLAUDE_CONFIG_DIR`, default `~/.cla
 
 Optional live read: when a reading is over ten minutes old and the other account's OAuth token is readable (macOS Keychain item `Claude Code-credentials[-<key>]`, else `<config dir>/.credentials.json`) and not expired, the mod asks `api.anthropic.com/api/oauth/usage` for fresher figures, at most every five minutes per account. It never refreshes a token (that would log the other session out) and never stores or shows it. On macOS the first read may make Keychain ask for permission; `/status-line live off` turns the live read off.
 
+## For the model: the usage tool
+
+The mod registers one tool, `mcp__session-status-line__usage` (it appears as `usage`), so the model in the chat can read what the line shows: its own usage and limits, and the budgets of the other agents it can hand work to. The model calls it before it starts long or parallel work, before it chooses a helper or another Claude account, and when you ask about limits. You can ask for it as well ("how much of my 7d limit is left? which helper has room?").
+
+Input: `{ "fresh": true }` (optional). Without it the answer comes from the readings the line already has, which are about five minutes old at most in a chat you work in (a headless run reads nothing until a `fresh` call). With `fresh: true` the mod first re-reads the helper budgets and other accounts whose reading is older than five minutes, with the same readers and the same shared store as the line, and never more often than that cadence allows (a second `fresh` call within five minutes reads nothing; one slow reader, agy, can take up to a minute). No new endpoint is used.
+
+Output: compact JSON with up to three parts, each left out when it has no data, as on the line:
+- `session`: model and effort, `context` (used, total, percent), `limits` (`5h`, `7d`: percent, `resetsAt` as ISO, `resetsIn` as "in 4h14m", and `runsOutIn` when the line shows ⚠: at the pace so far that limit is full in that time, before its reset), `costUsd`, `lastTurn`, `compactions`, `turns`, `cache` (time left, or lapsed) and `warmer` (on or off, warms sent, end time).
+- `helpers`: one entry per outside budget the line shows (Kiro, Copilot, Codex, each agy group, Argon, Claude extra usage) with its percent (or used and limit), reset, `runsOutIn`, `readingAge` and `stale` (the line's dim `~`). A budget whose latest read failed keeps its last good figures and says `readFailed: <the error>` with the age of that reading; a Kiro login gone stale says `needsLogin`.
+- `accounts`: the other Claude accounts: label, `5h` and `7d` windows with resets, `runsOutIn`, `readingAge`, `stale`.
+
+No token, e-mail, organization id, account key or config path is in the answer. `/status-line quotas off` also stops the fresh reads: the answer then carries the session's own figures and `outsideBudgets: off`, and no helpers or accounts. The tool reads only; it changes nothing.
+
+On Team and Enterprise accounts Claude Code's built-in `cc-plugin-sec-default` plugin may withhold the tools a person's mods register (the mod API's `register` says it withholds them while it would refuse them). Where that happens the model never sees `usage`, and the line is the only view: see "Team and Enterprise accounts" above for the same plugin's other effects. `/status-line debug` lists "usage tool" under its last misses when the engine refused the registration; a tool that was registered but withheld shows nothing there, so check the tool list of a chat (`/mcp`) when the model says it has no such tool.
+
 ## Commands
 
 - `/status-line help`: a one-minute tour (what it shows, the most useful commands, the guide).
 - `/status-line`: toggle; `on` / `off`.
 - `/status-line auto|one|rows`: layout. `auto` (default) uses one line when it fits, else the rows; `two` still works and means `rows`.
-- `/status-line quotas on|off`: read the outside budgets or not (on by default); `on` reads them now.
+- `/status-line quotas on|off`: read the outside budgets or not (on by default); `on` reads them now. Off also stops the usage tool's fresh reads.
 - `/status-line account-label <name>`: how this account appears in the other accounts' status lines (`reset` restores the default); with no name it shows the current one.
 - `/status-line live on|off`: the optional live read of other accounts' limits (on by default).
 - `/status-line warm [on | off | now | forever | for <span> | until HH:MM | every <minutes> | every-chat on|off | every-chat for <span>|forever | helpers on|off | idle-compact on|off | skip-compact | status | help]`: the cache warmer (above).
@@ -109,8 +124,9 @@ Colours, thresholds, icons, widths, drop order and the groups are in the `CONFIG
 
 ## Known limits
 
+- The `usage` tool is registered at the start of every chat, interactive or not, but is verified only against the function-hooks test runner; whether the engine lists it on a Team or Enterprise account (sec-default) is not verified on one.
 - Claude Code does not announce a model or effort change between turns, so those update at the next request (model: at most a minute).
 - Chats compacted before this mod was loaded start at 0; `/clear` starts a new conversation and resets the count.
 - The Codex limits are verified against a live response (a free plan: one monthly window); how a paid plan's `secondary_window` looks is taken from Codex's rollout format. The Linux Kiro path and the live read of another account's usage (`utilization` field) are not verified against a real install.
 - The cache warmer learns the cache's lifetime from the main conversation's cache writes; a request that only read the cache does not say it, so a chat whose first request this session only read assumes 1 h until one writes. That a warm's read renews the 1 h lifetime is the API's documented behaviour, first seen live on 2026-11-21 (`warm now` read 161k tokens); a warm after 50 idle minutes is the check.
-- Tests (`tests/render.test.tsx`, `tests/accounts.test.tsx`, `tests/behaviour.test.tsx`, `tests/warm.test.tsx`, `tests/idle.test.tsx`, `tests/update.test.tsx`) run in Claude Code's function-hooks test runner: `claude plugin test plugins/session-status-line`. They are not run in CI.
+- Tests (`tests/render.test.tsx`, `tests/accounts.test.tsx`, `tests/behaviour.test.tsx`, `tests/warm.test.tsx`, `tests/idle.test.tsx`, `tests/update.test.tsx`, `tests/usage.test.tsx`) run in Claude Code's function-hooks test runner: `claude plugin test plugins/session-status-line`. They are not run in CI.

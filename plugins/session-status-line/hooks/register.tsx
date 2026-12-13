@@ -286,18 +286,36 @@ const bindingReset = (id: string, wins: (Win | undefined)[], now: number, ic: Ic
   return !Number.isNaN(r) && r > now ? [{ id, glue: true, pieces: [{ text: ` ${ic.reset}${fmtSpan(r - now)}`, dim: true }] }] : []
 }
 
+/** The time until the first of these windows runs out at its pace so far, before it resets; null when none will (a budget already used up counts as none: the line says so in red). */
+const soonestPace = (wins: { percent?: number; resetsAt?: string; ms?: number }[], now: number): number | null => {
+  const left = wins.filter(w => (w.percent ?? 0) < 100).map(w => paceLeft(w.percent, w.resetsAt, w.ms, now)).filter((x): x is number => x !== null)
+  return left.length ? Math.min(...left) : null
+}
+
 /** The window that runs out first at its pace so far, before it resets, as a glued ` ⚠2h` segment; nothing when none will. */
 const paceSegment = (id: string, wins: { percent?: number; resetsAt?: string; ms?: number }[], now: number, ic: Icons): Segment[] => {
-  // A budget already used up says so in red; ⚠ is for one still to run out.
-  const left = wins.filter(w => (w.percent ?? 0) < 100).map(w => paceLeft(w.percent, w.resetsAt, w.ms, now)).filter((x): x is number => x !== null)
-  if (!left.length) return []
-  const soonest = Math.min(...left)
+  const soonest = soonestPace(wins, now)
+  if (soonest === null) return []
   return [{ id, glue: true, pieces: [{ text: ` ${ic.pace}${fmtSpan(soonest)}`, color: CONFIG.colors[soonest < 3_600_000 ? 'crit' : 'high'] }] }]
 }
 const withMs = (w: Win) => ({ ...w, ms: labelMs(w.label) })
 
 /** A group of one named Gemini model (`Gemini 4 Argon`), as against the shared `Gemini Models`. */
 const OWN_MODEL = /gemini\s+\d[\d.]*\s+\w/i
+
+type AgyGroup = NonNullable<Quota['groups']>[number]
+
+/** Each agy group's short tag (`G` Gemini, `C` Claude and GPT, else its first word); two groups with one tag stay apart. */
+const agyTags = (groups: AgyGroup[]): { g: AgyGroup; tag: string }[] => {
+  const used = new Set<string>()
+  return groups.map(g => {
+    const name = /gemini/i.test(g.name) ? 'G' : /claude|gpt/i.test(g.name) ? 'C' : g.name.trim().split(/\s+/)[0].slice(0, 7)
+    let tag = name
+    for (let n = 2; used.has(tag); n++) tag = `${name}${n}`
+    used.add(tag)
+    return { g, tag }
+  })
+}
 
 /** Kiro, Copilot, Codex, Antigravity and the other Claude accounts: label, % used, overage, reset; Claude extra usage once it matters. */
 const quotaSegments = (q: Quotas, u: Usage, now: number, ic: Icons): Segment[] => {
@@ -330,13 +348,7 @@ const quotaSegments = (q: Quotas, u: Usage, now: number, ic: Icons): Segment[] =
       // model (`Gemini 4 Argon`) has its own limit and keeps its own line, named after the model.
       const groups = item.groups ?? []
       const own = groups.filter(g => OWN_MODEL.test(g.name))
-      const used = new Set<string>()
-      for (const g of groups) {
-        if (own.includes(g)) continue
-        const name = /gemini/i.test(g.name) ? 'G' : /claude|gpt/i.test(g.name) ? 'C' : g.name.trim().split(/\s+/)[0].slice(0, 7)
-        let tag = name
-        for (let n = 2; used.has(tag); n++) tag = `${name}${n}` // two groups with one tag stay apart
-        used.add(tag)
+      for (const { g, tag } of agyTags(groups.filter(g => !own.includes(g)))) {
         const wins: Win[] = [
           ...(g.five !== undefined ? [{ label: '5h', percent: g.five, resetsAt: g.fiveResetsAt }] : []),
           ...(g.week !== undefined ? [{ label: '7d', percent: g.week, resetsAt: g.weekResetsAt }] : []),
@@ -1147,15 +1159,19 @@ async function refreshQuotas($: EngineInterface, force = false): Promise<void> {
   return reading
 }
 
+/** What `$.store` keeps of the outside budgets, shared by all chats: the time of the last read attempt, the readings, and why a reader gave nothing in it. */
+type SavedReadings = { at: number; items: Quota[]; errors?: Record<string, string> }
+
 async function readQuotas($: EngineInterface, force: boolean) {
   {
     const now = await $.clock.now()
-    const saved = (await $.store.get('quotaReadings')) as { at: number; items: Quota[] } | undefined
+    const saved = (await $.store.get('quotaReadings')) as SavedReadings | undefined
     if (!force && saved && now - saved.at < CONFIG.quotas.everyMs) {
       await update($, quotas, q => ({ ...q, at: saved.at, items: saved.items }))
       return
     }
     const prev = saved?.items ?? (await read($, quotas)).items
+    for (const id of ['kiro', 'copilot', 'codex', 'agy', 'extra']) delete misses[id] // what a reader says now, not an old failure
     const caught = (id: string) => (err: unknown) => miss(id, `threw: ${String(err).slice(0, 120)}`)
     // Side by side: a slow reader (agy waits up to 60 s) does not hold up the others; each keeps its own error handling.
     const readers = {
@@ -1163,11 +1179,14 @@ async function readQuotas($: EngineInterface, force: boolean) {
     }
     const got = Object.fromEntries(await Promise.all(Object.entries(readers).map(async ([id, p]) => [id, await p.catch(caught(id))]))) as Record<string, Quota | null>
     const items: Quota[] = []
+    // Why a reader gave nothing this time (the usage tool tells the model about a reading it could not renew).
+    const errors: Record<string, string> = {}
     for (const [id, fresh] of Object.entries(got)) {
+      if (!fresh) errors[id] = misses[id] ?? 'no reading'
       const keep = fresh ?? prev.find(p => p.id === id)
       if (keep) items.push(keep)
     }
-    await $.store.set('quotaReadings', { at: now, items })
+    await $.store.set('quotaReadings', { at: now, items, errors })
     await update($, quotas, q => ({ ...q, at: now, items }))
   }
 }
@@ -1813,6 +1832,152 @@ const updateCheckCommand = async ($: EngineInterface, sub: string): Promise<stri
 }
 
 // ─── Hooks ───────────────────────────────────────────────────────────────
+// ─── The usage tool (for the model) ──────────────────────────────────────
+// The figures the line shows, as a tool the model can call: `mcp__session-status-line__usage`. Same sources as the
+// line (`$.session.usage()` through the stored usage, the shared `quotaReadings`, the other accounts' files); no new
+// endpoint. A part with no data is left out; no token, e-mail, org id or config path goes into the answer.
+const USAGE_TOOL = `mcp__${MOD}__usage`
+
+const USAGE_DESCRIPTION = [
+  'Usage and limits right now, as the status line shows them: this session (model, effort, context fill, 5h and 7d limits with reset times, cost, cache and warmer), the helper CLIs\' budgets (Kiro, Copilot, Codex, agy, Argon, Claude extra usage) and your person\'s other Claude accounts (5h and 7d).',
+  'runsOutIn is the status line\'s pace warning: at the pace so far that limit is full in that time, before its reset. Helper and account readings can be up to 5 minutes old (readingAge; stale: much older; readFailed: the last read failed, the figures are the last good ones); fresh: true first re-reads those older than 5 minutes (may take up to a minute).',
+  'Call it before starting long or parallel work, before choosing a helper or another account, and when the person asks about limits or usage.',
+].join('\n')
+
+type Facts = Record<string, unknown>
+
+const iso = (ms: number) => new Date(ms).toISOString()
+
+/** A reset as the line shows it: a future one only, as an ISO time and "in 4h14m". */
+const resetFacts = (resetsAt: string | undefined, now: number): Facts => {
+  const r = resetsAt ? Date.parse(resetsAt) : NaN
+  return !Number.isNaN(r) && r > now ? { resetsAt: iso(r), resetsIn: `in ${fmtSpan(r - now)}` } : {}
+}
+
+/** A reading's age and, once the line would dim it, `stale`. */
+const ageFacts = (at: number, oldMs: number, now: number): Facts => ({ readingAge: fmtSpan(now - at), ...(now - at > oldMs ? { stale: true } : {}) })
+
+/** Windows by label (`5h`, `7d`): share used and reset; a window whose reset has passed counts as unused, as on the line. */
+const windowsFacts = (wins: Win[], now: number): Facts =>
+  Object.fromEntries(wins.map(w => liveWin(w, now)!).map(w => [w.label, { percent: Math.round(w.percent), ...resetFacts(w.resetsAt, now) }]))
+
+/** The line's ⚠ for these windows: `runsOutIn` when one runs out first at its pace, before it resets. */
+const paceFacts = (wins: { percent?: number; resetsAt?: string; ms?: number }[], now: number): Facts => {
+  const left = soonestPace(wins, now)
+  return left === null ? {} : { runsOutIn: fmtSpan(left) }
+}
+
+/** Windows as the line paces them: one whose reset has passed counts as unused, each with its length from its label. */
+const paced = (wins: Win[], now: number) => wins.map(w => withMs(liveWin(w, now)!))
+
+/** Everything the usage tool answers, as one object. `fresh` first re-reads the outside budgets whose reading is older than the cadence. */
+async function usageFacts($: EngineInterface, fresh: boolean): Promise<Facts> {
+  await Promise.all([refreshModel($), refreshUsage($)])
+  let refreshError: string | undefined
+  if (fresh && (await read($, quotas)).on) {
+    // The readers keep to their own cadence: a read attempt younger than CONFIG.quotas.everyMs is not repeated, and
+    // another account's live read waits for its own (liveAfterMs, liveEveryMs).
+    try {
+      await refreshQuotas($)
+      await refreshAccounts($)
+    } catch (err) {
+      refreshError = String(err).slice(0, 160)
+    }
+  }
+  const now = await $.clock.now()
+  const [s, u, q, w] = await Promise.all([read($, stats), read($, usage), read($, quotas), read($, warm)])
+  const stored = (await $.store.get('quotaReadings')) as SavedReadings | undefined
+  const readings: SavedReadings = stored && stored.at >= q.at ? stored : { at: q.at, items: q.items }
+
+  const session: Facts = {}
+  const model = shortModel(s.model) ?? shortModel(s.apiModel) ?? s.model?.slice(0, 18)
+  if (model) session.model = model
+  if (s.effort !== null) session.effort = typeof s.effort === 'number' ? fmt(s.effort) : CONFIG.effortLabels[s.effort] ?? s.effort
+  const pct = u.percent ?? (u.tokens !== undefined && u.window ? Math.round((u.tokens / u.window) * 100) : undefined)
+  if (u.tokens !== undefined || u.window !== undefined) session.context = { used: u.tokens, total: u.window, percent: pct }
+  const limits: Facts = {}
+  for (const lim of u.limits ?? []) {
+    const known = CONFIG.limits[lim.kind]
+    limits[known?.label ?? lim.kind.replace(/_/g, ' ')] = {
+      percent: Math.round(lim.percentUsed), ...resetFacts(lim.resetsAt, now),
+      ...paceFacts([{ percent: lim.percentUsed, resetsAt: lim.resetsAt, ms: known?.ms }], now),
+    }
+  }
+  if (Object.keys(limits).length) session.limits = limits
+  if (u.costUsd !== undefined) session.costUsd = Math.round(u.costUsd * 100) / 100
+  if (s.lastTurnMs !== null) session.lastTurn = fmtTurn(s.lastTurnMs)
+  session.compactions = s.compactions
+  if (s.turns > 0) session.turns = s.turns
+  const ends = cacheEnds(w)
+  if (ends !== null) session.cache = now < ends ? { left: fmtSpan(ends - now) } : { lapsed: `${fmtSpan(now - ends)} ago` }
+  session.warmer = w.on
+    ? { on: true, warmsSent: w.count, ...(w.until !== null ? { until: iso(w.until) } : {}), ...(autoRested(w, now) ? { resting: true } : {}) }
+    : { on: false }
+
+  const out: Facts = { at: iso(now), session }
+  if (!q.on) {
+    out.outsideBudgets = 'off (/status-line quotas off): helpers and other accounts are not read'
+    return out
+  }
+  if (refreshError) out.refreshFailed = refreshError
+
+  // A budget whose reader gave nothing in the latest attempt keeps its last good reading, and says why.
+  const budget = (item: Quota, extra: Facts): Facts => ({
+    ...extra,
+    ...ageFacts(item.at, CONFIG.quotas.oldMs, now),
+    ...(readings.errors?.[item.id] && item.at < readings.at ? { readFailed: readings.errors[item.id] } : {}),
+  })
+  const helpers: Facts[] = []
+  const claudeFull = (u.limits ?? []).some(l => l.percentUsed >= 100)
+  for (const item of readings.items) {
+    if (item.id === 'extra') {
+      if (item.spent === undefined || (item.spent <= 0 && !claudeFull)) continue
+      helpers.push(budget(item, {
+        name: 'Claude extra usage', used: item.spent, ...(item.cap ? { limit: item.cap, percent: Math.round((item.spent / item.cap) * 100) } : {}), currency: item.currency,
+      }))
+    } else if (item.id === 'agy') {
+      const groups = item.groups ?? []
+      const wins = (g: AgyGroup): Win[] => [
+        ...(g.five !== undefined ? [{ label: '5h', percent: g.five, resetsAt: g.fiveResetsAt }] : []),
+        ...(g.week !== undefined ? [{ label: '7d', percent: g.week, resetsAt: g.weekResetsAt }] : []),
+      ]
+      for (const { g, tag } of agyTags(groups.filter(g => !OWN_MODEL.test(g.name)))) {
+        if (!wins(g).length) continue
+        helpers.push(budget(item, { name: `agy ${tag}`, group: g.name, windows: windowsFacts(wins(g), now), ...paceFacts(paced(wins(g), now), now) }))
+      }
+      for (const g of groups.filter(g => OWN_MODEL.test(g.name) && g.week !== undefined)) {
+        const week = { label: '7d', percent: g.week!, resetsAt: g.weekResetsAt }
+        helpers.push(budget(item, {
+          name: g.name.trim().split(/\s+/).pop(), percent: Math.round(g.week!), ...resetFacts(g.weekResetsAt, now),
+          ...paceFacts([{ ...week, ms: CONFIG.limits.seven_day.ms }], now),
+        }))
+      }
+    } else if (item.id === 'codex') {
+      if (!item.windows?.length) continue
+      helpers.push(budget(item, { name: 'Codex', windows: windowsFacts(item.windows, now), ...paceFacts(paced(item.windows, now), now) }))
+    } else {
+      const name = item.label ?? (item.id === 'kiro' ? 'Kiro' : 'Copilot')
+      if (item.login) helpers.push(budget(item, { name, needsLogin: true }))
+      else if (item.percent !== undefined) {
+        helpers.push(budget(item, {
+          name, percent: Math.round(item.percent), ...(item.spent ? { overage: item.spent, currency: item.currency } : {}), ...resetFacts(item.resetsAt, now),
+          ...paceFacts([{ percent: item.percent, resetsAt: item.resetsAt, ms: monthBefore(item.resetsAt) }], now),
+        }))
+      }
+    }
+  }
+  if (helpers.length) out.helpers = helpers
+
+  const accounts: Facts[] = []
+  for (const a of q.accounts ?? []) {
+    const wins = [a.five, a.week].filter((x): x is Win => !!x)
+    if (!wins.length) continue
+    accounts.push({ label: a.label, windows: windowsFacts(wins, now), ...paceFacts(paced(wins, now), now), ...ageFacts(a.at, CONFIG.accounts.oldMs, now) })
+  }
+  if (accounts.length) out.accounts = accounts
+  return out
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // A store with nothing in it: this mod has never run here (an upgrading user's store is not empty).
@@ -1829,6 +1994,18 @@ export const register: Register = on => {
     const savedLive = await $.store.get('accountsLive')
     if (typeof savedLive === 'boolean') liveOn = savedLive
 
+    await $.tool.register({
+      name: 'usage',
+      description: USAGE_DESCRIPTION,
+      inputSchema: {
+        type: 'object',
+        properties: { fresh: { type: 'boolean', description: 'Re-read the helper and account readings that are older than 5 minutes before answering (default false: answer from the readings the status line already has).' } },
+      },
+      isDeferred: false,
+      isReadOnly: true,
+      isConcurrencySafe: true,
+      title: 'Usage and limits',
+    }).catch(err => miss('usage tool', `not registered: ${String(err).slice(0, 120)}`))
     await $.command.register({
       name: 'status-line',
       description: 'Session status line: help, toggle, on | off, layout auto | one | rows, quotas on | off, account-label <name>, live on | off, warm [on | off | now | for 8h | until 07:30 | every 50m], update [dismiss], update-check on | off, or debug',
@@ -1939,6 +2116,12 @@ export const register: Register = on => {
     const value = await update($, enabled, cur => (arg === 'on' ? true : arg === 'off' ? false : !cur))
     await $.store.set('enabled', value)
     return { text: `Session status line ${value ? 'on' : 'off'}.` }
+  })
+
+  // The usage tool: the line's figures for the model. Answers at tool.call, ahead of the permission check; it reads only.
+  on('tool.call', { tool: USAGE_TOOL }, async ($, e) => {
+    const fresh = (e as unknown as { fresh?: unknown }).fresh === true
+    return { result: JSON.stringify(await usageFacts($, fresh)) }
   })
 
   // `/model` and friends: pick up the new model right away.
