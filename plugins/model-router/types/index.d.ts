@@ -228,11 +228,13 @@ export type Settings = {
   jobApprovedBy?: Record<string, string>
 }
 
-/** The rungs automatic moves may use, as rung labels ("opus/xhigh"): at or above `floor`, at or below `ceiling`, none of `off`. */
+/** The rungs automatic moves may use, as rung labels ("opus/xhigh"): at or above `floor`, at or below `ceiling`, none of `off`; `add`: rungs added to the default ladder (0.51.0). */
 export type LadderBounds = {
   floor?: string
   ceiling?: string
   off?: string[]
+  /** Extra rungs (model/effort) for a known priced model, placed in rank order with the defaults; a default rung is only switched off. */
+  add?: string[]
 }
 
 export type JobCheckConfig = {

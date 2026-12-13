@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.51.0 (2026-12-13)
+- ladder: add your own rungs (owner request 2026-12-13): settings.ladder.add, an Add a rung picker and remove in Settings > Learning > Ladder, /router ladder add|remove <rung>; opus/medium or fable/medium sit in rank order among the defaults
+
 ## 0.50.1 (2026-12-13)
 - /router help lists /router ladder (owner)
 

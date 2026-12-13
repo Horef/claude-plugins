@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, EFFORTS, FUSION, LADDER, LEARN, MODELS, NEW_MODEL_RUN
 
 // Pure helpers: no engine, no state. The hooks module owns everything that touches `$`.
 
-export const VERSION = '0.50.1'
+export const VERSION = '0.51.0'
 export const PANE = 'model-router'
 export const PLAN_TOOL = 'mcp__model-router__plan'
 export const STEP_TAG = /^\s*\[([^\]]+)\]/
@@ -63,12 +63,42 @@ export const modelOrder = (set?: Pick<Settings, 'models' | 'prices'>): Model[] =
     .filter(m => priceOf(m, set))
     .sort((a, b) => priceOf(a, set)!.output - priceOf(b, set)!.output || priceOf(a, set)!.input - priceOf(b, set)!.input)
 
+type Ladder = Pick<Settings, 'models' | 'prices'> & { ladder?: LadderBounds }
+
 // The default ladder's thinking levels per model, so with only the defaults known the ladder is LADDER.
 const DEFAULT_RUNGS = LADDER.reduce<Record<string, Effort[]>>((by, r) => ({ ...by, [r.model]: [...(by[r.model] ?? []), r.effort] }), {})
 
-/** The escalation ladder from the known models, by price: each default keeps its rungs, a new model gets medium and high. */
-export const ladderOf = (set?: Pick<Settings, 'models' | 'prices'>): Rung[] =>
+/** The default rungs of the known priced models, by price: each default model keeps its rungs, a new model gets medium and high. */
+const baseLadder = (set?: Pick<Settings, 'models' | 'prices'>): Rung[] =>
   modelOrder(set).flatMap(model => (DEFAULT_RUNGS[model] ?? NEW_MODEL_RUNGS).map(effort => ({ model, effort })))
+
+/**
+ * The escalation ladder from the known models, by price: the default rungs, plus the rungs the person added (`ladder.add`,
+ * 0.51.0) for a known priced model, de-duplicated and in rank order (by model price, then thinking level), so opus/medium sits
+ * between sonnet/high and opus/high. An added rung whose model has no price or is not known is not on the ladder (ladderProblems says so).
+ */
+export const ladderOf = (set?: Ladder): Rung[] => {
+  const base = baseLadder(set)
+  const added = addedLabels(set)
+    .map(parseRung)
+    .filter((r): r is Rung => !!r && rank(r, set) !== undefined)
+
+  return added.length ? [...base, ...added].sort((a, b) => rank(a, set)! - rank(b, set)!) : base
+}
+
+/** The rungs the person added that are not default rungs, as labels (a model with no price keeps its added rungs here, off the ladder). */
+export const addedLabels = (set?: Ladder): string[] => {
+  const base = new Set(baseLadder(set).map(rungLabel))
+
+  return (set?.ladder?.add ?? []).filter(l => !base.has(l))
+}
+
+/** Every model/effort of the known priced models that is not on the ladder yet, cheapest first: what the pane's add picker offers. */
+export const addableRungs = (set?: Ladder): Rung[] => {
+  const have = new Set(ladderOf(set).map(rungLabel))
+
+  return modelOrder(set).flatMap(model => EFFORTS.map(effort => ({ model, effort }))).filter(r => !have.has(rungLabel(r)))
+}
 
 export const addUsage = (a: Usage, b: Usage): Usage => ({
   input: a.input + b.input,
@@ -80,7 +110,6 @@ export const addUsage = (a: Usage, b: Usage): Usage => ({
 export const isSetupHeavy = (u: Usage) =>
   u.output < SETUP_HEAVY.maxOutput && u.input + u.cacheWrite + u.cacheRead > SETUP_HEAVY.minRead
 
-type Ladder = Pick<Settings, 'models' | 'prices'> & { ladder?: LadderBounds }
 
 /** Where a rung sits: by its model's price, then its thinking level; undefined for a model with no price. */
 const rank = (r: Rung, set?: Ladder) => {
@@ -97,7 +126,7 @@ export const parseRung = (v: unknown): Rung | undefined => {
   return m && EFFORTS.includes(m[2] as Effort) ? { model: m[1]!, effort: m[2] as Effort } : undefined
 }
 
-/** Stored ladder bounds, cleaned: valid rung labels only, each switched-off rung once; undefined when nothing is set. */
+/** Stored ladder bounds, cleaned: valid rung labels only, each switched-off and each added rung once; undefined when nothing is set. */
 export const ladderBoundsOf = (v: unknown): LadderBounds | undefined => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
   const b = v as Record<string, unknown>
@@ -108,8 +137,10 @@ export const ladderBoundsOf = (v: unknown): LadderBounds | undefined => {
   }
   const floor = label(b.floor)
   const ceiling = label(b.ceiling)
-  const off = Array.isArray(b.off) ? [...new Set(b.off.map(label).filter((x): x is string => !!x))] : []
-  const out: LadderBounds = { ...(floor ? { floor } : {}), ...(ceiling ? { ceiling } : {}), ...(off.length ? { off } : {}) }
+  const labelsOf = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map(label).filter((x): x is string => !!x))] : [])
+  const off = labelsOf(b.off)
+  const add = labelsOf(b.add)
+  const out: LadderBounds = { ...(floor ? { floor } : {}), ...(ceiling ? { ceiling } : {}), ...(off.length ? { off } : {}), ...(add.length ? { add } : {}) }
 
   return Object.keys(out).length ? out : undefined
 }
@@ -122,6 +153,10 @@ export const ladderProblems = (set: Ladder): string[] => {
   for (const [name, v] of [['lowest', b.floor], ['highest', b.ceiling]] as const) {
     const r = v ? parseRung(v) : undefined
     if (r && rank(r, set) === undefined) out.push(`the ${name} rung ${v} has no price, so it is not on the ladder and does not apply: give ${r.model} a price or pick another`)
+  }
+  for (const l of addedLabels(set)) {
+    const r = parseRung(l)
+    if (r && rank(r, set) === undefined) out.push(`the added rung ${l} is not on the ladder: ${r.model} is not a known model with a price, so it does not apply: give ${r.model} a price or remove the rung`)
   }
   const lo = b.floor ? parseRung(b.floor) : undefined
   const hi = b.ceiling ? parseRung(b.ceiling) : undefined
@@ -160,8 +195,9 @@ export const isAllowedRung = (r: Rung, set?: Ladder) => {
 /** The ladder automatic moves use (reruns, auto mode's rungs, its tries below, advice): `ladderOf` within the person's bounds. */
 export const allowedLadder = (set?: Ladder): Rung[] => ladderOf(set).filter(r => isAllowedRung(r, set))
 
-/** The ladder without the person's bounds (what is above or below a rung on the whole ladder). */
-const unbounded = (set?: Ladder): Ladder | undefined => (set ? { models: set.models, prices: set.prices } : undefined)
+/** The ladder without the person's bounds (what is above or below a rung on the whole ladder); the rungs they added are part of it. */
+const unbounded = (set?: Ladder): Ladder | undefined =>
+  set ? { models: set.models, prices: set.prices, ...(set.ladder?.add ? { ladder: { add: set.ladder.add } } : {}) } : undefined
 
 /** The rung above where a step runs now on the allowed ladder, or undefined at the top, at the ceiling (or on a model with no price). */
 export const nextRung = (r: Rung, set?: Ladder) => {
@@ -212,7 +248,15 @@ export const toggleRungOff = (s: Settings, label: string): Settings => {
   return withLadder(s, { ...s.ladder, off: off.includes(label) ? off.filter(x => x !== label) : [...off, label] })
 }
 
-/** The ladder in one line for /router ladder: each rung, marked when switched off (×) or outside the lowest and highest (·), with the bounds. */
+/** A rung added to the ladder (pane: the add picker; /router ladder add); one already on the ladder is left as it is. */
+export const addRung = (s: Settings, label: string): Settings =>
+  ladderOf(s).some(r => rungLabel(r) === label) ? s : withLadder(s, { ...s.ladder, add: [...(s.ladder?.add ?? []), label] })
+
+/** An added rung taken off again (it leaves `add`, and `off` too since nothing is left to switch off); a default rung stays: it only switches off. */
+export const removeRung = (s: Settings, label: string): Settings =>
+  withLadder(s, { ...s.ladder, add: (s.ladder?.add ?? []).filter(x => x !== label), off: (s.ladder?.off ?? []).filter(x => x !== label) })
+
+/** The ladder in one line for /router ladder: each rung, marked when switched off (×) or outside the lowest and highest (·), with the bounds and the rungs added. */
 export const ladderText = (set: Settings) => {
   const b = set.ladder
   const rungs = ladderOf(set).map(r => {
@@ -223,7 +267,7 @@ export const ladderText = (set: Settings) => {
 
   return [
     `Ladder: ${rungs.join('  ')}`,
-    `Lowest: ${b?.floor ?? 'none'} · highest: ${b?.ceiling ?? 'none'} · switched off: ${b?.off?.join(', ') || 'none'}`,
+    `Lowest: ${b?.floor ?? 'none'} · highest: ${b?.ceiling ?? 'none'} · switched off: ${b?.off?.join(', ') || 'none'} · added: ${addedLabels(set).join(', ') || 'none'}`,
     'Automatic moves (reruns, auto mode) stay inside these; your own picks win. (× switched off, · outside lowest/highest)',
     ...ladderProblems(set).map(p => `Note: ${p}.`),
   ].join('\n')
