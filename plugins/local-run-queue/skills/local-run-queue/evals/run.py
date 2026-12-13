@@ -403,7 +403,8 @@ def test_unsampled_job_keeps_estimate(tmp):
 
 
 def test_lone_job_above_kill_is_stopped(tmp):
-    """O5: the kill line applies to a single job: stopped, requeued once with its peak as estimate, then failed."""
+    """O5: the kill line applies to a single job: stopped and failed at once (alone it always starts, so a retry
+    with a new estimate would only cross the line again; owner, 2026-12-13)."""
     q = Q(tmp, "oversize", budget=0.5, kill=0.12)
     q.add("small", 5, 0.3, prio=1)
     q.add("big", 200, 30, est_gb=0.05, prio=2)  # holds ~0.2 GB, declared 0.05; would run 30 s if never stopped
@@ -411,8 +412,8 @@ def test_lone_job_above_kill_is_stopped(tmp):
     t0 = time.time()
     L = q.run(timeout=40)
     assert time.time() - t0 < 25, "the lone job was not stopped"
-    assert count(L, "OVERSIZE big") == 1 and "STOPPED and requeued" in L[idx(L, "OVERSIZE big")], "\n".join(L)
-    assert count(L, "START big") == 2, "one requeue, then failed: " + "\n".join(L)
+    assert count(L, "FAILED big") == 1 and "STOPPED" in L[idx(L, "FAILED big")], "\n".join(L)
+    assert count(L, "START big") == 1, "failed at the first stop, never requeued: " + "\n".join(L)
     s = q.state()["jobs"]
     assert s["big"]["status"] == "failed" and s["big"]["floor_gb"] > 0.12 and s["big"]["pid"] is None, s["big"]
     assert s["small"]["status"] == "done" and s["child"]["status"] == "blocked", s
@@ -424,15 +425,15 @@ def test_lone_job_above_kill_is_stopped(tmp):
     assert "est  0.05" not in plan.replace("0.05 GB", "0.05"), plan
 
 
-def test_lone_job_second_chance(tmp):
-    """O5: above the line once, within it the second time: requeued, then runs to the end with its measured estimate."""
-    q = Q(tmp, "second", budget=0.5, kill=0.12)
+def test_lone_job_not_retried(tmp):
+    """O5 (owner, 2026-12-13): a job stopped alone above the line is not requeued, even one that might use less on a
+    second run: it fails with its measured peak recorded, and the person chooses (raise the limits or may_exceed)."""
+    q = Q(tmp, "noretry", budget=0.5, kill=0.12)
     q.add("big", 200, 1.0, f"--lean-after {q.work}/marker", est_gb=0.05)
     L = q.run(timeout=40)
-    assert count(L, "OVERSIZE big") == 1 and count(L, "START big") == 2 and count(L, "FAILED big") == 0, "\n".join(L)
+    assert count(L, "START big") == 1 and count(L, "FAILED big") == 1, "\n".join(L)
     j = q.state()["jobs"]["big"]
-    assert j["status"] == "done" and j["attempt"] == 2 and j["floor_gb"] > 0.12 and j["fails"] == 0, j
-    assert "est" in L[idx(L, "START big attempt 2")] and "est 0.05" not in L[idx(L, "START big attempt 2")]
+    assert j["status"] == "failed" and j["attempt"] == 1 and j["floor_gb"] > 0.12, j
 
 
 def test_may_exceed_opt_out(tmp):
@@ -514,7 +515,7 @@ def test_add_wakes_driver(tmp):
 TESTS = [test_tree_measurement, test_admission_budget, test_est_override_and_peak, test_kill_requeue,
          test_after_and_blocked, test_restart_skips_done, test_dynamic_job, test_stop_and_pause, test_status_plan,
          test_start_detaches, test_wait, test_unsampled_job_keeps_estimate,
-         test_lone_job_above_kill_is_stopped, test_lone_job_second_chance, test_may_exceed_opt_out, test_add_replace,
+         test_lone_job_above_kill_is_stopped, test_lone_job_not_retried, test_may_exceed_opt_out, test_add_replace,
          test_add_wakes_driver]
 
 
