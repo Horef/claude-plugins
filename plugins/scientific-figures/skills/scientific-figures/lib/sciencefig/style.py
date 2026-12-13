@@ -246,3 +246,79 @@ class ColorKey:
 CMAP_SEQ = "Blues"
 CMAP_DIV = "RdBu_r"    # blue <-> red with light neutral midpoint
 CMAP_PERCEPTUAL = "viridis"
+
+# ---------------------------------------------------------------- cyclic (phase, angle, orientation) colour map
+# For quantities that wrap around (phase, direction, orientation, time of day): the last colour equals the
+# first. Matplotlib's cyclic maps (twilight, hsv) pass through near-white or near-saturated yellow, which
+# vanishes on a white page; this one keeps every colour dark enough to read on white.
+CMAP_CYCLIC = "sf_phase"
+CYCLIC_MIN_CONTRAST = 3.0   # WCAG 2.1 success criterion 1.4.11 (non-text contrast): graphics against their background
+CYCLIC_L_SWING = 0.20       # OKLab L range along the loop; DeltaL = 0.2 is a clear step in the grayscale copy
+CYCLIC_HUE0 = 0.0           # OKLab hue (degrees) at position 0
+CYCLIC_LIGHT_HUE = 110.0    # OKLab hue of yellow: the hue the sRGB gamut lets be lightest (and blue, 290 deg, darkest)
+
+
+def _oklab_to_linear(L, a, b):
+    l_ = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    m_ = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    s_ = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3
+    return (4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+            -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+            -0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_)
+
+
+def contrast_on_white(hex_color):
+    """WCAG contrast ratio of a colour against white (1 = invisible, 21 = black)."""
+    h = _norm_hex(hex_color).lstrip("#")
+    lin = [((c / 12.92) if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+           for c in (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))]
+    return 1.05 / (0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2] + 0.05)
+
+
+def cyclic_colors(n, *, min_contrast, l_swing, hue0=0.0, light_hue=110.0):
+    """n+1 hex colours around a closed loop in OKLab (the last equals the first), every one with a WCAG
+    contrast of at least `min_contrast` against white.
+
+    Construction (all numbers come from the two required arguments and the sRGB gamut, none is tuned):
+    hue goes once round the OKLab a-b plane; lightness follows L = L_hi - l_swing * (1 - cos(h - light_hue)) / 2,
+    lightest at yellow and darkest at blue, which are the hues the gamut can make that light and dark, so a
+    constant chroma can be as large as possible; L_hi starts at the lightness whose luminance gives exactly
+    `min_contrast` on white (L = Y^(1/3) for a neutral) and is lowered until every sample, with its chroma,
+    meets it; chroma is the largest constant value for which every sample is inside sRGB (bisection).
+    `min_contrast` has no default: 3 is the WCAG bar for graphics, 4.5 for text. Raises ValueError when the
+    constraints cannot be met (swing too large for the contrast asked)."""
+    import math
+    y_max = 1.05 / min_contrast - 0.05
+    if not 0 < y_max < 1 or not 0 < l_swing < 1:
+        raise ValueError(f"cyclic_colors: min_contrast={min_contrast} and l_swing={l_swing} must give 0 < Y < 1")
+    hues = [math.radians(hue0) + 2 * math.pi * k / n for k in range(n)]
+    light = math.radians(light_hue)
+
+    def lightness(L_hi, h):
+        return L_hi - l_swing * (1 - math.cos(h - light)) / 2
+
+    def in_gamut(L_hi, C):
+        return all(0 <= v <= 1 for h in hues
+                   for v in _oklab_to_linear(lightness(L_hi, h), C * math.cos(h), C * math.sin(h)))
+
+    def gamma(v):
+        return 12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
+
+    def build(L_hi):
+        lo, hi = 0.0, 0.4
+        for _ in range(40):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if in_gamut(L_hi, mid) else (lo, mid)
+        C = lo
+        cols = ["#" + "".join(f"{round(255 * gamma(min(1.0, max(0.0, v)))):02x}"
+                              for v in _oklab_to_linear(lightness(L_hi, h), C * math.cos(h), C * math.sin(h)))
+                for h in hues]
+        return cols
+
+    L_hi = y_max ** (1 / 3)
+    while L_hi - l_swing > 0.05:
+        cols = build(L_hi)
+        if min(contrast_on_white(c) for c in cols) >= min_contrast:
+            return cols + cols[:1]
+        L_hi -= 0.002
+    raise ValueError(f"cyclic_colors: no loop with swing {l_swing} reaches contrast {min_contrast} on white")

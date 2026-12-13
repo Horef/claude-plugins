@@ -370,15 +370,43 @@ def decimate(x, y, n=800):
 
 
 # ------------------------------------------------------------------ neuro data helpers
+def _tick_line(ax, times, y, height, color, lw):
+    """All spikes of one trial (or one trial group) as ONE NaN-separated line, so the exported SVG holds a
+    single <path> instead of one per spike (a 20-trial raster: 337 kB as ax.vlines, 74 kB as one line).
+    Butt caps keep the tick ends exactly where vlines puts them. `y` is a scalar or one value per spike."""
+    t = np.asarray(times, float).ravel()
+    if t.size == 0:
+        return None
+    yy = np.broadcast_to(np.asarray(y, float), t.shape)
+    nan = np.full(t.shape, np.nan)
+    xs = np.column_stack([t, t, nan]).ravel()
+    ys = np.column_stack([yy - height / 2, yy + height / 2, nan]).ravel()
+    line, = ax.plot(xs, ys, color=color, lw=lw, solid_capstyle="butt", solid_joinstyle="miter")
+    line.set_snap(True)  # as ax.vlines: pixel-snapped in raster previews (the SVG is vector, unaffected)
+    line._sf_ticks = True  # row marks: spikes of different hues are told apart by row, not by line style
+    return line
+
+
 def spike_train(ax, times, y=0, height=0.8, color=S.INK, lw=1.3):
-    """Vertical ticks at spike times (one trial)."""
-    ax.vlines(times, y - height / 2, y + height / 2, color=color, lw=lw)
+    """Vertical ticks at spike times (one trial), drawn as one path."""
+    _tick_line(ax, times, y, height, color, lw)
 
 
 def raster(ax, trials, color=S.INK, lw=1.0, height=0.75):
-    """trials: list of arrays of spike times; trial i drawn at y=i."""
-    for i, t in enumerate(trials):
-        ax.vlines(t, i - height / 2, i + height / 2, color=color, lw=lw)
+    """trials: list of arrays of spike times; trial i drawn at y=i. `color` is one colour or one per trial;
+    trials of the same colour share one path, so the SVG has one <path> per colour, not one per spike."""
+    colors = [color] * len(trials) if matplotlib.colors.is_color_like(color) else list(color)
+    if len(colors) != len(trials):
+        raise ValueError(f"raster: {len(trials)} trials but {len(colors)} colours (give one colour or one per trial)")
+    groups = {}
+    for i, (t, c) in enumerate(zip(trials, colors)):
+        key = matplotlib.colors.to_hex(c, keep_alpha=True)
+        ts, ys = groups.setdefault(key, ([], []))
+        t = np.asarray(t, float).ravel()
+        ts.append(t)
+        ys.append(np.full(t.shape, float(i)))
+    for key, (ts, ys) in groups.items():
+        _tick_line(ax, np.concatenate(ts), np.concatenate(ys), height, key, lw)
     ax.set_ylim(-0.8, len(trials) - 0.2)
 
 
@@ -400,6 +428,19 @@ def scale_bar(ax, x, y, length, label, vertical=False, color=S.INK, lw=1.6, size
         ax.plot([x, x + length], [y, y], color=color, lw=lw, solid_capstyle="butt", clip_on=False)
         ax.annotate(label, (x + length / 2, y), xytext=(0, -4), textcoords="offset points",
                     va="top", ha="center", size=size, color=color, annotation_clip=False)
+
+
+def cyclic_cmap(min_contrast=S.CYCLIC_MIN_CONTRAST, l_swing=S.CYCLIC_L_SWING, name=S.CMAP_CYCLIC, n=256):
+    """Cyclic colour map for phase, direction or orientation (position 0 and 1 are the same colour), built in
+    OKLab so that every colour keeps a WCAG contrast of at least `min_contrast` (3, the bar for graphics)
+    against white; see style.cyclic_colors for the construction. Registered as "sf_phase" (S.CMAP_CYCLIC)
+    when this module is imported, so `cmap=S.CMAP_CYCLIC` works anywhere afterwards."""
+    cols = S.cyclic_colors(n, min_contrast=min_contrast, l_swing=l_swing, hue0=S.CYCLIC_HUE0,
+                           light_hue=S.CYCLIC_LIGHT_HUE)
+    return matplotlib.colors.LinearSegmentedColormap.from_list(name, cols, N=n)
+
+
+matplotlib.colormaps.register(cyclic_cmap(), name=S.CMAP_CYCLIC, force=True)
 
 
 # ------------------------------------------------------------------ lint
@@ -555,7 +596,8 @@ def _lint_rules(fig, texts):
         label_hues = [h for t, _ in texts if t.axes is ax and (h := _hue(t.get_color())) is not None]
         for l in ax.get_lines():
             if (not l.get_visible() or l.get_linestyle() in ("None", "") and l.get_marker() in ("None", "", None)
-                    or len(l.get_xydata()) < 2 or getattr(l, "_sf_nolint", False)):
+                    or len(l.get_xydata()) < 2 or getattr(l, "_sf_nolint", False)
+                    or getattr(l, "_sf_ticks", False)):
                 continue
             h = _hue(l.get_color())
             if h is None or any(_hue_gap(h, lh) <= HUE_GAP for lh in label_hues):
@@ -621,8 +663,8 @@ def lint(fig, margin=1, min_size=None):
                 probs.append(f"TEXT OVERLAP: '{texts[i][0].get_text()}' x '{texts[j][0].get_text()}'")
     curves = list(_lint_curves(fig))
     for t, b in texts:
-        if t.get_path_effects():
-            continue  # haloed text is allowed to sit on lines
+        if t.get_path_effects() or getattr(t, "_sf_nolint", False):
+            continue  # haloed or nolint text is allowed to sit on lines, streamlines and contours
         rr = (b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1)
         for artist, label, polylines in curves:
             ab = artist.axes.bbox
@@ -648,7 +690,7 @@ def lint(fig, margin=1, min_size=None):
     cols = [c for c in fig.findobj(matplotlib.collections.PathCollection)
             if c.get_visible() and not getattr(c, "_sf_nolint", False) and c.axes is not None]
     for t, b in texts:
-        if t.get_path_effects():
+        if t.get_path_effects() or getattr(t, "_sf_nolint", False):
             continue
         for c in cols:
             off = c.get_offsets()
@@ -665,7 +707,7 @@ def lint(fig, margin=1, min_size=None):
         order = _draw_order(fig)
         for t, b in texts:
             ot = order.get(id(t))
-            if ot is None:
+            if ot is None or getattr(t, "_sf_nolint", False):
                 continue
             for a, polys in patches:
                 oa = order.get(id(a))
@@ -683,8 +725,11 @@ def lint(fig, margin=1, min_size=None):
 
 
 def nolint(*artists):
-    """Mark lines, scatter markers or filled patches that may legitimately pass over or under text
-    (e.g. a grid, or a box drawn over a label on purpose)."""
+    """Mark lines, scatter markers, collections or filled patches that may legitimately pass over or under
+    text (e.g. a grid, or a box drawn over a label on purpose), or a text that something may legitimately
+    cross. A text marked nolint is exempt from the crossing checks (lines, LineCollections such as
+    streamlines or vlines, contours, scatter markers, filled patches), as well as from ALL CAPS and
+    VERTICAL TEXT; text-on-text overlap and text outside the figure are still reported."""
     for a in artists:
         for l in (a if isinstance(a, (list, tuple)) else [a]):
             l._sf_nolint = True
