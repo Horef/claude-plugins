@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -32,7 +33,13 @@ if "--child" in args:
     cm = args[args.index("--child") + 1]
     subprocess.Popen([sys.executable, __file__, cm, str(secs)])
 b = hold(mb)
-time.sleep(secs)
+if "--gate" in args:   # hold until the test creates this file, at most secs (a stuck test must not hang the job)
+    import os
+    g, t_end = args[args.index("--gate") + 1], time.time() + secs
+    while not os.path.exists(g) and time.time() < t_end:
+        time.sleep(0.05)
+else:
+    time.sleep(secs)
 if "--fail" in args:
     sys.exit(3)
 if "--touch" in args:
@@ -47,6 +54,16 @@ if "--spawn-job" in args:   # write a follow-up job file into $RUNQ_DIR/jobs
 
 def runq(*args, **kw):
     return subprocess.run([PY, str(RUNQ), *map(str, args)], capture_output=True, text=True, **kw)
+
+
+def wait_for(pred, timeout=30, what="condition"):
+    """Poll pred() until it holds; fail loudly at the deadline (a hang must not pass as a slow success)."""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if pred():
+            return True
+        time.sleep(0.05)
+    raise AssertionError(f"timed out after {timeout} s waiting for {what}")
 
 
 class Q:
@@ -86,12 +103,7 @@ class Q:
         return json.loads((self.dir / "state.json").read_text())
 
     def wait_for(self, pred, timeout=30):
-        t0 = time.time()
-        while time.time() - t0 < timeout:
-            if pred():
-                return True
-            time.sleep(0.1)
-        raise AssertionError("timed out waiting")
+        return wait_for(pred, timeout)
 
 
 def idx(lines, needle):
@@ -115,29 +127,71 @@ def test_tree_measurement(tmp):
     gb = float(r.stdout.split("peak private")[1].split()[0])
     assert gb >= 0.17, f"grandchild not counted: {r.stdout}"  # 2 x 100 MB = 0.195 GiB
     assert gb < 0.6, r.stdout
-    p = subprocess.Popen([PY, tmp / "worker.py", "100", "3", "--child", "100"])
-    time.sleep(1.5)
-    r = runq("measure", "--pid", p.pid)
-    p.wait()
-    assert float(r.stdout.split()[0]) >= 0.17, r.stdout
+    p = subprocess.Popen([PY, tmp / "worker.py", "100", "3", "--child", "100"], start_new_session=True)
+    seen = []
+
+    def both_loaded():  # the worker and its child hold their 100 MB each
+        r = runq("measure", "--pid", p.pid)
+        seen.append(r.stdout)
+        return r.returncode == 0 and float(r.stdout.split()[0]) >= 0.17
+
+    try:
+        wait_for(both_loaded, 20, "the worker and its child to load their memory")
+    finally:
+        os.killpg(p.pid, signal.SIGKILL)  # the check is done: no need to wait out the worker and its child
+        p.wait()
+    assert float(seen[-1].split()[0]) >= 0.17, seen[-1]
+
+
+def steps_seen(q, n=2):
+    """Wait until the driver has completed n more steps (state.json is rewritten every step)."""
+    path = q.dir / "state.json"
+    mt = lambda: path.stat().st_mtime_ns if path.exists() else 0  # noqa: E731
+    m0 = mt()
+    for _ in range(n):
+        m = mt()
+        wait_for(lambda: mt() > m, 20, "a driver step")
+    assert mt() > m0
 
 
 def test_admission_budget(tmp):
+    # a holds until released (at most 1.5 s), so the test sees what the driver did while a ran, not a fixed wait
     serial = Q(tmp, "serial", budget=0.5)
-    serial.add("a", 60, 1.5, est_gb=0.3)
-    serial.add("b", 60, 1.5, est_gb=0.3)
-    L = serial.run()
+    gate = tmp / "serial.gate"
+    serial.add("a", 60, 15, f"--gate {gate}", est_gb=0.3)
+    serial.add("b", 60, 1.0, est_gb=0.3)
+    p = serial.popen()
+    serial.wait_for(lambda: "START a" in "\n".join(serial.lines()))
+    steps_seen(serial)  # b had its chances while a ran
+    early = count(serial.lines(), "START b")
+    gate.write_text("go")  # release before asserting, so a failure leaves no held job behind
+    p.wait(timeout=30)
+    assert early == 0, "budget 0.5 must not start a second 0.3 GB job beside a"
+    L = serial.lines()
     assert idx(L, "END a") < idx(L, "START b"), "budget 0.5 must run two 0.3 GB jobs serially"
     par = Q(tmp, "par", budget=1.0)
-    par.add("a", 60, 1.5, est_gb=0.3)
-    par.add("b", 60, 1.5, est_gb=0.3)
-    L = par.run()
+    gate = tmp / "par.gate"
+    par.add("a", 60, 15, f"--gate {gate}", est_gb=0.3)
+    par.add("b", 60, 1.0, est_gb=0.3)
+    p = par.popen()
+    par.wait_for(lambda: "START b" in "\n".join(par.lines()))  # b starts while a is still held
+    gate.write_text("go")
+    p.wait(timeout=30)
+    L = par.lines()
     assert idx(L, "START b") < idx(L, "END a"), "budget 1.0 must run them in parallel"
     # max_parallel
     mp = Q(tmp, "maxpar", budget=5.0, maxpar=1)
-    mp.add("a", 20, 1.0, est_gb=0.1)
+    gate = tmp / "mp.gate"
+    mp.add("a", 20, 15, f"--gate {gate}", est_gb=0.1)
     mp.add("b", 20, 1.0, est_gb=0.1)
-    L = mp.run()
+    p = mp.popen()
+    mp.wait_for(lambda: "START a" in "\n".join(mp.lines()))
+    steps_seen(mp)
+    early = count(mp.lines(), "START b")
+    gate.write_text("go")
+    p.wait(timeout=30)
+    assert early == 0, "max_parallel 1 must not start b beside a"
+    L = mp.lines()
     assert idx(L, "END a") < idx(L, "START b")
 
 
@@ -250,7 +304,7 @@ def test_stop_and_pause(tmp):
     runq("set", q.dir, "pause=true")
     q.add("x", 5, 0.2)
     p = q.popen()
-    time.sleep(1.5)
+    steps_seen(q, 3)  # several steps ran under pause, none started a job
     assert p.poll() is None and count(q.lines(), "START") == 0
     runq("set", q.dir, "pause=null")
     p.wait(timeout=30)
@@ -286,7 +340,7 @@ def test_start_detaches(tmp):
     r = subprocess.run(f"{PY} {RUNQ} start {q.dir}", shell=True, capture_output=True, text=True)  # shell exits after
     assert r.returncode == 0, r.stderr
     pid = int(r.stdout.split()[0])
-    time.sleep(0.3)
+    q.wait_for(lambda: "QUEUE START" in "\n".join(q.lines()))  # the driver is up, and its starter is gone
     os.kill(pid, 0)  # survives the starter
     assert os.getpgid(pid) == pid, "driver must lead its own session"
     r2 = runq("start", q.dir)
