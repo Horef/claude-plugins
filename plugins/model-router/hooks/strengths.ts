@@ -194,7 +194,7 @@ export type RunsNow = { who: string; model: string; effort: string; source: stri
 export const runsNow = (kind: string, tier: Tier, i: { set: Settings; learned?: Learned; learnedHelpers?: HelperLearned; cfg?: HelperConfig; helpersOn: boolean }): RunsNow[] => {
   const step = { ...newStep('map', kind, tier, 'agent'), kind }
   const c = baseRung(step, i.set, i.learned)
-  const out: RunsNow[] = [{ who: 'Claude', model: c.model, effort: c.effort, source: c.source === 'auto' ? `auto, ${c.n} runs` : c.source === 'kind' ? 'kind default' : 'tier' }]
+  const out: RunsNow[] = [{ who: 'Claude', model: c.model, effort: c.effort, source: c.source === 'auto' ? (c.raised ? 'auto, raised' : `auto, ${c.n} runs`) : c.source === 'kind' ? 'kind default' : 'tier' }]
   if (i.helpersOn && i.cfg) {
     const pick = helperPickFor({ ...step, where: 'helper' }, i.set, i.learnedHelpers, i.cfg)
     if (pick) out.push({ who: providerLabel(pick.provider), model: pick.model, effort: pick.effort, source: pick.source === 'auto' ? `auto, ${pick.n} runs` : 'kind choice' })

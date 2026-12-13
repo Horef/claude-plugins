@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, EFFORTS, FUSION, LADDER, LEARN, MODELS, NEW_MODEL_RUN
 
 // Pure helpers: no engine, no state. The hooks module owns everything that touches `$`.
 
-export const VERSION = '0.48.0'
+export const VERSION = '0.49.0'
 export const PANE = 'model-router'
 export const PLAN_TOOL = 'mcp__model-router__plan'
 export const STEP_TAG = /^\s*\[([^\]]+)\]/
@@ -106,16 +106,23 @@ export const prevRung = (r: Rung, set?: Ladder) => {
 export const rungLabel = (r: Rung) => `${r.model}/${r.effort}`
 
 /** Per kind, the rung auto mode runs it on, and from how many runs that was learned. */
-export type Learned = Record<string, { rung: Rung; n: number; explore?: Rung }>
+export type Learned = Record<string, { rung: Rung; n: number; explore?: Rung; raised?: { weak: number } }>
 
 /** Where a step's rung comes from before the user's own picks: auto mode's learned rung, the kind's default, or the tier. */
-export const baseRung = (s: Step, set: Settings, learned?: Learned): Rung & { source: 'tier' | 'kind' | 'auto'; n?: number; explore?: Rung } => {
+export const baseRung = (s: Step, set: Settings, learned?: Learned): Rung & { source: 'tier' | 'kind' | 'auto'; n?: number; explore?: Rung; raised?: { weak: number } } => {
   const auto = s.kind ? learned?.[s.kind] : undefined
-  if (auto) return { ...auto.rung, source: 'auto', n: auto.n, ...(auto.explore ? { explore: auto.explore } : {}) }
   const own = s.kind ? set.kinds?.[s.kind] : undefined
-  if (own) return { model: own.model, effort: own.effort, source: 'kind' }
+  const fallback: Rung & { source: 'tier' | 'kind' } = own
+    ? { model: own.model, effort: own.effort, source: 'kind' }
+    : { model: set.tiers[s.tier].model, effort: set.tiers[s.tier].effort, source: 'tier' }
+  // A raise only lifts: a kind default or tier already at or above the raised rung stays (a person's pick or a deep step is not lowered).
+  const at = auto?.raised ? rank(fallback, set) : undefined
+  const floor = auto?.raised ? rank(auto.rung, set) : undefined
+  if (auto && !(auto.raised && at !== undefined && floor !== undefined && at >= floor)) {
+    return { ...auto.rung, source: 'auto', n: auto.n, ...(auto.explore ? { explore: auto.explore } : {}), ...(auto.raised ? { raised: auto.raised } : {}) }
+  }
 
-  return { model: set.tiers[s.tier].model, effort: set.tiers[s.tier].effort, source: 'tier' }
+  return fallback
 }
 
 /** The rung a step runs on: the user's picks on the step win, then auto mode, the kind's default, the tier. */
@@ -439,6 +446,7 @@ export const mergeSettings = (stored: (Partial<Settings> & { compact?: boolean }
   autoRoute: stored?.autoRoute === true,
   autoMinRuns: wholeIn(stored?.autoMinRuns, 1, 1000) ?? DEFAULT_SETTINGS.autoMinRuns,
   autoOkPercent: wholeIn(stored?.autoOkPercent, 1, 100) ?? DEFAULT_SETTINGS.autoOkPercent,
+  autoConfidence: wholeIn(stored?.autoConfidence, 50, 99) ?? DEFAULT_SETTINGS.autoConfidence,
   autoExplore: stored?.autoExplore === true,
   models: Array.isArray(stored?.models) ? stored.models.filter(m => typeof m === 'string' && !MODELS.includes(m)) : [],
   prices: { ...(stored?.prices && typeof stored.prices === 'object' ? stored.prices : {}) },
@@ -552,6 +560,7 @@ export const rungSource = (s: Step, set: Settings, learned?: Learned) => {
   }
   if (s.model && s.effort) return undefined
   const base = baseRung(s, set, learned)
+  if (base.source === 'auto' && base.raised) return `auto: raised, ${base.raised.weak} of ${base.n} runs weak on the rung below`
   if (base.source === 'auto') return base.explore ? `auto: trying one rung below ${rungLabel(base.explore)} (${base.n} runs here so far)` : `auto: learned, ${base.n} runs`
   if (base.source === 'kind') return `${s.kind} default`
 
@@ -1070,6 +1079,63 @@ export const learnedRungs = (h: readonly HistoryEntry[], set: Settings): Learned
 
   return out
 }
+
+/** P(X >= k) for X ~ Binomial(n, p): the chance that a rung whose true weak rate is p shows k or more weak runs of n. */
+export const binomialTail = (k: number, n: number, p: number) => {
+  if (k <= 0) return 1
+  if (k > n) return 0
+  if (p <= 0) return 0
+  if (p >= 1) return 1
+  // Log-space sum of the pmf from k to n (n stays in the hundreds at most).
+  const logChoose = (m: number) => {
+    let c = 0
+    for (let i = 1; i <= m; i++) c += Math.log(n - m + i) - Math.log(i)
+
+    return c
+  }
+  let tail = 0
+  for (let x = k; x <= n; x++) tail += Math.exp(logChoose(x) + x * Math.log(p) + (n - x) * Math.log(1 - p))
+
+  return Math.min(1, tail)
+}
+
+/**
+ * Auto mode's climb: per kind, the rung above the highest rung that is weak with confidence, so a kind whose history is bad on the
+ * rung it runs on no longer keeps running there (`learnedRungs` only picks rungs that did well, so it never leaves a bad one).
+ *
+ * A rung counts as weak when its weak runs (a weak verdict or a rerun, among the voiced runs, never a cut-short one) are too many
+ * to be chance if the rung really were as good as auto mode asks of a rung: the chance of at least that many weak runs when the
+ * true weak rate is the share `autoOkPercent` allows (1 - autoOkPercent/100) is at most 1 - `confidence`. So the number of runs it
+ * takes follows the data: 2 weak runs of 2, or 4 of 7 at the defaults, but 1 of 10 never.
+ *
+ * `confidence` is a required argument with no default: how sure the person wants to be before a kind moves up without being asked,
+ * the only number here that is a choice (percent, Settings `autoConfidence`; its default 95 is the usual one-sided 5% error rate).
+ * Raised entries carry `raised`; a kind that has a good rung is left to `learnedRungs`.
+ */
+export const raisedRungs = (h: readonly HistoryEntry[], set: Settings, confidence: number): Learned => {
+  const out: Learned = {}
+  const runs = voicedRuns(h).filter(isAgentRun)
+  const alpha = 1 - confidence / 100
+  const p0 = 1 - set.autoOkPercent / 100
+  for (const kind of kindsOf(runs, Infinity)) {
+    const by = new Map<string, HistoryEntry[]>()
+    for (const x of runs.filter(r => r.kind === kind)) by.set(entryRung(x), [...(by.get(entryRung(x)) ?? []), x])
+    const weakRungs = [...by.values()].flatMap(xs => {
+      const rung = { model: xs[0]!.model!, effort: xs[0]!.effort! }
+      const weak = xs.filter(isWeak).length
+      const to = rank(rung, set) === undefined ? undefined : nextRung(rung, set)
+
+      return to && weak > 0 && binomialTail(weak, xs.length, p0) <= alpha + 1e-12 ? [{ to, weak, n: xs.length }] : []
+    })
+    const top = weakRungs.sort((a, b) => rank(b.to, set)! - rank(a.to, set)!)[0]
+    if (top) out[kind] = { rung: top.to, n: top.n, raised: { weak: top.weak } }
+  }
+
+  return out
+}
+
+/** What auto mode runs each kind on: the cheapest rung that did well, else (a kind weak where it runs) the rung above its weak ones. */
+export const autoRungs = (h: readonly HistoryEntry[], set: Settings): Learned => ({ ...raisedRungs(h, set, set.autoConfidence), ...learnedRungs(h, set) })
 
 /** Auto mode's exploration: after this many runs on a learned rung since the last try below it, the next run tries the rung below. */
 export const EXPLORE = { every: 4 }

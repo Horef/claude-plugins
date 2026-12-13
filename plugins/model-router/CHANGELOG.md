@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.49.0 (2026-12-13)
+- auto mode climbs: a kind weak too often on its rung to be chance (exact binomial test at a stated confidence, autoConfidence 95 default, Settings > Learning) starts one rung higher; before it only learned rungs that did well, so a kind always weak on Sonnet never left it (O18)
+
 ## 0.48.0 (2026-12-01)
 - after /clear, /resume or a fork the chat begins again (helper config, plans, plan tool): Settings no longer reports hc and direct mode missing; helper rule sends steps with waits past the 5-minute subagent cache to a helper (owner reports 2026-12-01)
 
