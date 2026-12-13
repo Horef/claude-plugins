@@ -312,17 +312,68 @@ def cmd_worklog(args):
             print(f"{ctx.CFG['status']} has no 'Updated <date>' line; update it by hand")
 
 
+def ignored_outputs(path: str) -> list[tuple[str, int]]:
+    """(path, bytes) of the git-ignored files and folders in a worktree that are not disposable tool caches
+    (`worktree_disposable`): what `git worktree remove` would delete without asking, since ignored files never block it (O67)."""
+    from fnmatch import fnmatch
+    out = subprocess.run(["git", "status", "--porcelain", "--ignored", "-z"], capture_output=True, text=True, cwd=path)
+    if out.returncode != 0:
+        sys.exit(f"{path}: git status failed ({out.stderr.strip()}); nothing removed. Check the worktree by hand")
+    keep_globs = ctx.CFG["worktree_disposable"]
+    found = []
+    for entry in out.stdout.split("\0"):
+        if not entry.startswith("!! "):
+            continue
+        rel = entry[3:].rstrip("/")
+        if any(fnmatch(part, g) for part in Path(rel).parts for g in keep_globs):
+            continue
+        full = Path(path) / rel
+        if full.is_dir():
+            size = 0
+            for f in full.rglob("*"):
+                rp = f.relative_to(path).parts
+                if f.is_file() and not f.is_symlink() and not any(fnmatch(x, g) for x in rp for g in keep_globs):
+                    size += f.stat().st_size
+        else:
+            size = full.lstat().st_size if full.exists() or full.is_symlink() else 0
+        found.append((rel, size))
+    return found
+
+
+def human_size(n: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
 def cmd_worktrees(args):
-    """List linked worktrees whose branch is merged; --remove removes the clean ones and deletes their merged branches."""
+    """List linked worktrees whose branch is merged; --remove removes the clean ones and deletes their merged branches.
+    A worktree that holds git-ignored files other than tool caches (run outputs, data) is kept unless --force (O67)."""
+    usage = "usage: docmap.py worktrees [--remove [--force]]"
+    _pos, opts = parse_flags(args, usage, bools=("--remove", "--force"))
+    if opts.get("--force") and not opts.get("--remove"):
+        sys.exit("--force only goes with --remove: " + usage)
     found = merged_worktrees()
     if not found:
         print("no merged worktrees")
         return
     for path, br, base, idle in found:
         dirty = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, cwd=path).stdout.strip()
+        outputs = ignored_outputs(path)
         note = "  (uncommitted changes: kept)" if dirty else ""
         print(f"{path}  [{br}, merged into {base}, idle {idle:.1f} day(s)]{note}")
-        if "--remove" not in args or dirty:
+        if outputs:
+            total = sum(s for _, s in outputs)
+            shown = ", ".join(f"{rel} ({human_size(s)})" for rel, s in sorted(outputs, key=lambda x: -x[1])[:6])
+            print(f"  git-ignored files that removing it deletes: {len(outputs)} path(s), {human_size(total)}: {shown}"
+                  + (f" (+{len(outputs) - 6})" if len(outputs) > 6 else ""))
+        if not opts.get("--remove") or dirty:
+            continue
+        if outputs and not opts.get("--force"):
+            print("  kept: move what you need into the main checkout (or add the names to worktree_disposable if they are "
+                  "caches), then rerun; `worktrees --remove --force` deletes them with the worktree")
             continue
         rm = subprocess.run(["git", "worktree", "remove", path], capture_output=True, text=True, cwd=ctx.ROOT)
         if rm.returncode != 0:
@@ -330,7 +381,7 @@ def cmd_worktrees(args):
             continue
         bd = subprocess.run(["git", "branch", "-d", br], capture_output=True, text=True, cwd=ctx.ROOT)
         print(f"  removed; branch {br} " + ("deleted" if bd.returncode == 0 else f"kept: {bd.stderr.strip()}"))
-    if "--remove" in args:
+    if opts.get("--remove"):
         subprocess.run(["git", "worktree", "prune"], cwd=ctx.ROOT)
 
 

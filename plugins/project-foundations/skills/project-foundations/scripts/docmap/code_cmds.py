@@ -289,8 +289,55 @@ def cmd_map(args):
     print(text if tokens(text) <= budget else text[: budget * 4])
 
 
+PYTEST_DEFAULT_FILES = ("test_*.py", "*_test.py")   # pytest's own default for python_files
+
+
+def pytest_file_patterns() -> tuple[list[str], str]:
+    """(python_files patterns, where they came from): the project's pytest config, read in pytest's order of precedence
+    (pytest.ini, pyproject.toml, tox.ini, setup.cfg; the first that has a pytest section wins), else pytest's default."""
+    import configparser
+    for name, section in (("pytest.ini", "pytest"), ("pyproject.toml", None), ("tox.ini", "pytest"), ("setup.cfg", "tool:pytest")):
+        f = ctx.ROOT / name
+        if not f.exists():
+            continue
+        if section is None:
+            data, err = load_structured(name)
+            if err:
+                sys.exit(f"{name}: {err}; tests-for reads pytest's python_files from it. Fix the file and rerun")
+            tool = data.get("tool", {}).get("pytest", {})
+            opts = tool.get("ini_options", tool) if isinstance(tool, dict) else {}
+            if not tool:
+                continue
+            value = opts.get("python_files")
+        else:
+            cp = configparser.ConfigParser(interpolation=None)
+            try:
+                cp.read(f, encoding="utf-8")
+            except configparser.Error as e:
+                sys.exit(f"{name}: cannot be read ({e}); tests-for reads pytest's python_files from it")
+            if not cp.has_section(section):
+                if name == "pytest.ini":   # pytest takes pytest.ini even without a [pytest] section
+                    return list(PYTEST_DEFAULT_FILES), "pytest default"
+                continue
+            value = cp.get(section, "python_files", fallback=None)
+        if value is None:
+            return list(PYTEST_DEFAULT_FILES), "pytest default"
+        pats = value.split() if isinstance(value, str) else [str(v) for v in value]
+        return pats, f"python_files in {name}"
+    return list(PYTEST_DEFAULT_FILES), "pytest default"
+
+
+def is_collected(path: str, patterns: list[str]) -> bool:
+    """Would pytest collect this file as a test module? Patterns match the file name (a pattern with a / matches the path)."""
+    from fnmatch import fnmatch
+    p = Path(path)
+    return p.suffix == ".py" and p.name != "conftest.py" and any(fnmatch(path if "/" in pat else p.name, pat) for pat in patterns)
+
+
 def cmd_tests_for(args):
-    """The test files that import PATH, directly or through other modules: what to run after editing it."""
+    """The test files that import PATH, directly or through other modules: what to run after editing it.
+    Only files pytest would collect count as test files (O66: helpers under tests/ passed to pytest error at collection);
+    helpers under test folders that the change reaches are listed apart, never in --paths."""
     usage = "usage: docmap.py tests-for [PATH...] [--base REF] [--paths]"
     pos, opts = parse_flags(args, usage, valued=("--base",), bools=("--paths",))
     if not pos and "--base" not in opts:
@@ -309,9 +356,13 @@ def cmd_tests_for(args):
         starts += [m.name for p in changed_py_files(mb) if (m := find_module(p, mods))]
         starts = list(dict.fromkeys(starts))
     parent = reach(imp, starts)
-    hits = []
+    patterns, source = pytest_file_patterns()
+    hits, helpers = [], []
     for n in parent:
         if not is_test_file(mods[n].path):
+            continue
+        if not is_collected(mods[n].path, patterns):
+            helpers.append(mods[n].path)
             continue
         via, c = [], parent[n]
         while c is not None and parent[c] is not None:
@@ -334,6 +385,11 @@ def cmd_tests_for(args):
         print(f"  ... +{len(hits) - 20} more")
     if not hits:
         print("  none imports it, directly or through other modules (tests that reach it by path, subprocess or config are not seen)")
+    if helpers:
+        shown = sorted(helpers)
+        print(f"test helpers it reaches, not collected by pytest ({source}: {' '.join(patterns)}): "
+              + " ".join(shown[:10]) + (f" (+{len(shown) - 10})" if len(shown) > 10 else "")
+              + "; they run through the tests above, never pass them to pytest")
 
 
 def config_hits(files: list[str], parts: list[str], scope: str):

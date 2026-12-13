@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.8.0 (2026-12-13)
+- tests-for lists only collected test files; worktrees --remove keeps ignored outputs; decisions name who decided (O66, O67, O68)
+
 ## 6.7.1 (2026-12-08)
 - testing.md section 5: reproduce CI beyond packages in a Linux container; never by an empty HOME on macOS (O65)
 

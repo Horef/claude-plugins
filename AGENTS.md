@@ -39,7 +39,7 @@ Design and rationale: `plugins/strange-loop/README.md`; research behind it: `doc
 | When you… | Update |
 |---|---|
 | finish a unit of work | `docs/STATUS.md` (overwrite) and a new entry at the top of `docs/WORKLOG.md` with commands and results |
-| choose between alternatives about the genome itself | the next D entry in `docs/DECISIONS.md` |
+| choose between alternatives about the genome itself | the next D entry in `docs/DECISIONS.md`, with **Decided by** naming who made the call (the owner, his father, or an agent's provisional choice) |
 | add a skill or mod | `loop.py new <name> --description ... --category general\|personal [--from DIR] [--mod]` creates the manifest, marketplace entry, README row and unit files; then fill the `TODO(new)` placeholders and real eval cases (strange-loop SKILL.md section 8) |
 | change what a plugin does for its users | its README and the root `README.md` table; for a mod also its guide page `site/<mod>.html` (D13) |
 | write or revise a doc in `docs/` | its `Status:` line |

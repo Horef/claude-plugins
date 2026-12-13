@@ -12,8 +12,9 @@ id_scan_exempt = ["docs/archive/*", "docs/worklog/*", "docs/WORKLOG.md", "plugin
 id_missing_exempt = ["docs/archive/*", "docs/worklog/*", "docs/WORKLOG.md", "plugins/*/LEARNINGS.md", "plugins/*/evals/cases.md", "plugins/*/evals/reviews/*"]  # these quote other projects' ledgers (an observation's D56 is that repo's D56); worklog months are append-only history
 fix_as_errors = true                            # mechanical warnings fail CI (owner, 2026-12-08)
 portable_allow = ["/home/claude"]               # the claude.ai container's working folder, a fact about that harness
+decided_by_since = "2026-12-13"                 # decisions from here on name who decided (project-foundations 6.8.0, O68)
 
 [foundations]                                   # this repo's scaffolding record (project-foundations references/upgrade.md)
-version = "6.7.1"
+version = "6.8.0"
 modules = ["core", "lifecycle", "releases", "reviews"]
 declined = {}

@@ -488,6 +488,80 @@ def o28_merged_worktrees_recurred_21_left_for():
         expect("proj_done" not in p.stdout and "proj_dirty" in p.stdout, "after --remove only the kept dirty worktree is reported", p)
 
 
+@case("git", "6.8.0")
+def o68_decisions_name_who_decided_in_shared_repos():
+    """O68: a decision that said 'the user' was read as the wrong person's; where several people commit, check asks for Decided by"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        decisions = ("# Decision log\nIntro.\n\n## D1. Old choice (2026-01-05; status: accepted)\n- **Decision:** x\n\n"
+                     "## D2. Named choice (2026-12-10; status: accepted)\n- **Decided by:** Dana (PM)\n- **Decision:** y\n\n"
+                     "## D3. Drop the engines tab (2026-12-12; status: accepted)\n- **Decision:** the user wants it gone\n")
+        for rel, text in {**FILES, "docs/DECISIONS.md": decisions}.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+        for a in (("init", "-q", "-b", "main"), ("config", "user.email", "a@a"), ("config", "user.name", "Ann")):
+            sh(root, "git", *a)
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-qm", "base")
+        p = docmap(root, "check")
+        expect("Decided by" not in p.stdout, "with one person in git log, auto mode asks nothing", p)
+        sh(root, "git", "-c", "user.name=Bob", "-c", "user.email=b@b", "commit", "-q", "--allow-empty", "-m", "bob's work")
+        sh(root, "git", "-c", "user.name=dependabot[bot]", "-c", "user.email=d@d", "commit", "-q", "--allow-empty", "-m", "bump")
+        sh(root, "git", "-c", "user.name=Claude", "-c", "user.email=noreply@anthropic.com", "commit", "-q", "--allow-empty", "-m", "agent")
+        p = docmap(root, "check")
+        owner = p.stdout.partition("for the owner")[2].partition("\n-- ")[0]
+        expect("2 decision entries have no Decided by line and 2 people commit here" in owner and "decided_by_since" in owner,
+               "with two people (a bot and an agent's noreply identity not counted) one summary warning, in the owner group, counts the entries without it", p)
+        with open(root / "pyproject.toml", "a", encoding="utf-8") as f:
+            f.write('\n[tool.docmap]\ndecided_by_since = "2026-12-01"\n')
+        p = docmap(root, "check")
+        lines = [ln for ln in p.stdout.splitlines() if "Decided by" in ln]
+        expect(len(lines) == 1 and "decision D3 has no Decided by line" in lines[0],
+               "with decided_by_since set, only entries dated from then on warn, one line each (D3, not D1 or the named D2)", p)
+        (root / "pyproject.toml").write_text(FILES["pyproject.toml"] + '\n[tool.docmap]\ndecided_by = "off"\n', encoding="utf-8")
+        p = docmap(root, "check")
+        expect("Decided by" not in p.stdout, 'decided_by = "off" silences it', p)
+
+
+@case("git", "6.8.0")
+def o67_worktrees_remove_keeps_ignored_run_outputs():
+    """O67: worktrees --remove kept nothing of a merged worktree's git-ignored outputs/; now it keeps the worktree unless --force"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "proj"
+        root.mkdir()
+        for rel, text in {**FILES, ".gitignore": "outputs/\n__pycache__/\n"}.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+        for a in (("init", "-q", "-b", "main"), ("config", "user.email", "t@t"), ("config", "user.name", "t")):
+            sh(root, "git", *a)
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-qm", "base")
+        for name in ("runs", "cache"):
+            wt = Path(tmp) / f"proj_{name}"
+            sh(root, "git", "worktree", "add", "-q", str(wt), "-b", name)
+            (wt / f"{name}.txt").write_text(name, encoding="utf-8")
+            sh(wt, "git", "add", f"{name}.txt")
+            sh(wt, "git", "commit", "-qm", f"{name} work")
+            sh(root, "git", "merge", "--no-ff", "-qm", f"merge {name}", name)
+            (wt / "__pycache__").mkdir()
+            (wt / "__pycache__" / "x.pyc").write_bytes(b"0" * 100)
+        (Path(tmp) / "proj_runs" / "outputs").mkdir()
+        (Path(tmp) / "proj_runs" / "outputs" / "run1.npz").write_bytes(b"1" * 4096)
+        p = docmap(root, "worktrees")
+        expect(p.returncode == 0 and "outputs (4.0 KB)" in p.stdout and "__pycache__" not in p.stdout,
+               "worktrees names the ignored outputs a removal would delete, with their size, and not the tool caches", p)
+        p = docmap(root, "worktrees", "--remove")
+        expect(p.returncode == 0 and (Path(tmp) / "proj_runs" / "outputs" / "run1.npz").exists() and "kept:" in p.stdout
+               and not (Path(tmp) / "proj_cache").exists(),
+               "--remove keeps a worktree with ignored outputs and removes one that holds only caches", p)
+        p = docmap(root, "worktrees", "--force")
+        expect(p.returncode != 0 and (Path(tmp) / "proj_runs").exists(), "--force without --remove is refused", p)
+        p = docmap(root, "worktrees", "--remove", "--force")
+        expect(p.returncode == 0 and not (Path(tmp) / "proj_runs").exists(), "--remove --force deletes the worktree and its outputs", p)
+
+
 @case("core", "5.9.0")
 def o14_status_keeps_one_short_line_per():
     """O14: STATUS keeps one short line per workstream"""
@@ -2032,6 +2106,34 @@ def tests_for_base_selects_tests_of_changed_files():
         expect(p.returncode == 0 and p.stdout == "", "tests-for --paths prints nothing and exits 0 when no test is reached", p)
         p = docmap(root, "tests-for", "--base", "no-such-ref", "--paths")
         expect(p.returncode != 0, "tests-for --base on an unknown revision fails", p)
+
+
+@case("python-graph", "6.8.0")
+def o66_tests_for_paths_lists_only_collected_test_files():
+    """O66: tests-for --paths lists only files pytest collects; helpers under tests/ are named apart, never passed to pytest"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {
+            "p/__init__.py": '"""P."""\n', "p/core.py": '"""Core."""\n\n\ndef core():\n    return 1\n',
+            "tests/__init__.py": "", "tests/golden_harness.py": '"""Harness."""\nfrom p.core import core\n\n\ndef run():\n    return core()\n',
+            "tests/sim_worker.py": '"""Worker."""\nfrom p.core import core\n',
+            "tests/test_core.py": "from tests.golden_harness import run\n\n\ndef test_core():\n    assert run()\n",
+            "tests/core_test.py": "from p.core import core\n\n\ndef test_core2():\n    assert core()\n",
+        })
+        p = docmap(root, "tests-for", "p/core.py", "--paths")
+        expect(p.returncode == 0 and p.stdout == "tests/core_test.py tests/test_core.py\n",
+               "--paths keeps test_*.py and *_test.py and drops the helpers it reaches (golden_harness.py, sim_worker.py)", p)
+        p = docmap(root, "tests-for", "p/core.py")
+        helper_line = next((ln for ln in p.stdout.splitlines() if ln.startswith("test helpers")), "")
+        expect(p.returncode == 0 and "tests/test_core.py  (via tests/golden_harness.py)" in p.stdout
+               and "tests/golden_harness.py" in helper_line and "tests/sim_worker.py" in helper_line and "pytest default" in helper_line,
+               "the human output lists collected tests with their chains and names the helpers on a line of their own", p)
+        (root / "pyproject.toml").write_text('[tool.pytest.ini_options]\npython_files = ["*_worker.py"]\n', encoding="utf-8")
+        p = docmap(root, "tests-for", "p/core.py", "--paths")
+        expect(p.returncode == 0 and p.stdout == "tests/sim_worker.py\n", "the project's own python_files (pyproject.toml) decides what is collected", p)
+        (root / "pytest.ini").write_text("[pytest]\npython_files = test_*.py\n", encoding="utf-8")
+        p = docmap(root, "tests-for", "p/core.py", "--paths")
+        expect(p.returncode == 0 and p.stdout == "tests/test_core.py\n", "pytest.ini takes precedence over pyproject.toml, as in pytest", p)
 
 
 @case("python-graph", "6.2.0")

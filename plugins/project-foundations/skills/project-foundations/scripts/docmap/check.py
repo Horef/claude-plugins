@@ -19,7 +19,7 @@ from .hints import diff_hints
 from .ids import id_warnings, typed_id_warnings
 from .lang_py import file_summary
 from .lifecycle import (
-    lifecycle_findings, max_retired_age, result_run_warnings, results_provenance_warnings, retired_docs,
+    decided_by_warnings, lifecycle_findings, max_retired_age, result_run_warnings, results_provenance_warnings, retired_docs,
     workflow_card_warnings,
 )
 from .public import public_check
@@ -102,7 +102,8 @@ REVIEW = re.compile(r"no Status line in its first lines|Status current without a
                     r"|, superseded by .+; update the claim|Works row\(s\) last verified|was expected to end"
                     r"|last changed \d+ commits ago|changed by \d+ lines since|has entries from earlier months")
 OWNER = re.compile(r"proposal open for \d+ days|agents read it whole every time|files agents read whole at session start"
-                   r"|AGENTS\.md is over \d+ lines|public export would leak|provenance; set results_provenance_since")
+                   r"|AGENTS\.md is over \d+ lines|public export would leak|provenance; set results_provenance_since"
+                   r"|has no Decided by line|no Decided by line and \d+ people")
 NOT_PROMOTED = re.compile(r" is missing; create it from | lacks .+ \(see |retired docs in live folders|which is merged into")
 
 
@@ -269,7 +270,7 @@ def cmd_check(args):
                 warn(4, f"{d}: {listed} share the number {num} (rename one, or set number_prefix_exempt / number_prefix_check = false)")
     for w in typed_id_warnings(files) + result_run_warnings():  # O26: typed ids resolve + result run refs
         warn(4, w)
-    for w in results_provenance_warnings() + workflow_card_warnings(files) + readme_status_warnings(files) + guide_warnings(files):  # O25, O40, O56, O57
+    for w in results_provenance_warnings() + decided_by_warnings() + workflow_card_warnings(files) + readme_status_warnings(files) + guide_warnings(files):  # O25, O40, O56, O57
         warn(3, w)
     public_errors, public_warnings = public_check()   # the public module: silent unless [tool.docmap.public] exists
     errors += public_errors

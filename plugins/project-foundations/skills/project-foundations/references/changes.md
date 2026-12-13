@@ -1,6 +1,6 @@
 # Changes by version: what an upgrade does, offers, or leaves alone
 
-Status: current (verified 2026-12-08). Read it in an upgrade (`references/upgrade.md`, step 6b) from the project's foundations version (`[tool.docmap.foundations]` `version`, else `DOCMAP_VERSION` in its `tools/docmap.py`) to the skill's, and when the person asks what is new or what they could ask for. Newest first; one table per version from 6.7.0, prose before it.
+Status: current (verified 2026-12-13). Read it in an upgrade (`references/upgrade.md`, step 6b) from the project's foundations version (`[tool.docmap.foundations]` `version`, else `DOCMAP_VERSION` in its `tools/docmap.py`) to the skill's, and when the person asks what is new or what they could ask for. Newest first; one table per version from 6.7.0, prose before it.
 
 Kinds:
 - **auto**: arrives with the new `tools/docmap/` copy; nothing to do. Goes in the report's "Done automatically".
@@ -8,6 +8,14 @@ Kinds:
 - **offer**: optional. Put every offer of the upgrade to the person in one question, with its pitch; record a yes as done and a no in `[tool.docmap.foundations]` `declined`; never offer a declined row again unless the person brings it up.
 
 Module: the module the row belongs to (`references/modules.md`); `core` rows apply to every project. Skip the rows of modules the project does not have.
+
+## 6.8.0 (2026-12-13)
+| Kind | Module | Change | How |
+|---|---|---|---|
+| auto | core | `tests-for` counts only files pytest collects (the project's `python_files`, else `test_*.py` / `*_test.py`); helpers under test folders are named on a line of their own and never appear in `--paths` | nothing |
+| auto | core | `worktrees --remove` keeps a merged worktree that holds git-ignored files other than tool caches (run outputs, data) and lists them with their size; `--remove --force` deletes them; `worktree_disposable` names the caches it may delete | nothing |
+| do | core | Decision entries get a **Decided by** line (`templates/decisions.md`) and the DECISIONS row of the maintenance table asks for it (`templates/agents.md`). Where git log shows more than one person, `check` warns (for the owner) about entries without one | copy both lines; when `git log --format=%an` shows more than one person, set `decided_by_since` to the upgrade date. Never fill in who decided an old entry from a guess: ask, or take the commit's author with the person's OK |
+| do | core | The worktree line under Git: outputs of long runs go to the main checkout, never only into a helper's worktree | copy from `templates/agents.md` |
 
 ## 6.7.1 (2026-12-08)
 | Kind | Module | Change | How |
