@@ -5844,6 +5844,7 @@ const HELP = [
   '  /router                 open the pane',
   '  /router report          write a diagnostics report to send',
   '  /router update          check for a newer version and update it from here',
+  '  /router ladder          the lowest and highest rung automatic moves may use, and rungs switched off',
 ].join('\n')
 
 /** The installed version, read from this plugin's own plugin.json (undefined when it cannot be read). */
