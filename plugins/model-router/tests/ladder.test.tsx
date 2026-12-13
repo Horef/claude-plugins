@@ -4,6 +4,9 @@ import { expect, test } from 'claude-code/testing'
 
 import { DEFAULT_SETTINGS, LADDER } from '../hooks/tiers'
 import {
+  addRung,
+  addableRungs,
+  addedLabels,
   allowedLadder,
   atCeiling,
   autoRungs,
@@ -21,6 +24,7 @@ import {
   outsideBounds,
   prevRung,
   raisedRungs,
+  removeRung,
   runsOn,
   suggestions,
   toggleRungOff,
@@ -222,6 +226,153 @@ test('Settings → Learning → Ladder: a row of rungs to press off and on, lowe
   expect(await pane.find({ key: 'ladder-floor' } as never)).toBeTruthy()
   expect(await pane.find({ key: 'ladder-ceiling' } as never)).toBeTruthy()
   await pane.press({ key: 'rung:opus/xhigh' } as never)
+  expect('ladder' in (store.get('settings') as object)).toBe(false)
+  await pane.unmount()
+})
+
+// Rungs you add (0.51.0, owner request 2026-12-13): opus/medium or fable/medium beside the default rungs, for any known priced model.
+const OPUS_FABLE = bounded({ add: ['opus/medium', 'fable/medium'] })
+
+test('added rungs sit in rank order with the defaults, once; with none added the ladder is as before', () => {
+  expect(labels(ladderOf(OPUS_FABLE))).toEqual([
+    'haiku/low', 'haiku/medium', 'haiku/high', 'sonnet/medium', 'sonnet/high', 'opus/medium', 'opus/high', 'opus/xhigh', 'fable/medium', 'fable/high',
+  ])
+  // A duplicate, a default rung and bad labels add nothing; the stored list is cleaned.
+  const messy = bounded({ add: ['opus/medium', 'opus/medium', 'opus/high', 'opus/huge', 'nope', 3 as never] })
+  expect(messy.ladder).toEqual({ add: ['opus/medium', 'opus/high'] })
+  expect(labels(ladderOf(messy))).toEqual(labels(ladderOf(OPUS_FABLE)).filter(l => l !== 'fable/medium'))
+  expect(addedLabels(messy)).toEqual(['opus/medium'])
+  // Defaults unchanged: nothing stored, or an empty list, is the default ladder.
+  expect(ladderOf(mergeSettings({}))).toEqual(LADDER)
+  expect('ladder' in mergeSettings({ ladder: { add: [] } })).toBe(false)
+  expect(ladderBoundsOf({ add: ['opus/medium'], off: ['x'] })).toEqual({ add: ['opus/medium'] })
+})
+
+test('a rerun climbs through an added rung: sonnet/high goes to opus/medium, then opus/high', () => {
+  expect(nextRung(r('sonnet/high'), mergeSettings({}))).toEqual(r('opus/high'))
+  expect(nextRung(r('sonnet/high'), OPUS_FABLE)).toEqual(r('opus/medium'))
+  expect(nextRung(r('opus/medium'), OPUS_FABLE)).toEqual(r('opus/high'))
+  expect(prevRung(r('opus/high'), OPUS_FABLE)).toEqual(r('opus/medium'))
+  expect(nextRung(r('opus/xhigh'), OPUS_FABLE)).toEqual(r('fable/medium'))
+  expect(nextRung(r('fable/medium'), OPUS_FABLE)).toEqual(r('fable/high'))
+  expect(atCeiling(r('fable/high'), OPUS_FABLE)).toBe(false)
+})
+
+test('an added rung can be removed again; a default rung only switches off', () => {
+  const set = mergeSettings({})
+  const added = addRung(set, 'opus/medium')
+  expect(added.ladder).toEqual({ add: ['opus/medium'] })
+  // Already on the ladder (a default rung, or added before): nothing changes.
+  expect(addRung(added, 'opus/medium')).toBe(added)
+  expect(addRung(set, 'opus/high')).toBe(set)
+  const off = toggleRungOff(added, 'opus/medium')
+  expect(off.ladder).toEqual({ add: ['opus/medium'], off: ['opus/medium'] })
+  // Removing takes it out of add and of off; the key goes once nothing is left.
+  expect('ladder' in removeRung(off, 'opus/medium')).toBe(false)
+  expect(removeRung(addRung(addRung(set, 'opus/medium'), 'fable/medium'), 'opus/medium').ladder).toEqual({ add: ['fable/medium'] })
+  // A default rung is never in add: removing it leaves the ladder alone.
+  expect(labels(ladderOf(removeRung(set, 'opus/high')))).toEqual(labels(LADDER))
+})
+
+test('an added rung switched off is skipped but stays listed; floor and ceiling may name an added rung', () => {
+  const off = bounded({ add: ['opus/medium'], off: ['opus/medium'] })
+  expect(labels(ladderOf(off))).toContain('opus/medium')
+  expect(nextRung(r('sonnet/high'), off)).toEqual(r('opus/high'))
+  expect(prevRung(r('opus/high'), off)).toEqual(r('sonnet/high'))
+  expect(ladderText(off)).toContain('×opus/medium')
+  expect(ladderText(off)).toContain('added: opus/medium')
+  const ceil = bounded({ add: ['opus/medium'], ceiling: 'opus/medium' })
+  expect(nextRung(r('sonnet/high'), ceil)).toEqual(r('opus/medium'))
+  expect(nextRung(r('opus/medium'), ceil)).toBeUndefined()
+  expect(atCeiling(r('opus/medium'), ceil)).toBe(true)
+  const floor = bounded({ add: ['fable/medium'], floor: 'fable/medium' })
+  expect(labels(allowedLadder(floor))).toEqual(['fable/medium', 'fable/high'])
+  // Floor above ceiling still reported with added rungs.
+  expect(ladderProblems(bounded({ add: ['opus/medium'], floor: 'opus/high', ceiling: 'opus/medium' }))[0]).toContain('is above the highest')
+})
+
+test('an added rung of an unknown or unpriced model is ignored and reported; a price makes it count', () => {
+  const set = bounded({ add: ['nova/medium', 'opus/medium'] })
+  expect(labels(ladderOf(set))).toEqual(labels(ladderOf(bounded({ add: ['opus/medium'] }))))
+  expect(ladderProblems(set)).toEqual(['the added rung nova/medium is not on the ladder: nova is not a known model with a price, so it does not apply: give nova a price or remove the rung'])
+  expect(ladderText(set)).toContain('Note: the added rung nova/medium is not on the ladder')
+  const priced = mergeSettings({ models: ['nova'], prices: { nova: { input: 3, cacheWrite: 3.75, cacheRead: 0.3, output: 15 } }, ladder: { add: ['nova/xhigh'] } })
+  expect(labels(ladderOf(priced))).toContain('nova/xhigh')
+  expect(ladderProblems(priced)).toEqual([])
+})
+
+test('the add picker offers every model and level of the known priced models that is not on the ladder, cheapest first', () => {
+  const none = addableRungs(mergeSettings({}))
+  // 4 models x 5 levels, less the 9 default rungs of the ladder (3 + 2 + 2 + 1... see LADDER).
+  expect(none).toHaveLength(4 * 5 - LADDER.length)
+  expect(labels(none)).toContain('opus/medium')
+  expect(labels(none)).not.toContain('opus/high')
+  expect(labels(none)[0]!.startsWith('haiku/')).toBe(true)
+  expect(labels(none).at(-1)).toBe('fable/max')
+  const rest = addableRungs(OPUS_FABLE)
+  expect(labels(rest)).not.toContain('opus/medium')
+  expect(rest).toHaveLength(none.length - 2)
+  // A model without a price offers nothing.
+  expect(labels(addableRungs(mergeSettings({ models: ['dusk'] }))).some(l => l.startsWith('dusk/'))).toBe(false)
+})
+
+test('/router ladder add and remove; a default rung cannot be removed, an unpriced model cannot be added', async ($, on) => {
+  const { store, router } = await world($, on)
+  const stored = () => (store.get('settings') as { ladder?: LadderBounds }).ladder
+  expect(await router('ladder add opus/medium')).toContain('added: opus/medium')
+  expect(stored()).toEqual({ add: ['opus/medium'] })
+  expect(await router('ladder add fable/medium')).toContain('added: opus/medium, fable/medium')
+  // The added rung works with the other commands.
+  expect(await router('ladder ceiling opus/medium')).toContain('highest: opus/medium')
+  expect(await router('ladder off opus/medium')).toContain('×opus/medium')
+  expect(stored()).toEqual({ add: ['opus/medium', 'fable/medium'], ceiling: 'opus/medium', off: ['opus/medium'] })
+  expect(await router('ladder add opus/high')).toContain('opus/high is already on the ladder')
+  expect(await router('ladder add nova/medium')).toContain('Cannot add nova/medium: nova is not a known model with a price')
+  expect(await router('ladder add opus/huge')).toContain('Not a rung: opus/huge')
+  expect(await router('ladder remove opus/high')).toContain('default rung: it cannot be removed, only switched off')
+  expect(await router('ladder remove haiku/xhigh')).toContain('haiku/xhigh is not an added rung')
+  expect(await router('ladder remove opus/medium')).toContain('added: fable/medium')
+  expect(stored()).toEqual({ add: ['fable/medium'], ceiling: 'opus/medium' })
+  expect(await router('ladder sideways')).toContain('/router ladder add|remove <rung>')
+  await router('ladder remove fable/medium')
+  await router('ladder ceiling none')
+  expect('ladder' in (store.get('settings') as object)).toBe(false)
+})
+
+test('Settings → Learning → Ladder: add a rung from the picker, it is marked + and has remove; a rung that lost its price can be removed', async ($, on) => {
+  const { store } = await world($, on)
+  const stored = () => (store.get('settings') as { ladder?: LadderBounds }).ladder
+  const pane = await $.ui.mount({
+    plugin: 'model-router',
+    component: 'Pane',
+    requestId: 'model-router',
+    props: { title: 'Model router', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 200 }, view: {} },
+    surface: 'desktop',
+  } as never)
+  await pane.press({ key: 'settings' } as never)
+  await pane.press({ key: 'group:learning' } as never)
+  expect(await pane.find({ key: 'ladder-add-pick' } as never)).toBeTruthy()
+  expect(await pane.find({ type: 'Button', key: 'rung-remove:opus/high' } as never)).toBeFalsy()
+  // The picker offers the rungs not on the ladder; picking one adds it.
+  const first = 'opus/medium'
+  await pane.select({ key: 'ladder-add-pick', value: first } as never)
+  expect(stored()).toEqual({ add: [first] })
+  expect(((await pane.find({ type: 'Button', key: `rung:${first}` } as never)) as { text: string }).text).toBe(`+${first}`)
+  await pane.press({ key: `rung:${first}` } as never)
+  expect(((await pane.find({ type: 'Button', key: `rung:${first}` } as never)) as { text: string }).text).toBe(`+${first} off`)
+  await pane.press({ key: `rung-remove:${first}` } as never)
+  expect('ladder' in (store.get('settings') as object)).toBe(false)
+  expect(await pane.find({ type: 'Button', key: `rung:${first}` } as never)).toBeFalsy()
+  // An added rung whose model has no price is not on the ladder: the pane says so and offers remove. (A press on a rung makes the
+  // pane read the settings written behind its back.)
+  store.set('settings', { ...(store.get('settings') as object), ladder: { add: ['nova/medium'] } })
+  await pane.press({ key: 'rung:opus/high' } as never)
+  expect(stored()).toEqual({ add: ['nova/medium'], off: ['opus/high'] })
+  expect(await pane.find({ type: 'Text', text: /the added rung nova\/medium is not on the ladder/i } as never)).toBeTruthy()
+  expect(await pane.find({ type: 'Button', key: 'rung-remove:nova/medium' } as never)).toBeTruthy()
+  await pane.press({ key: 'rung-remove:nova/medium' } as never)
+  expect(stored()).toEqual({ off: ['opus/high'] })
+  await pane.press({ key: 'rung:opus/high' } as never)
   expect('ladder' in (store.get('settings') as object)).toBe(false)
   await pane.unmount()
 })

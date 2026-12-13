@@ -78,11 +78,15 @@ import {
   nextRung,
   atCeiling,
   isAllowedRung,
+  addRung,
+  addableRungs,
+  addedLabels,
   ladderOf,
   ladderProblems,
   ladderText,
   outsideBounds,
   parseRung,
+  removeRung,
   toggleRungOff,
   withLadder,
   normKind,
@@ -4677,10 +4681,14 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
 
   // Settings → Learning → Ladder (0.50.0): the rungs automatic moves may use. Press a rung to switch it off or on; the lowest and
   // highest are pickers that offer only rungs on their side of the other bound, so the pane never sets a floor above the ceiling.
+  // 0.51.0: "Add a rung" offers every model/effort of the known priced models not on the ladder; an added rung (marked +) also has remove.
   const ladderRow = () => {
     const rungs = ladderOf(set)
     const labels = rungs.map(rungLabel)
     const b = set.ladder
+    const added = addedLabels(set)
+    const offLadder = added.filter(l => !labels.includes(l))
+    const addable = addableRungs(set).map(rungLabel)
     const editBounds = (patch: { floor?: string; ceiling?: string }) => void editSettings($, s => withLadder(s, { ...s.ladder, ...patch }))
     const withStored = (v: string | undefined, xs: string[]) => (v && !xs.includes(v) ? [v, ...xs] : xs)
     const lo = b?.floor ? labels.indexOf(b.floor) : -1
@@ -4705,13 +4713,36 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
             const l = rungLabel(r)
             const off = !!b?.off?.includes(l)
             const inside = isAllowedRung(r, set)
-
-            return (
+            const mine = added.includes(l)
+            const button = (
               <Button key={`rung:${l}`} variant={inside ? 'primary' : 'secondary'} dimColor={!inside} onPress={() => void editSettings($, s => toggleRungOff(s, l))}>
-                {off ? `${l} off` : l}
+                {`${mine ? '+' : ''}${l}${off ? ' off' : ''}`}
               </Button>
             )
+
+            // An added rung can leave the ladder again; a default rung only switches off.
+            return mine ? (
+              <Box key={`rung-box:${l}`} flexDirection="row" alignItems="center" columnGap="xs">
+                {button}
+                <Button key={`rung-remove:${l}`} plain dimColor onPress={() => void editSettings($, s => removeRung(s, l))}>
+                  remove
+                </Button>
+              </Box>
+            ) : (
+              button
+            )
           })}
+        </Box>
+        <Box key="ladder-add" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="xs" rowGap="xs">
+          <Text dimColor size="footnote">Add a rung</Text>
+          {addable.length
+            ? pick('ladder-add-pick', 'none', [{ value: 'none', label: 'model/effort' }, ...addable.map(x => ({ value: x, label: x }))], v => v !== 'none' && void editSettings($, s => addRung(s, v)))
+            : <Text dimColor size="footnote">every combination is on the ladder</Text>}
+          {offLadder.map(l => (
+            <Button key={`rung-remove:${l}`} plain dimColor onPress={() => void editSettings($, s => removeRung(s, l))}>
+              {`remove ${l} (not on the ladder)`}
+            </Button>
+          ))}
         </Box>
         <Box key="ladder-bounds" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="xs" rowGap="xs">
           <Text dimColor size="footnote">Lowest</Text>
@@ -5835,6 +5866,8 @@ async function markWelcomed($: EngineInterface) {
   if (await ready($)) await $.store.set(STORE.welcome, true)
 }
 
+const LADDER_USAGE = 'Usage: /router ladder, /router ladder floor|ceiling <rung|none>, /router ladder off|on <rung>, /router ladder add|remove <rung> (a rung is model/effort, e.g. opus/medium).'
+
 const HELP = [
   'Model router plans multi-step tasks and runs each step on the cheapest model that does it well.',
   'To start:',
@@ -5844,7 +5877,7 @@ const HELP = [
   '  /router                 open the pane',
   '  /router report          write a diagnostics report to send',
   '  /router update          check for a newer version and update it from here',
-  '  /router ladder          the lowest and highest rung automatic moves may use, and rungs switched off',
+  '  /router ladder          the lowest and highest rung automatic moves may use, rungs switched off, and rungs you add',
 ].join('\n')
 
 /** The installed version, read from this plugin's own plugin.json (undefined when it cannot be read). */
@@ -6079,7 +6112,7 @@ export const register: Register = (on, options) => {
 
       return { text: [now, ...waits, `Change and test it in the pane: Settings → Cluster jobs (opened).`].join('\n') }
     }
-    const ladderCmd = /^ladder(?:\s+(floor|ceiling|lowest|highest|off|on)\s+(\S+))?$/.exec(arg)
+    const ladderCmd = /^ladder(?:\s+(floor|ceiling|lowest|highest|off|on|add|remove)\s+(\S+))?$/.exec(arg)
     if (ladderCmd) {
       const [, what, value] = ladderCmd as unknown as [string, string | undefined, string | undefined]
       if (what && value) {
@@ -6087,23 +6120,43 @@ export const register: Register = (on, options) => {
         const rung = parseRung(value)
         const onLadder = rung && ladderOf(set).some(r => rungLabel(r) === rungLabel(rung))
         const bound = what === 'floor' || what === 'lowest' ? 'floor' : what === 'ceiling' || what === 'highest' ? 'ceiling' : undefined
-        if (!(bound && value === 'none') && !onLadder) {
-          return { text: `Not a rung on the ladder: ${value}. Give one as model/effort, e.g. opus/xhigh.\n${ladderText(set)}` }
-        }
-        if (bound) await editSettings($, s => withLadder(s, { ...s.ladder, [bound]: value === 'none' ? undefined : rungLabel(rung!) }))
-        else {
-          const label = rungLabel(rung!)
-          const isOff = !!set.ladder?.off?.includes(label)
-          if (isOff !== (what === 'off')) await editSettings($, s => toggleRungOff(s, label))
+        if (what === 'add' || what === 'remove') {
+          const label = rung ? rungLabel(rung) : value
+          const priced = !!rung && ladderOf({ ...set, ladder: { add: [label] } }).some(r => rungLabel(r) === label)
+          const problem = !rung
+            ? `Not a rung: ${value}. Give one as model/effort, e.g. opus/medium (efforts: ${EFFORTS.join(', ')}).`
+            : what === 'add'
+              ? onLadder
+                ? `${label} is already on the ladder.`
+                : priced
+                  ? undefined
+                  : `Cannot add ${label}: ${rung.model} is not a known model with a price. Give it a price in Settings → Models first.`
+              : addedLabels(set).includes(label)
+                ? undefined
+                : onLadder
+                  ? `${label} is a default rung: it cannot be removed, only switched off (/router ladder off ${label}).`
+                  : `${label} is not an added rung.`
+          if (problem) return { text: `${problem}\n${ladderText(set)}` }
+          await editSettings($, s => (what === 'add' ? addRung(s, label) : removeRung(s, label)))
+        } else {
+          if (!(bound && value === 'none') && !onLadder) {
+            return { text: `Not a rung on the ladder: ${value}. Give one as model/effort, e.g. opus/xhigh.\n${ladderText(set)}` }
+          }
+          if (bound) await editSettings($, s => withLadder(s, { ...s.ladder, [bound]: value === 'none' ? undefined : rungLabel(rung!) }))
+          else {
+            const label = rungLabel(rung!)
+            const isOff = !!set.ladder?.off?.includes(label)
+            if (isOff !== (what === 'off')) await editSettings($, s => toggleRungOff(s, label))
+          }
         }
       } else if (arg !== 'ladder') {
-        return { text: 'Usage: /router ladder, /router ladder floor|ceiling <rung|none>, /router ladder off|on <rung> (a rung is model/effort, e.g. opus/xhigh).' }
+        return { text: LADDER_USAGE }
       }
 
       return { text: `${ladderText(await read($, settings))}\nChange it in the pane: Settings → Learning → Ladder.` }
     }
     if (arg.startsWith('ladder')) {
-      return { text: 'Usage: /router ladder, /router ladder floor|ceiling <rung|none>, /router ladder off|on <rung> (a rung is model/effort, e.g. opus/xhigh).' }
+      return { text: LADDER_USAGE }
     }
     const plansCmd = /^plans\s+(open|close|save)(?:\s+(\S+))?$/.exec(arg)
     if (plansCmd) {
