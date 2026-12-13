@@ -76,7 +76,7 @@ Shape the skeleton with these (details and exemplars in `references/story.md`, T
 
 ```bash
 python3 SKILL/scripts/wr.py build DIR    # latexmk; undefined references, citations, missing files, overfull lines
-python3 SKILL/scripts/wr.py check DIR    # ledger vs text, figures cited before they appear and on the same or next page, bold caption titles, ledger conditions, acronyms, long paragraphs, placeholders; then notes that do not fail it (figure heights; decimals in a figure PDF that differ by rounding from the text near it)
+python3 SKILL/scripts/wr.py check DIR    # ledger vs text, figures cited before they appear and on the same or next page, bold caption titles, ledger conditions, acronyms (`% acronyms-ok: A, B` in main.tex lists the ones every reader knows), long paragraphs, placeholders; then notes that do not fail it (figure heights; decimals in a figure PDF that differ by rounding from the text near it)
 python3 SKILL/scripts/wr.py pages DIR    # PNG per page and a contact sheet
 python3 SKILL/scripts/wr.py where DIR [C3 F2 fig:x name]   # which file and line holds each claim, fact, figure, value
 python3 SKILL/scripts/wr.py numbers DIR [name ...] [--strong]   # every typed number (text and ledger) that is or may be a value

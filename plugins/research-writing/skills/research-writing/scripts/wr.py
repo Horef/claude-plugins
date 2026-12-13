@@ -1208,7 +1208,8 @@ def check(d: Path) -> list[str]:
     # acronyms: defined before or at first use ("full words (ABC)")
     prose = _ENVS_SKIP.sub(" ", body)
     prose = re.sub(r"\\[a-zA-Z]+\*?(\[[^\]]*\])?(\{[^{}]*\})?", " ", prose)
-    ok = set(re.findall(r"%\s*acronyms-ok:\s*(.*)", raw) and " ".join(re.findall(r"%\s*acronyms-ok:\s*(.*)", raw)).split())
+    # '% acronyms-ok: A, B C': commas and/or whitespace separate the names
+    ok = {w for line in re.findall(r"%\s*acronyms-ok:\s*(.*)", raw) for w in re.split(r"[\s,;]+", line) if w}
     common = {"PDF", "DNA", "RNA", "USA", "UK", "EU", "OK", "ID", "IDs", "AI", "CPU", "GPU", "II", "III", "IV", "VI"}
     seen = set()
     for m in re.finditer(r"\b([A-Z][A-Z0-9]{1,6})s?\b", prose):
@@ -1218,7 +1219,7 @@ def check(d: Path) -> list[str]:
         seen.add(w)
         if not re.search(r"\(" + re.escape(w) + r"s?\)", prose[: m.end() + 3]):
             probs.append(f"acronym {w} used before it is defined ('full words ({w})'), or list it in "
-                         "'% acronyms-ok: ...' if every reader knows it")
+                         "'% acronyms-ok: A, B' (commas or spaces) if every reader knows it")
 
     # paragraphs: very long ones (the summary box or abstract may run to about 300 words, Nature's summary paragraph)
     summary = re.search(r"\\begin\{(inshort|abstract)\}(.*?)\\end\{\1\}", body, re.S)

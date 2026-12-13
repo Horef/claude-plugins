@@ -193,6 +193,29 @@ def colour_checks() -> list[str]:
     return fails
 
 
+def acronym_ok_checks() -> list[str]:
+    """O40: '% acronyms-ok: A, B' is read with commas, spaces or both as separators; an unlisted acronym is still flagged."""
+    fails = []
+    with tempfile.TemporaryDirectory() as t:
+        d = Path(t) / "w"
+        run("init", str(d))
+        (d / "ledger.md").write_text("# L\n\n## Message\nWe found X.\n\n## Claims\n| id | claim | status | evidence | figure |\n"
+                                     "|---|---|---|---|---|\n| C1 | X rises | established | R1 | none |\n\n## Out of scope\n")
+        m = (d / "main.tex").read_text()
+        i, j = m.index("\\begin{inshort}"), m.index("\\printbibliography")
+        body = "\\begin{inshort}We found X.\\end{inshort}\n\\section{X rises}\n\\claim{C1}\nThe RMP, EPSP and LTP all rise; so does the XYZ.\n"
+        for tag, line, flagged in (("none", "", {"RMP", "EPSP", "LTP", "XYZ"}),
+                                   ("commas", "% acronyms-ok: RMP, EPSP,LTP\n", {"XYZ"}),
+                                   ("spaces", "% acronyms-ok: RMP EPSP LTP\n", {"XYZ"}),
+                                   ("mixed", "% acronyms-ok: RMP, EPSP LTP,  XYZ\n", set())):
+            (d / "main.tex").write_text(line + m[:i] + body + m[j:])
+            out = run("check", str(d)).stdout
+            got = set(re.findall(r"acronym (\w+) used before", out))
+            if got != flagged:
+                fails.append(f"acronyms-ok ({tag}): flagged {sorted(got)}, want {sorted(flagged)}:\n{out}")
+    return fails
+
+
 def source_checks() -> list[str]:
     """Owner preference (2026-11-09): 'measured', 'reported', ... without a citation in the sentence are noted."""
     import sys as _s
@@ -880,6 +903,7 @@ def main() -> int:
             print("LaTeX not installed: build, pages and readers not checked")
     fails += new_checks()
     fails += edge_checks()
+    fails += acronym_ok_checks()
     fails += source_checks()
     fails += colour_checks()
     fails += reader_checks()
