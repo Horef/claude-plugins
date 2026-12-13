@@ -7,21 +7,21 @@ description: "Pre-read a scientific paper in DEVONthink and mark it up in Sergiy
 
 Goal: Sergiy reads every paper fully but wants a calibrated visual map *inside the PDF*. Claude pre-reads the paper, adds highlights and comments in his colour scheme, and attaches a short reading-map note to the record. He then reads with the map in place, and his edits are the calibration signal.
 
-Use when he asks to pre-mark, pre-read, highlight or "map" a paper. It works in two modes:
+Two modes:
 - **Project mode:** a project or memory context exists (research goals, open questions, standards). Blue comments target that context.
 - **General mode:** no project. Blue = open questions, reusable methods, claims worth testing.
 
-## Colour scheme (his iPhone palette; match the colours already used in the PDF if they differ)
-| Layer | Markup | Hex | Limit |
-|---|---|---|---|
-| Red: must understand | highlight | #FC8C8C | at most 8 per paper (`validate_marks.py` fails above 8) |
-| Green: needed to follow the argument | highlight | #99FC8C | follows the units |
-| Yellow (lowest): supporting / caveat / speculation | highlight | #FEE832 | follows the units |
-| Blue: future directions / project | highlight | #8CB9FC | every one needs a "what to do" comment (`validate_marks.py` warns) |
-| Reference values (numbers, parameters, protocols) | underline | #808080 | never highlight these |
-| Skim-safe | highlight on the first line | #D3D3D3 | comment = "until <phrase/page>" + one-line gist |
+## Colour scheme
+Colours are a personal profile: default `profile.default.md` (the owner's iPhone palette), overridden per layer by `~/.config/paper-premark/profile.md`. Run `python scripts/validate_marks.py --palette`: it prints the colours and which profile is in use (say so); a malformed profile stops it with an error, never a quiet fallback. Match colours already in the PDF if they differ.
 
-Mac palette, if his marks use it: yellow #FFFF0A, green #6CC056, red #F64376, blue #599EEE. Read the existing annotation colours (PyMuPDF `annot.colors['stroke']`) and reuse them.
+| Layer | Markup | Meaning and limit |
+|---|---|---|
+| red | highlight | must understand; at most 8 (profile limit; `validate_marks.py` fails above it) |
+| green | highlight | needed to follow the argument; follows the units |
+| yellow | highlight | lowest: supporting / caveat / speculation; follows the units |
+| blue | highlight | future directions / project; each needs a "what to do" comment (`validate_marks.py` warns) |
+| ref | underline | reference values (numbers, parameters, protocols); never highlight these |
+| skim | highlight on the first line | skim-safe; comment = "until <phrase/page>" + one-line gist |
 
 ## Marking rules
 1. **Mark the logical unit, not the sentence.** A unit = condition/manipulation → finding → the authors' conclusion ("These results indicate…"). Use one colour across 2–4 sentences.
@@ -51,7 +51,7 @@ Mac palette, if his marks use it: yellow #FFFF0A, green #6CC056, red #F64376, bl
    - Export (for PyMuPDF only): see the harness table in step 0. If PyMuPDF is not installed, run Python with `uv run --with pymupdf …` or in a scratch venv under the temporary folder (`python3 -m venv /tmp/<paper>/venv`), never in the project's environment.
 3. **Read the whole paper**, including Methods, Extended Data captions and any supplementary pages appended to the PDF.
 4. **Write a mark spec** (list of {colour, type, string, comment}). Strings are copied from the PDFKit text, with `\n` exactly at line breaks. Default: split a unit at a page break and put the comment on the first part. `mark_record_text`'s schema says a multi-line occurrence yields one annotation per page, so a string spanning pages may work (untested on a PDF; `validate_marks.py` checks one page at a time): only when a split would cut a unit in two, try one spanning string, compare `markups_added`, and record the result with the note command. A string cut from `extract.json` between start and end anchors (e.g. before glued line numbers) matched 93 of 93 on its first run. Check where a line starts: Methods text often breaks at a different word than you expect (e.g. "We\nused …").
-5. **Validate** that each string occurs exactly once in the PDFKit text. Save the mark spec as JSON (a list of `{page, string, colour, comment}`, page 0-based) and run `python scripts/validate_marks.py <extract.json> <marks.json>` (path relative to this skill). It parses the extract per page, normalises NBSP, and exits non-zero listing every string that is missing, duplicated, contains a soft hyphen or `***`, sits on a phantom page, starts or ends in the middle of a word, or the spec has more than 8 red marks. Fix and rerun until it exits 0. Rules behind its checks and what it cannot see:
+5. **Validate** that each string occurs exactly once in the PDFKit text. Save the mark spec as JSON (a list of `{page, string, colour, comment}`, page 0-based) and run `python scripts/validate_marks.py <extract.json> <marks.json>` (path relative to this skill). It parses the extract per page, normalises NBSP, and exits non-zero listing every string that is missing, duplicated, contains a soft hyphen or `***`, sits on a phantom page, starts or ends in the middle of a word, or the spec exceeds a profile limit (red 8). Fix and rerun until it exits 0. Rules behind its checks and what it cannot see:
    - Soft hyphens (U+00AD) never match: split around them. Plain end-of-line hyphens ("pro-\nduced") do match.
    - Watch for figure text that PDFKit inserts into the flow, and split units there.
    - **DEVONthink's tool output redacts URLs, e-mail addresses and some tokens as `***`** (e.g. `neuromorpho.org` → `***`, `www.sciencemag.org` → `***`). The real PDF text differs there, so never put `***` or the redacted span into a string. End the string before it or start after it.
