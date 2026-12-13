@@ -3,6 +3,7 @@
 // The test's hooks stand for the engine; no API call.
 import { test, expect } from 'claude-code/testing'
 
+import { openingPrompt } from '../hooks/text'
 import { BRIEF, HANDOFF, endTurn, engine, run, start } from './engine'
 
 const texts = (rows: any) => rows.appended().map((r: any) => r.message.content?.[0]?.text ?? '') as string[]
@@ -164,4 +165,13 @@ test('the history stays within its share of the store, newest kept', async ($, o
   expect(JSON.stringify(kept).length).toBeLessThanOrEqual(1024 * 1024)
   const huge = await $.tool.call({ tool: HANDOFF, brief: 'y'.repeat(1_100_000) } as never)
   expect(huge.text).toContain('Shorten it')
+})
+
+test('command output leaves the mod name to Claude Code; the first reply in the new chat says it was handed off', async ($, on) => {
+  engine(on)
+  await start($)
+  for (const sub of ['status', 'list', 'cancel', 'resume', 'auto', 'nudge', 'bogus']) expect(await run($, sub)).not.toMatch(/^session-handoff:/)
+  const h = { from: 'old-1', cwd: '/proj', model: 'm', at: 0, brief: BRIEF, transcript: '/t.jsonl', mode: 'ask' } as never
+  expect(openingPrompt(h)).toContain('Begin your reply with one line the person cannot miss')
+  expect(openingPrompt(h)).toContain('/resume old-1 goes back')
 })

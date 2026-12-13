@@ -17,7 +17,7 @@ When a chat's context fills up, Claude Code compacts it: a summary replaces the 
 1. **The call.** Near the end of its context (or when you type `/handoff`), the model writes a brief and calls the `handoff` tool. In the default mode you get the usual tool prompt: allowing it is your OK to switch. In auto mode there is no prompt.
 2. **In the old chat**, a dim notice: *"this chat moves to a fresh session when this reply ends. The brief is below (verbose view, ctrl+o) and in /handoff last; /handoff cancel stops it; /resume <old id> comes back here."* The model finishes its reply in a line or two.
 3. **The switch.** When the turn has ended and the session is idle (no background agent still running), the mod opens a new session in the same terminal, as `/clear` would. If a background agent is still working, a toast says it is waiting.
-4. **In the new chat**: a notice naming the old session and how to go back, a toast with the same, and the first prompt, labelled as sent by the session-handoff plugin: a short frame (old session id, folder, model, time, how the hand-off was approved), the brief verbatim, and a line about `previous_session`. The model starts working from it.
+4. **In the new chat**: a notice naming the old session and how to go back, a toast with the same, and the first prompt, labelled as sent by the session-handoff plugin: a short frame (old session id, folder, model, time, how the hand-off was approved), the brief verbatim, and a line about `previous_session`. The model's first reply opens with a line saying it is a fresh session handed off from the old one, with the `/resume` command, then it starts working from the brief.
 5. **Going back**: the old chat is a saved session like any other; `/resume <old id>` returns to it, untouched.
 
 If the switch cannot happen (a dialog is open, the turn was interrupted, you are not in the terminal), nothing is lost: the brief is kept, a notice and a toast say why, and `/handoff resume` tries again; `/handoff last` prints it so you can paste it by hand.
@@ -37,7 +37,7 @@ If the switch cannot happen (a dialog is open, the turn was interrupted, you are
 
 ## Approval: ask or auto
 
-- **ask** (default): the call goes through Claude Code's normal permission check. Allowing it in the prompt is the OK; a permission rule of your own (`mcp__session-handoff__handoff` in allow or deny) is respected as always.
+- **ask** (default): the call goes through Claude Code's normal permission check. Allowing it in the prompt is the OK; a permission rule of your own (`mcp__session-handoff__handoff` in allow or deny) is respected as always. Under Claude Code's own auto mode there is no prompt either: its classifier decides on the call, as it does for any tool.
 - **auto**: the mod's `tool.check` hook allows its own tool where the engine would otherwise ask. It never overrides one of your rules (a deny rule still denies), never applies to a subagent's call, and in plan mode or other modes that only tighten, the engine's verdict stands.
 
 The tool description tells the model which mode was on when the chat started, and a reminder tells it when you switch modes mid-chat, so it knows whether it may hand off unasked.

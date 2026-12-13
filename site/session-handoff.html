@@ -36,7 +36,7 @@
   <li><strong>The call.</strong> Near the end of its context, or when you type <code>/handoff</code>, Claude writes a brief and calls the <code>handoff</code> tool. Normally you get the usual tool prompt: allowing it is your OK.</li>
   <li><strong>In the old chat</strong>, a dim notice: the chat moves to a fresh session when this reply ends; the brief is in the verbose view (ctrl+o) and in <code>/handoff last</code>; <code>/handoff cancel</code> stops it; <code>/resume &lt;old id&gt;</code> comes back. Claude finishes its reply in a line or two.</li>
   <li><strong>The switch.</strong> Once the turn has ended and nothing is still running in the background, the mod opens a new session, as <code>/clear</code> would. If a background agent is still working, a toast says it is waiting for it.</li>
-  <li><strong>In the new chat</strong>: a notice and a toast naming the old session and how to go back, then the first prompt, marked as sent by the session-handoff plugin: a short frame, the brief word for word, and a note about the <code>previous_session</code> tool, which lets Claude search the old chat for anything the brief left out.</li>
+  <li><strong>In the new chat</strong>: a notice and a toast naming the old session and how to go back, then the first prompt, marked as sent by the session-handoff plugin: a short frame, the brief word for word, and a note about the <code>previous_session</code> tool, which lets Claude search the old chat for anything the brief left out. Claude's first reply opens with a line saying it was handed off from the old chat and how to go back.</li>
   <li><strong>Going back</strong>: <code>/resume &lt;old id&gt;</code> opens the old chat, untouched.</li>
 </ol>
 <p class="muted">If the switch cannot happen (a dialog is open, you interrupted the turn, you are not in the terminal), nothing is lost: the brief is kept, a notice says why, and <code>/handoff resume</code> tries again.</p>
@@ -52,7 +52,7 @@
 
 <h2 id="approve">3. Who approves</h2>
 <ul class="list">
-  <li><b>ask</b><span>The default. Every hand-off goes through the usual tool prompt. Your own permission rules for <code>mcp__session-handoff__handoff</code> apply as always.</span></li>
+  <li><b>ask</b><span>The default. Every hand-off goes through the usual tool prompt. Your own permission rules for <code>mcp__session-handoff__handoff</code> apply as always. If Claude Code itself runs in auto mode, there is no prompt either: its classifier decides, as for any tool.</span></li>
   <li><b>auto</b><span><code>/handoff auto on</code>: Claude hands off by itself, with no prompt. Your own deny rules still win, subagents never hand off, and plan mode still asks. <code>/handoff auto off</code> goes back to asking.</span></li>
 </ul>
 <p class="muted">Claude is told which mode is on, so it knows whether it may hand off unasked. Once per chat, shortly before Claude Code would compact the chat, the mod reminds Claude that a hand-off is available (<code>/handoff nudge</code> changes or stops that).</p>

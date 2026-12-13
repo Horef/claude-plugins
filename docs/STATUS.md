@@ -1,5 +1,5 @@
 # Status
-Updated 2026-12-13 (later). Snapshot only - overwrite each session; history is in `docs/WORKLOG.md`, per-version detail in each unit's `CHANGELOG.md`.
+Updated 2026-12-13 (evening). Snapshot only - overwrite each session; history is in `docs/WORKLOG.md`, per-version detail in each unit's `CHANGELOG.md`.
 
 One row per unit: version (from `plugin.json`), the latest verification only, what is still unverified, open observations (`loop.py status`, 2026-12-06). Judged cases (`evals/cases.md`) have never been graded blind in any unit; that is not repeated per row.
 
@@ -21,7 +21,7 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 | research-writing | 0.11.1 | 2026-12-13: eval ok (acronyms-ok accepts commas, O40; evals 71 s -> 55 s in-process, O39) | 0.11.0 on the real pilot; reword tasks on a light model | 2 |
 | scientific-figures | 7.6.1 | 2026-12-13: eval pass in a scratch venv (phase map default contrast 2.0, the owner's pick; raster as one path, nolint, O15/O16); 3 morphio figures not run | the morphio figures (CI) | 0 |
 | session-status-line | 0.18.0 | 2026-12-13: 105 pass, eval exit 0 (`usage` tool for the model) | the tool on a Team account (sec-default); desktop app; idle compaction and the drop detector in a real chat | 1 |
-| session-handoff | 0.1.0 | 2026-12-13: `claude plugin test` 18 pass, validate pass, eval pass (new mod: the model hands a chat off to a fresh session; ask or auto mode) | a live switch in the terminal (the test kit refuses a load by id): owner's 10 steps in the PR | 0 |
+| session-handoff | 0.1.1 | 2026-12-13: `claude plugin test` 19 pass, eval exit 0 (command output without the doubled prefix; the new chat's first reply names the old session and /resume); live in the terminal, owner: test steps 1-7 passed (switch, brief as first prompt, previous_session, /resume back, the wait for a background agent with its toast, O1/O4) | 0.1.1's opening line not yet seen live; live steps 8-10 (refused load in the desktop app, helper chat, /handoff auto) left to use (owner); the Team account (sec-default) | 2 |
 | strange-loop | 2.10.0 | 2026-12-13: eval pass (63 tests; adoption step 1 asks about a file it cannot place, O34; `check --base` audits uncommitted work, O33); size exception kept for good (owner) | the session-start hook in an installed session; `usage` cannot see claude.ai or other machines | 3 (2 ripe) |
 
 ## Genome-wide
