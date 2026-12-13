@@ -2,6 +2,9 @@
 
 Newest first. Entries are reconstructed from the conversation the mod was built in; dates are approximate. Later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.18.0 (2026-12-13)
+- usage tool for the model: mcp__session-status-line__usage returns the session's limits, the helpers' budgets and the other accounts' (fresh: true re-reads old readings within the 5-minute cadence; failed reads reported with error and age; quotas off stops fresh reads); failed-read errors kept in the shared store (owner request)
+
 ## 0.17.1 (2026-12-03)
 - Kiro, Copilot and other monthly budgets get the ⚠ pace warning from their second day, not after 3 days (O21) (O21)
 
