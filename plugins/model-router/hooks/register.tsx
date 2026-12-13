@@ -62,7 +62,7 @@ import {
   knownModels,
   knownOf,
   learnedHelpers,
-  learnedRungs,
+  autoRungs,
   exploreBusy,
   exploreRungs,
   leavesOf,
@@ -894,7 +894,7 @@ async function editModelNews($: EngineInterface, fn: (n: ModelNews) => ModelNews
 async function learnedOf($: EngineInterface): Promise<Learned | undefined> {
   const set = await read($, settings)
 
-  return set.autoRoute ? learnedRungs(await read($, history), set) : undefined
+  return set.autoRoute ? autoRungs(await read($, history), set) : undefined
 }
 
 /** The learned rungs with `autoExplore`'s tries one rung below laid over: only for routing an Agent call and the pane's hint. */
@@ -3299,6 +3299,7 @@ type Option = { value: string; label: string }
 // What Settings offers for auto mode's thresholds (a stored value outside these is kept and listed too).
 const AUTO_RUNS = [3, 5, 8, 10, 20]
 const AUTO_OK = [70, 80, 90, 95, 100]
+const AUTO_CONFIDENCE = [80, 90, 95, 99]
 const withCurrent = (options: readonly number[], now: number) => (options.includes(now) ? options : [...options, now].sort((a, b) => a - b))
 
 const cycle = (values: readonly string[], one: string) => values[(values.indexOf(one) + 1) % values.length]!
@@ -3460,6 +3461,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     autoExplore: set.autoExplore !== D.autoExplore,
     autoMinRuns: set.autoMinRuns !== D.autoMinRuns,
     autoOkPercent: set.autoOkPercent !== D.autoOkPercent,
+    autoConfidence: set.autoConfidence !== D.autoConfidence,
     run: set.helpers.run !== D.helpers.run,
     log: set.log !== D.log,
     herdrView: set.herdrView !== D.herdrView,
@@ -3483,7 +3485,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     helpers:
       set.helpers.enabled &&
       (differs.run || differs.fusion || set.helpers.script !== D.helpers.script || Object.keys(set.helpers.kinds).length > 0 || helperTiersDiffering.length > 0 || TIER_ORDER.some(orderDiffers)),
-    learning: differs.autoRoute || differs.autoExplore || differs.autoMinRuns || differs.autoOkPercent || Object.keys(set.kinds).length > 0 || Object.keys(set.kindTags).length > 0,
+    learning: differs.autoRoute || differs.autoExplore || differs.autoMinRuns || differs.autoOkPercent || differs.autoConfidence || Object.keys(set.kinds).length > 0 || Object.keys(set.kindTags).length > 0,
     prices: set.models.length > 0 || models.some(priceDiffers),
     skills: Object.keys(set.skills).length > 0,
     diagnostics: differs.log || differs.herdrView || differs.updateCheck,
@@ -3886,7 +3888,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
     if (s.model || s.effort) return <Text key={`from:${s.id}`} dimColor size="footnote">{`your pick: ${s.model ?? b.model} · ${s.effort ?? b.effort}`}</Text>
     if (b.source === 'tier') return <Text key={`from:${s.id}`} dimColor size="footnote">{`${s.tier} level's default: ${b.model} · ${b.effort}`}</Text>
     const label =
-      b.source === 'auto' ? `auto: ${b.model} · ${b.effort} (learned, ${b.n} runs)` : `${s.kind} default: ${b.model} · ${b.effort}`
+      b.source === 'auto' && b.raised ? `auto: ${b.model} · ${b.effort} (raised: ${b.raised.weak} of ${b.n} runs weak on the rung below)` : b.source === 'auto' ? `auto: ${b.model} · ${b.effort} (learned, ${b.n} runs)` : `${s.kind} default: ${b.model} · ${b.effort}`
 
     return <Text key={`from:${s.id}`} color="suggestion" size="footnote">{label}</Text>
   }
@@ -5155,7 +5157,7 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
           switchRow(
             'auto-route',
             'Auto mode',
-            `A kind with enough history runs on the cheapest model that did it well (ok in ${set.autoOkPercent}% of ${set.autoMinRuns}+ runs)${helpersLive(set) ? ', helpers too' : ''}. Your own picks win.`,
+            `A kind with enough history runs on the cheapest model that did it well (ok in ${set.autoOkPercent}% of ${set.autoMinRuns}+ runs), and one that kept coming out weak runs a rung higher${helpersLive(set) ? '; helpers learn the first part too' : ''}. Your own picks win.`,
             set.autoRoute,
             () =>
               void (async () => {
@@ -5183,6 +5185,13 @@ export async function renderPane($: RenderArgs[0], e: RenderArgs[1]) {
               void editSettings($, s => ({ ...s, autoOkPercent: Number(v) })).then(() => resolveHelperPicks($)),
             )}
             {dot('auto-ok-percent', differs.autoOkPercent)}
+          </Box>,
+          <Box key="auto-confidence" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="xs" rowGap="xs">
+            <Text dimColor size="footnote">A kind moves up a rung when it is weak there with</Text>
+            {pick('auto-confidence', String(set.autoConfidence), withCurrent(AUTO_CONFIDENCE, set.autoConfidence).map(n => ({ value: String(n), label: `${n}% confidence` })), v =>
+              void editSettings($, s => ({ ...s, autoConfidence: Number(v) })),
+            )}
+            {dot('auto-confidence', differs.autoConfidence)}
           </Box>,
           ...Object.entries(set.kinds).map(([kind, r]) => (
             <Box key={`kind-default:${kind}`} flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" columnGap="sm">

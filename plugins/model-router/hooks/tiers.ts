@@ -35,6 +35,9 @@ export const DEFAULT_SETTINGS: Settings = {
   // Auto mode changes routing without asking, so it wants more evidence than the advice does.
   autoMinRuns: 5,
   autoOkPercent: 90,
+  // How sure auto mode must be that a rung is weak before a kind moves up a rung (percent). Required, not derived: it is the person's
+  // tolerance for a wrong raise (a cost) against a slow one (weak runs); 95 is the usual one-sided 5% error rate (0.49.0, O18).
+  autoConfidence: 95,
   autoExplore: false,
   models: [],
   prices: {},
@@ -134,5 +137,5 @@ export const KIND_WORDS: [string, ModelTag][] = [
 ]
 
 // Learned advice: how many runs it needs, and the shares that move a kind or tier a rung.
-// (Auto mode has its own thresholds, in Settings: autoMinRuns and autoOkPercent.)
+// (Auto mode has its own thresholds, in Settings: autoMinRuns, autoOkPercent and autoConfidence.)
 export const LEARN = { minRuns: 3, weakShare: 0.5, overkillShare: 0.5, recent: 3 }
