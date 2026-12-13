@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.21.0 (2026-12-13)
+- helpers.py kill stops a helper's process tree and worktree strays after hc kill and reports survivors; prompt detects Copilot's path and paged approvals, reports Claude's folder-trust dialog as needing the person, and says loudly when hc reports blocked with no known prompt; new references/dialogs.md (O46, O48, O49, O50)
+
 ## 0.20.2 (2026-12-08)
 - no polling loop for Copilot helpers: hc reports them blocked like any helper (owner) (O47)
 

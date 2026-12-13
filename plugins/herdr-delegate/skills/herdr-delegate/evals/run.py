@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scripted evals for herdr-delegate (also account_cases.py, auto_account_cases.py, render_cases.py, direct_cases.py, prelaunch_cases.py, wait_cases.py): prompt detection on real Copilot screens (captured 2026-11-01), usage read from Kiro and Copilot screens (2026-11-08).
+"""Scripted evals for herdr-delegate (also account_cases.py, auto_account_cases.py, render_cases.py, direct_cases.py, prelaunch_cases.py, wait_cases.py, prompt_cases.py, kill_cases.py): prompt detection on real Copilot screens (captured 2026-11-01), usage read from Kiro and Copilot screens (2026-11-08).
 
 Exit 0 when every check passes, 1 otherwise.
 """
@@ -179,4 +179,18 @@ failures += wait.returncode != 0
 print(f"{'OK  ' if wait.returncode == 0 else 'FAIL'} wait_cases.py: {tail}")
 if wait.returncode != 0:
     print("\n".join(l for l in wait.stdout.splitlines() if l.startswith("FAIL")))
+# `helpers.py prompt` on Copilot's path and paged dialogs, Claude's folder-trust dialog and an unknown blocked screen (O46, O48, O50): own process, fake hc.
+prm = subprocess.run([sys.executable, str(HERE / "prompt_cases.py")], capture_output=True, text=True)
+tail = prm.stdout.strip().splitlines()[-1] if prm.stdout.strip() else prm.stderr.strip()[-300:]
+failures += prm.returncode != 0
+print(f"{'OK  ' if prm.returncode == 0 else 'FAIL'} prompt_cases.py: {tail}")
+if prm.returncode != 0:
+    print("\n".join(l for l in prm.stdout.splitlines() if l.startswith("FAIL")))
+# `helpers.py kill` (O49): real sleeping processes in a temp folder, fake hc; own process, cleans up after itself.
+kl = subprocess.run([sys.executable, str(HERE / "kill_cases.py")], capture_output=True, text=True)
+tail = kl.stdout.strip().splitlines()[-1] if kl.stdout.strip() else kl.stderr.strip()[-300:]
+failures += kl.returncode != 0
+print(f"{'OK  ' if kl.returncode == 0 else 'FAIL'} kill_cases.py: {tail}")
+if kl.returncode != 0:
+    print("\n".join(l for l in kl.stdout.splitlines() if l.startswith("FAIL")))
 sys.exit(1 if failures else 0)
