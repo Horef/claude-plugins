@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.6.4 (2026-12-13)
+- lint_ui.py batch mode: several pages or --batch JOBS.json share one browser start (new eval case) (O20)
+
 ## 0.6.3 (2026-12-08)
 - headless Chrome never asks the OS keychain (--use-mock-keychain, --password-store=basic) (O21)
 

@@ -12,6 +12,8 @@ Runs scripts/lint_ui.py and scripts/shot.py against the fixtures in evals/fixtur
     density numbers exclude it;
   - shot.py writes the expected PNGs (right size, light differs from dark, --click and --full change the image,
     a missed --click selector exits 1), plus sheet.png (Pillow, or the browser when Pillow is missing);
+  - lint_ui.py --batch and several pages on one command line: one browser start, a result and exit per page, the same
+    findings as a run of the page alone;
   - nav.html: navigation controls are counted apart from the page's; the browser has WebGL;
   - the same works over http:// (fixtures served on a free local port), including delayed.html, which only
     renders its controls half a second after load, and a closed port exits 2.
@@ -195,6 +197,34 @@ def main():
         pg.goto(to_url(str(FIX / "nav.html")))
         pg.settle(300, 10, None)
         check(pg.evaluate("document.body.dataset.webgl") == "yes", "the headless browser has WebGL (Plotly 3D, maps)")
+
+    print("lint batch (one browser start for several pages)")
+    with tempfile.TemporaryDirectory() as tmp_b:
+        jobs_file = Path(tmp_b) / "jobs.json"
+        jobs_file.write_text(json.dumps([
+            [good, "--widths", "390", "--themes", "light"],
+            [bad, "--widths", "390", "--themes", "light", "--max-notices", "2"],
+            [str(Path(tmp_b) / "missing.html")],
+        ]))
+        code, out, err = run("lint_ui.py", "--batch", jobs_file, "--json")
+        try:
+            batch = json.loads(out)["results"]
+        except (ValueError, KeyError):
+            batch = []
+            check(False, "--batch prints a JSON object with results", (out + err)[-200:])
+        check(code == 2 and len(batch) == 3, "--batch: a page that cannot be loaded makes the exit code 2 and does not stop the others",
+              "exit %s, %d results, %s" % (code, len(batch), err[-200:]))
+        if len(batch) == 3:
+            check([r["exit"] for r in batch] == [0, 1, 2] and "no such file" in batch[2].get("error", ""),
+                  "--batch: each page has its own exit (0 clean, 1 problems, 2 not run) and an error when not run", str([r["exit"] for r in batch]))
+            code1, single, _ = lint_json(bad, "--widths", "390", "--themes", "light", "--max-notices", "2")
+            check(batch[1]["problems"] == single["problems"] and batch[1]["density"] == single["density"],
+                  "--batch: a job's problems and density equal a run of its own with the same options")
+            check(batch[0]["ok"] and not batch[0]["problems"] and len(batch[0]["density"]) == 1,
+                  "--batch: each job keeps its own options (good.html at 390 light only)", str(batch[0]["density"][:1]))
+        code, out, err = run("lint_ui.py", good, bad, "--widths", "390", "--themes", "light")
+        check(code == 1 and "== %s ==" % good in out and "== %s ==" % bad in out and "2 page(s): 1 clean, 1 with problems, 0 not run." in out,
+              "several pages on the command line: a report per page and a count", "exit %s %s" % (code, out[-200:]))
 
     print("shot.py")
     with tempfile.TemporaryDirectory() as tmp:
