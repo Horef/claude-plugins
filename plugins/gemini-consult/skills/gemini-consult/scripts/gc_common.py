@@ -95,6 +95,12 @@ class Packed:
 
 # ---- config -------------------------------------------------------------------------------------
 
+def eval_mode() -> bool:
+    """True while the scripted evals run (evals/run.py sets GCONSULT_EVAL=1). Under the evals nothing may open a
+    visible browser or ask the OS keychain: a prompt there lands on the owner's screen (O1)."""
+    return os.environ.get("GCONSULT_EVAL", "") not in ("", "0")
+
+
 def home() -> Path:
     return Path(os.environ.get("GCONSULT_HOME") or "~/.config/gemini-consult").expanduser()
 
@@ -183,7 +189,8 @@ def find_api_key(cfg: dict, profile: str | None = None) -> tuple[str | None, str
     env = os.environ.get(spec.get("env") or "", "").strip()
     if env:
         return env, f"env {spec['env']}"
-    if spec.get("keychain_service") and sys.platform == "darwin" and shutil.which("security"):
+    # Under the evals the keychain is never asked: a missing or locked keychain raises an OS dialog (O1); it counts as "no key".
+    if spec.get("keychain_service") and sys.platform == "darwin" and shutil.which("security") and not eval_mode():
         try:
             r = subprocess.run(["security", "find-generic-password", "-s", spec["keychain_service"], "-w"],
                                capture_output=True, text=True, timeout=10)

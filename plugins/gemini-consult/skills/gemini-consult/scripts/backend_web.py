@@ -8,6 +8,9 @@ web_selectors.json (a UI change is a config fix); see references/design.md for t
 
 Public functions: status(cfg), enable(cfg_path, cfg), login(cfg), ask(req, cfg), shutdown(cfg) (tests).
 Environment: GCONSULT_WEB_HEADLESS=1 launches Chrome headless (tests); GCONSULT_HOME holds the profile.
+Under the scripted evals (GCONSULT_EVAL=1, set by evals/run.py) a visible launch is refused with an error and every
+launch carries --use-mock-keychain --password-store=basic, so no browser window or keychain dialog can ever appear.
+Outside the evals those flags are NOT added: they would change how the dedicated profile's cookies are encrypted.
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cdp import CDP, CDPError  # noqa: E402
-from gc_common import BackendError, BackendUnavailable, Request, Result, home, log as _run_log  # noqa: E402
+from gc_common import BackendError, BackendUnavailable, Request, Result, eval_mode, home, log as _run_log  # noqa: E402
 
 try:
     from gc_common import BackendTimeout
@@ -57,6 +60,17 @@ def _headless(w: dict) -> bool:
 
 def _profile(w: dict) -> Path:
     return Path(w["profile_dir"]).expanduser() if w.get("profile_dir") else home() / "chrome-profile"
+
+
+def _eval_flags(w: dict) -> list[str]:
+    """Extra Chrome flags for a launch. Outside the evals none. Under them: refuse a visible launch (loudly), and
+    keep Chrome away from the OS keychain (a missing keychain would raise a dialog on the owner's screen; O1)."""
+    if not eval_mode():
+        return []
+    if not _headless(w):
+        raise BackendError("refusing to launch a visible Chrome under the evals (GCONSULT_EVAL is set): set "
+                           "web.headless or use a stub browser")
+    return ["--use-mock-keychain", "--password-store=basic"]
 
 
 def find_chrome(w: dict) -> str | None:
@@ -143,10 +157,11 @@ def login(cfg: dict) -> None:
         raise BackendUnavailable("Google Chrome not found (set web.chrome in config.json)")
     sel = load_selectors(w)
     profile = _profile(w)
+    flags = _eval_flags(w)
     profile.mkdir(parents=True, exist_ok=True)
     if _port_up(w["port"]):
         _close_browser(w["port"])
-    args = [chrome, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check"]
+    args = [chrome, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", *flags]
     if _headless(w):
         args += ["--headless=new", "--disable-gpu"]
     plain = subprocess.Popen([*args, w["url"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -213,7 +228,7 @@ def _browser_ws(port: int) -> str:
 
 def _launch(chrome: str, w: dict, profile: Path, url: str, deadline: float) -> None:
     args = [chrome, f"--remote-debugging-port={w['port']}", f"--user-data-dir={profile}", "--no-first-run",
-            "--no-default-browser-check"]
+            "--no-default-browser-check", *_eval_flags(w)]
     if _headless(w):
         args += ["--headless=new", "--disable-gpu", "--window-size=1280,900"]
     args.append(url)

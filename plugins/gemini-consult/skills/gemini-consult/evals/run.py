@@ -5,7 +5,9 @@
 
 Each case gets a fresh temp directory (a pathlib.Path) and runs with GCONSULT_HOME pointing at <tmp>/home; it fails
 by raising (AssertionError, anything) and reports NOT RUN by raising NotRun (e.g. no local port can be opened).
-With substrings, only cases whose "module.case" name contains one of them run. Output is PASS / FAIL / NOT RUN per
+GCONSULT_EVAL=1 is set for every case (and inherited by CLI subprocesses): under it backend_web never launches a
+visible browser (it raises) and Chrome gets --use-mock-keychain --password-store=basic; gc_common never asks the
+keychain. With substrings, only cases whose "module.case" name contains one of them run. Output is PASS / FAIL / NOT RUN per
 case. Exit 0 when nothing failed, 1 if any case failed, 2 if every case was NOT RUN.
 """
 from __future__ import annotations
@@ -41,6 +43,8 @@ def collect(filters: list[str]):
 
 def run_case(fn) -> tuple[str, str]:
     saved = os.environ.get("GCONSULT_HOME")
+    saved_eval = os.environ.get("GCONSULT_EVAL")
+    os.environ["GCONSULT_EVAL"] = "1"  # backend_web refuses a visible launch and keeps Chrome off the keychain (O1)
     try:
         with tempfile.TemporaryDirectory(prefix="gconsult-eval-") as d:
             tmp = Path(d).resolve()
@@ -58,6 +62,10 @@ def run_case(fn) -> tuple[str, str]:
             os.environ.pop("GCONSULT_HOME", None)
         else:
             os.environ["GCONSULT_HOME"] = saved
+        if saved_eval is None:
+            os.environ.pop("GCONSULT_EVAL", None)
+        else:
+            os.environ["GCONSULT_EVAL"] = saved_eval
 
 
 def main(argv: list[str]) -> int:

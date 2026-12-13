@@ -35,6 +35,8 @@ All code is Python 3.12+ standard library only (no pip installs), under `scripts
 
 API keys are named profiles (`api.keys`). Lookup per profile: env var `env`; macOS Keychain (`security find-generic-password -s <keychain_service> -w`); file `$GCONSULT_HOME/api_key_<profile>`. The profile used is, in order: `ask --key NAME`; `api.model_keys[model]` (exact model name or, failing that, the longest key that is a prefix of the model); `api.default_key`. The JSON line records it as `"key"`. The CLI never retries with another key: if the free key is refused with an error that mentions the free tier, `limit: 0` or billing (HTTP 400/403/429), the backend raises `BackendError` with the hint "this model needs the paid key: --key paid or add it to api.model_keys" (and skips the 429 retry, which cannot help). `paid_confirm: true` makes the `paid` profile ask for a typed "yes" on an interactive terminal and refuse when there is none. `status` is available when the default profile has a key.
 
+Under the scripted evals (`GCONSULT_EVAL=1`, set by `evals/run.py`) the web backend raises instead of launching a visible Chrome, adds `--use-mock-keychain --password-store=basic` to every launch, and the API key lookup skips the Keychain (a missing keychain would raise an OS dialog; O1). Outside the evals none of this applies: the mock keychain would change how the dedicated profile's cookies are encrypted.
+
 ## Request and Result (gc_common.py)
 ```python
 @dataclass
