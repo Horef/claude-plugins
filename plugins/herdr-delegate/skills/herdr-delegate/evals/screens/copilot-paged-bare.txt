@@ -1,0 +1,6 @@
+ $ Shell Run the analysis script                                                              12s
+   python - <<'EOF2'
+   import json, pathlib
+   rows = [json.loads(l) for l in pathlib.Path("runs.jsonl").read_text().splitlines()]
+   ... 38 more lines below · pgdn/space to view before approving
+[hc] only its screen: it is blocked; history is not scrolled in this state
