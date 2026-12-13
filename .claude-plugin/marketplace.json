@@ -100,6 +100,12 @@
       "source": "./plugins/cluster-queue",
       "description": "Run Slurm jobs on the ELSC lab cluster with the clusterq command-line tool (installed from github.com/Horef/clusterq, not bundled here): submit a command or an array, chain runs on each other's success, watch in the background, read counts of done and failed tasks, retry with corrected resources. Use when submitting, checking, retrying, chaining or watching Slurm jobs on the ELSC cluster.",
       "category": "general"
+    },
+    {
+      "name": "session-handoff",
+      "source": "./plugins/session-handoff",
+      "description": "Lets the model move a chat into a fresh session by itself near the end of its context: it writes a detailed brief for its successor and calls the handoff tool (you approve it in the usual tool prompt, or let it decide with /handoff auto on); when the turn ends the mod opens a new session, submits the brief as its first prompt, and gives the new session a previous_session tool to search the old transcript. Terminal only.",
+      "category": "general"
     }
   ]
 }
