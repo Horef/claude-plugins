@@ -6,6 +6,7 @@ Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen 
 
 ## Open
 - O11 2026-12-05 [win] Workflow 7: anki_blocks.py --engine file with a Copilot helper replaced Gemini for 7 guides; skips cite existing note ids, quality matched; queue runs sequentially (one runner at a time) (claude-code, 769001)
+- O12 2026-12-14 [missing] Workflow step 6 (lint, then save): the lint checks form only. A Tutorial 7 worked example used a given (biased coin P(heads)=0.7) stated only in the guide header, so the block's numbers could not be checked from the block; the owner thought it was an error. Add a step: a fresh agent recomputes every worked number from the text (not the writer's model.py) and checks each example states all its givens in-block, before saving. First applied to 769001 Lecture 9 (project D6). (claude-code, 769001)
 
 ## Resolved
 - O10 2026-11-20 [missing] Workflow: a paper-discussion class (slides = only discussion questions, content = an assigned paper) is not covered; what worked: Parts teaching the paper, a Part for the class critique, a Part answering each question slide, plus paper-premark run in parallel (claude-code, 76901 Lecture 6, Chang & Tsao 2017) → 1.10.0
