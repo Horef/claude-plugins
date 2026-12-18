@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, EFFORTS, FUSION, LADDER, LEARN, MODELS, NEW_MODEL_RUN
 
 // Pure helpers: no engine, no state. The hooks module owns everything that touches `$`.
 
-export const VERSION = '0.51.0'
+export const VERSION = '0.52.0'
 export const PANE = 'model-router'
 export const PLAN_TOOL = 'mcp__model-router__plan'
 export const STEP_TAG = /^\s*\[([^\]]+)\]/
@@ -821,6 +821,49 @@ export const settleGroups = (list: Step[]): Step[] => {
 /** The ids a plan call names, expanded: a group stands for every part under it. */
 export const expandIds = (list: readonly Step[], ids: readonly string[]) =>
   new Set(ids.flatMap(id => (list.some(s => s.id === id) ? [id, ...descendantsOf(list, id).map(s => s.id)] : [])))
+
+/** Ids as a short list: consecutive numbered ones (s1, s2, s3) as a range (s1-s3), at most `max` entries. */
+export const idsText = (ids: readonly string[], max = 12) => {
+  const num = ids.map(id => /^(.*?)(\d+)$/.exec(id))
+  const parts: string[] = []
+  let i = 0
+  while (i < ids.length) {
+    let j = i
+    while (num[i] && num[j + 1] && num[j + 1]![1] === num[i]![1] && Number(num[j + 1]![2]) === Number(num[j]![2]) + 1) j += 1
+    parts.push(j - i >= 2 ? `${ids[i]}-${ids[j]}` : ids.slice(i, j + 1).join(', '))
+    i = j + 1
+  }
+
+  return parts.length > max ? `${parts.slice(0, max).join(', ')} and ${parts.length - max} more` : parts.join(', ')
+}
+
+/** What a chat with no plan tells the lead (a new session, /clear or a hand-off starts with none). */
+export const NO_PLAN = `This chat has no plan: a new session, /clear or a hand-off starts with none. Post the remaining steps with steps: [...], or open a saved plan (plan: {action: 'list'}).`
+
+/**
+ * The answer to done, start or update calls naming ids the plan lacks: each unknown id, what it asked for, and what to do.
+ * `posted` holds ids the same call posts as steps (done and start are applied before steps, so they wait for the next call).
+ * Undefined when every id is known.
+ */
+export const unknownIdsText = (list: readonly Step[], asked: readonly { id: string; verb: 'done' | 'start' | 'update' }[], posted: ReadonlySet<string> = new Set()) => {
+  const known = new Set(list.map(s => s.id))
+  const lost = asked.filter(a => !known.has(a.id))
+  if (lost.length === 0) return undefined
+  const verbsOf = (id: string) => [...new Set(lost.filter(a => a.id === id).map(a => a.verb))].join('/')
+  const ids = [...new Set(lost.map(a => a.id))]
+  const sentences = ids.map(id =>
+    posted.has(id)
+      ? `Step ${id} is posted in this same call: ${verbsOf(id)} is applied only to steps the plan already holds, so send it in the next call.`
+      : list.length === 0
+        ? `${verbsOf(id)} of ${id} was not applied.`
+        : `No step ${id} in this chat's plan (it holds ${idsText(list.map(s => s.id))}): ${verbsOf(id)} was not applied.`,
+  )
+  const unposted = ids.some(id => !posted.has(id))
+  if (!unposted) return sentences.join(' ')
+  if (list.length === 0) return `${NO_PLAN} ${sentences.join(' ')}`
+
+  return `${sentences.join(' ')} If the plan was lost, post the remaining steps with steps: [...], or open a saved plan (plan: {action: 'list'}).`
+}
 
 /** The plan tool's steps as a flat list in reading order, parts after their parent, with hierarchical ids. */
 export const flattenPlan = (nodes: readonly PlanNode[]) => {

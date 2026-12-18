@@ -27,6 +27,8 @@ import {
   compareVersions,
   expandIds,
   flattenPlan,
+  NO_PLAN,
+  unknownIdsText,
   fmtCost,
   fmtTok,
   fmtUsd,
@@ -1334,6 +1336,97 @@ async function loadPlanDoc($: EngineInterface, disk: PersistedPlan) {
   await update($, planStatusAt, () => disk.statusAt ?? 0)
   // A plan saved while it waited for approval still waits (0.45: it was always loaded as approved).
   await update($, planStatus, () => disk.planStatus)
+}
+
+/** Whether a plan still has work to do: a leaf that is not done (a plan with every step done is not carried). */
+const unfinished = (list: readonly Step[]) => list.filter(x => !x.group && x.status !== 'done')
+
+/**
+ * The plan in force as a saved plan holds it, to carry into the session a swap binds (O19): steps with their statuses,
+ * links, helper usage, verdicts and gates, the name, revision, tombstones and approval. A named plan is saved first, so
+ * its file is current. Undefined when nothing is unfinished. Never throws.
+ */
+async function captureCarry($: EngineInterface): Promise<PersistedPlan | undefined> {
+  try {
+    if (unfinished(await read($, steps)).length === 0) return undefined
+    if (await read($, planName)) await saveActivePlan($)
+    const at = new Date().toISOString()
+    const statusAt = await read($, planStatusAt)
+
+    return {
+      version: 1,
+      name: await read($, planName),
+      project: projectInfo.root,
+      status: 'open',
+      createdAt: at,
+      updatedAt: at,
+      revision: await read($, planRevision),
+      planStatus: await read($, planStatus),
+      steps: await read($, steps),
+      removed: await read($, planRemoved),
+      ...(statusAt ? { statusAt } : {}),
+    }
+  } catch (err) {
+    await fault($, 'carry-capture', err)
+
+    return undefined
+  }
+}
+
+/** The new session starts this chat's count from the plan's own, so the pane's views agree (also a reload mid-plan). */
+async function seedChatTotals($: EngineInterface) {
+  const plan = await read($, steps)
+  if ((await read($, chatTotals)).agentCost === 0 && plan.some(x => x.cost > 0)) {
+    await update($, chatTotals, t => ({
+      ...t,
+      agentCost: plan.reduce((n, x) => n + x.cost, 0),
+      mainEquivalent: plan.reduce((n, x) => n + x.mainCost, 0),
+      steps: plan.filter(x => x.where === 'agent' && x.status === 'done').length,
+    }))
+  }
+  // Likewise the helper steps already finished in the plan.
+  const moved = helperTotalsOf(plan)
+  const chat = await read($, chatTotals)
+  if (chat.helper.steps === 0 && chat.helper.usage.length === 0 && (moved.steps > 0 || moved.usage.length > 0)) {
+    await update($, chatTotals, t => ({ ...t, helper: moved }))
+  }
+}
+
+/** The plan a `session.load` hook captured, waiting for the swap to bind the new session: taken by whichever of the swap's own events (Claude Code's SessionStart, the load's answer) comes first. */
+let carryPending: { doc: PersistedPlan; from: string } | undefined
+
+/** Applies the pending carried plan, once. Never throws. */
+async function takeCarry($: EngineInterface) {
+  const c = carryPending
+  carryPending = undefined
+  if (!c) return
+  try {
+    await applyCarry($, c.doc, c.from)
+  } catch (err) {
+    await fault($, 'carry-apply', err)
+  }
+}
+
+/**
+ * Puts a carried plan into the session a swap has just bound, and tells the lead once (a router note, sent with the next
+ * turn: it needs no prompt.compose). Atoms are per session, so nothing else of the old chat's plan came with it; "this
+ * plan" cost is the steps' own costs (carried) plus the main chat's since this session began (the old session's main-chat
+ * cost stays with the old session).
+ */
+async function applyCarry($: EngineInterface, doc: PersistedPlan, from: string) {
+  await loadPlanDoc($, doc)
+  await seedChatTotals($)
+  const open = unfinished(doc.steps)
+  const list = open.slice(0, 12).map(x => `[${x.id}] ${x.title.slice(0, 60)}`)
+  const more = open.length > list.length ? `, and ${open.length - list.length} more` : ''
+  const note =
+    `The plan from the previous chat${from ? ` (${from.slice(0, 8)})` : ''} came along into this new chat${doc.name ? `: the saved plan "${doc.name}"` : ''}: ${open.length} step${open.length === 1 ? '' : 's'} open: ${list.join('; ')}${more}. ` +
+    `Keep using these ids with done, start and update: the runs land in this chat's history as usual. ` +
+    `If the person did not mean to continue it (a /clear, say), they drop it with /router plans drop, or you post new steps.`
+  // discoverProjectPlans may have announced the same saved plan when the swap began the chat.
+  await update($, notes, n => [...n.filter(x => !(doc.name && x.startsWith(`Loaded open plan "${doc.name}"`))), note])
+  await logEvent($, 'plan-carry', { steps: doc.steps.length, open: open.length, named: !!doc.name })
+  await refreshStatus($)
 }
 
 /**
@@ -5877,6 +5970,7 @@ const HELP = [
   '  /router                 open the pane',
   '  /router report          write a diagnostics report to send',
   '  /router update          check for a newer version and update it from here',
+  '  /router plans           saved plans; plans drop: drop the plan from this chat (a plan carries over a /clear)',
   '  /router ladder          the lowest and highest rung automatic moves may use, rungs switched off, and rungs you add',
 ].join('\n')
 
@@ -6026,26 +6120,13 @@ async function beginChat($: EngineInterface, e: { cwd?: string; sessionId?: unkn
   projectInfo.root = ''
   await resolveProject($, e.cwd)
   await discoverProjectPlans($)
+  // A plan carried over a swap (session.load) replaces what the project's open plan loaded.
+  if (swapped) await takeCarry($)
   // The kinds the rules list are those of the history now, so the rules stay the same all chat.
   const kinds = kindsOf(await read($, history))
   await update($, ruleKinds, () => kinds)
-  // A reload mid-plan starts this chat's count from the plan's own, so the views agree.
-  const plan = await read($, steps)
-  if ((await read($, chatTotals)).agentCost === 0 && plan.some(x => x.cost > 0)) {
-    await update($, chatTotals, t => ({
-      ...t,
-      agentCost: plan.reduce((n, x) => n + x.cost, 0),
-      mainEquivalent: plan.reduce((n, x) => n + x.mainCost, 0),
-      steps: plan.filter(x => x.where === 'agent' && x.status === 'done').length,
-    }))
-  }
-  // Likewise the helper steps already finished in the plan.
-  const moved = helperTotalsOf(plan)
-  const chat = await read($, chatTotals)
-  if (chat.helper.steps === 0 && chat.helper.usage.length === 0 && (moved.steps > 0 || moved.usage.length > 0)) {
-    await update($, chatTotals, t => ({ ...t, helper: moved }))
-  }
-  if (!swapped) await $.command.register({ name: 'router', description: 'Show the model-router pane; help: first steps; report: write a diagnostics report; update [dismiss]: check for a newer version; jobs: cluster job checks; plans: saved plans' })
+  await seedChatTotals($)
+  if (!swapped) await $.command.register({ name: 'router', description: 'Show the model-router pane; help: first steps; report: write a diagnostics report; update [dismiss]: check for a newer version; jobs: cluster job checks; plans: saved plans, plans drop' })
   setHelperConfig(undefined)
   planToolHelpers = undefined
   modelsBackground = false
@@ -6086,6 +6167,33 @@ export const register: Register = (on, options) => {
     }
 
     return r
+  })
+
+  // A swap to a NEW session (/clear, a branch, a plugin's load without an id) leaves the plan with the old session, whose
+  // atoms are not this one's: the unfinished plan comes along, so the model's later done and start calls land (O19).
+  // /resume and a rewind name a session (e.id) and are left alone. Where Claude Code skips this hook, the plan tool
+  // answers loudly about ids the plan lacks instead.
+  on('session.load', async ($, e, next) => {
+    if (e.id !== undefined || helperChat) return next(e)
+    carryPending = undefined
+    try {
+      const doc = await captureCarry($)
+      if (doc) carryPending = { doc, from: String(await $.session.id().catch(() => '')) }
+    } catch (err) {
+      await fault($, 'carry-capture', err)
+    }
+    let done: Awaited<ReturnType<typeof next>>
+    try {
+      done = await next(e)
+    } catch (err) {
+      carryPending = undefined
+      throw err
+    }
+    // A swap that did not happen (a veto, a refusal) carries nothing; a bound one that SessionStart did not already serve is served here.
+    if (done.id !== undefined) await takeCarry($)
+    else carryPending = undefined
+
+    return done
   })
 
   on('command.run', { command: 'router' }, async ($, e) => {
@@ -6158,6 +6266,14 @@ export const register: Register = (on, options) => {
     if (arg.startsWith('ladder')) {
       return { text: LADDER_USAGE }
     }
+    if (arg === 'plans drop') {
+      const name = await read($, planName)
+      if ((await read($, steps)).length === 0) return { text: 'This chat has no plan to drop.' }
+      await clearPlan($)
+      await update($, notes, n => [...n, `The person dropped the plan from this chat${name ? ` (the saved plan "${name}" stays saved and open)` : ''}: there is no plan in force now.`])
+
+      return { text: name ? `Dropped the plan from this chat. The saved plan "${name}" stays open in the project; /router plans close ${name} closes it.` : 'Dropped the plan from this chat.' }
+    }
     const plansCmd = /^plans\s+(open|close|save)(?:\s+(\S+))?$/.exec(arg)
     if (plansCmd) {
       const [, act, name] = plansCmd as unknown as [string, 'open' | 'close' | 'save', string | undefined]
@@ -6189,10 +6305,12 @@ export const register: Register = (on, options) => {
     let ask: string | undefined
     let modelsText: string | undefined
     let jobsText: string | undefined
+    let lost: string | undefined
     // What the agent is handed here is the plan as it stands, so it knows every step now.
     const withNotes = async (body: string) => {
       await watchJobs($)
-      const text = [body, ask, modelsText, jobsText].filter(Boolean).join('\n\n')
+      // Never an empty answer: a call that said nothing shows the plan as it stands (or that there is none).
+      const text = [body, lost, ask, modelsText, jobsText].filter(Boolean).join('\n\n') || (await shown())
       const helperChange = await helperNote($)
       const pending = [...(await read($, notes)), ...(helperChange ? [helperChange] : [])]
       await update($, notes, () => [])
@@ -6203,7 +6321,9 @@ export const register: Register = (on, options) => {
     const shown = async () => {
       await resolveHelperPicks($)
       const pName = await read($, planName)
-      const body = planText(await read($, steps), await read($, settings), (await read($, main)).model, await learnedOf($))
+      const list = await read($, steps)
+      if (list.length === 0) return NO_PLAN
+      const body = planText(list, await read($, settings), (await read($, main)).model, await learnedOf($))
 
       return pName ? `Plan "${pName}":\n${body}` : body
     }
@@ -6266,14 +6386,30 @@ export const register: Register = (on, options) => {
         return withNotes(res.ok ? `${res.text}\n${await shown()}` : res.text)
       }
     }
-    const updates = Array.isArray(input.update) ? input.update : []
-    if (updates.length) await applyUpdates($, updates)
+    // Ids the plan lacks are answered, not skipped: a chat that lost its plan (a new session, /clear) would go on unseen (O19).
+    const held = await read($, steps)
+    const updates = (Array.isArray(input.update) ? input.update : []).filter(u => typeof u?.id === 'string' && u.id)
     const done = refs(input.done)
-    if (done.length) await markDone($, done)
     const started = refs(input.start)
-    if (started.length) await markStarted($, started)
-    if (updates.length || done.length || started.length) await saveActivePlan($)
-    ask = await verdictsMissing($, done.map(d => d.id))
+    const postedIds = new Set(input.steps ? flattenPlan(input.steps).steps.map(x => x.id) : [])
+    lost = unknownIdsText(
+      held,
+      [
+        ...updates.map(u => ({ id: u.id!, verb: 'update' as const })),
+        ...done.map(d => ({ id: d.id, verb: 'done' as const })),
+        ...started.map(d => ({ id: d.id, verb: 'start' as const })),
+      ],
+      postedIds,
+    )
+    const knownRef = <T extends { id: string }>(x: T) => held.some(h => h.id === x.id)
+    const knownUpdates = updates.filter(u => held.some(h => h.id === u.id))
+    if (knownUpdates.length) await applyUpdates($, knownUpdates)
+    const doneKnown = done.filter(knownRef)
+    if (doneKnown.length) await markDone($, doneKnown)
+    const startedKnown = started.filter(knownRef)
+    if (startedKnown.length) await markStarted($, startedKnown)
+    if (knownUpdates.length || doneKnown.length || startedKnown.length) await saveActivePlan($)
+    ask = await verdictsMissing($, doneKnown.map(d => d.id))
     await refreshStatus($)
     if (!input.steps) return withNotes(await shown())
 
