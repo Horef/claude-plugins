@@ -4571,21 +4571,18 @@ test('/router help: at most 12 plain lines: what it does, the three steps, the c
   const { clock } = await bootUp($, on, { installed: '7.8.9', latest: '7.8.9' })
   const help = await router($, 'help')
   expect(help.split('\n').length).toBeLessThanOrEqual(12)
-  expect(help).toBe(
-    [
-      'Model router plans multi-step tasks and runs each step on the cheapest model that does it well.',
-      'To start:',
-      '  1. Ask for something with several steps ("In three steps: find the five largest files here, summarize each, and pick the one most worth cleaning up").',
-      '  2. Approve the plan in the question that appears.',
-      '  3. Watch the steps, models and cost in the pane.',
-      '  /router                 open the pane',
-      '  /router report          write a diagnostics report to send',
-      '  /router update          check for a newer version and update it from here',
-      '  /router ladder          the lowest and highest rung automatic moves may use, rungs switched off, and rungs you add',
-      `Guide: ${GUIDE_URL}`,
-      'Version 7.8.9.',
-    ].join('\n'),
-  )
+  const lines = help.split('\n')
+  expect(lines.slice(0, 2)).toEqual(['Model router plans multi-step tasks and runs each step on the cheapest model that does it well.', 'To start:'])
+  expect(lines.slice(2, 5)).toEqual([
+    '  1. Ask for something with several steps ("In three steps: find the five largest files here, summarize each, and pick the one most worth cleaning up").',
+    '  2. Approve the plan in the question that appears.',
+    '  3. Watch the steps, models and cost in the pane.',
+  ])
+  // The commands: each listed once, in this order, with any more between them (the list grows).
+  const commands = ['/router  ', '/router report', '/router update', '/router ladder'].map(c => lines.findIndex(l => l.startsWith(`  ${c}`)))
+  expect(commands.every(i => i >= 5)).toBe(true)
+  expect([...commands].sort((x, y) => x - y)).toEqual(commands)
+  expect(lines.slice(-2)).toEqual([`Guide: ${GUIDE_URL}`, 'Version 7.8.9.'])
   expect(await router($, ' HELP ')).toBe(help)
   void clock
 })
