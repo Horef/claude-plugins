@@ -16,6 +16,7 @@
       "unit": "credits",
       "login_check": ["kiro-cli", "whoami"],
       "usage_screen": {"pattern": "Credits:\\s*turn\\s*[\\d.]+\\s*\\S\\s*session\\s*([\\d.]+)", "unit": "credits"},
+      "cache_source": "kiro-sessions",
       "headless": "kiro-cli chat --no-interactive --v3 --trust-workspace --model {model} --effort {effort} --trust-tools=fs_read,fs_write,grep,glob,code {prompt}",
       "models_source": "kiro-list",
       "tiers": {
@@ -33,6 +34,7 @@
       "order": 20,
       "unit": "AIC",
       "usage_screen": {"pattern": "Session:\\s*([\\d.]+)\\s*AIC used|AI Credits\\s+([\\d.]+)", "unit": "AIC"},
+      "cache_source": "copilot-events",
       "headless": "copilot --prompt={prompt} --model {model} --reasoning-effort {effort} --no-ask-user --allow-tool=read --allow-tool=write '--allow-tool=shell(cat)' '--allow-tool=shell(head)' '--allow-tool=shell(tail)' '--allow-tool=shell(wc)' '--allow-tool=shell(ls)' '--allow-tool=shell(pwd)' '--allow-tool=shell(grep)' '--allow-tool=shell(rg)' '--allow-tool=shell(sort)' '--allow-tool=shell(uniq)' '--allow-tool=shell(cut)' '--allow-tool=shell(diff)' '--allow-tool=shell(stat)' '--allow-tool=shell(du)' '--allow-tool=shell(file)' '--allow-tool=shell(jq)' '--allow-tool=shell(echo)' '--allow-tool=shell(date)' '--allow-tool=shell(which)' '--allow-tool=shell(git log)' '--allow-tool=shell(git diff)' '--allow-tool=shell(git show)' '--allow-tool=shell(git status)' '--allow-tool=shell(git grep)' '--allow-tool=shell(git blame)' '--allow-tool=shell(git ls-files)' '--allow-tool=shell(git rev-parse)'",
       "models_source": "copilot-acp",
       "tiers": {
@@ -63,6 +65,7 @@
       "order": 30,
       "unit": "% of 7d",
       "quota_source": "codex",
+      "cache_source": "codex-rollouts",
       "headless": "codex exec --model {model} -c model_reasoning_effort={effort} --sandbox workspace-write --skip-git-repo-check {prompt}",
       "models_source": "codex-models",
       "tiers": {
@@ -84,6 +87,8 @@
       "tier_order": {"second": 5},
       "unit": "% of weekly",
       "usage_source": "agy-weekly",
+      "cache_note": "agy's records hold no readable cache figures: conversations/*.db (gen_metadata, steps) are protobuf without field names, so a token count could only be guessed from field numbers; cli.log logs no token counts (checked 2026-12-18)",
+      "cache_looked": ["~/.gemini/antigravity-cli/conversations/*.db: gen_metadata, steps (protobuf, unnamed fields)", "~/.gemini/antigravity-cli/conversation_summaries.db: titles and search text only", "~/.gemini/antigravity-cli/cli.log and log/*.log: auth, cache-of-user-info lines, no token counts"],
       "headless": "agy --model {model_id} --mode accept-edits --settings {settings} --output-format json -p={prompt}",
       "models_source": "agy-list",
       "tiers": {
@@ -111,5 +116,10 @@
     }
   },
   "reap": {"grace_seconds": 10},
+  "warming": {
+    "confidence": 0.9,
+    "lookback_days": 30,
+    "note": "Cache-life measurement (helpers.py cache, warm; O52): a gap band is called warm or cold only when an exact binomial test against 1/2 decides it at this confidence; records older than lookback_days are left out (the 30 days the lead measured Codex over on 2026-12-18). Prices for warm are per provider in providers.<p>.warm (cached_input_ratio, request_charge, input_price_per_mtok when request_charge is not 0, source) and have no defaults: set them in your helpers.json."
+  },
   "custom": []
 }
