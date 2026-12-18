@@ -221,10 +221,10 @@ const level = (pct: number) => {
 
 /**
  * Time until a window hits 100% at its average pace so far, when that comes
- * before the window resets; null when the pace is fine or unknowable.
+ * before the window resets; null when the pace is fine or unknowable, or the window is out already.
  */
 const timeToLimit = (lim: Limit, now: number): number | null =>
-  paceLeft(lim.percentUsed, lim.resetsAt, CONFIG.limits[lim.kind]?.ms, now)
+  soonestPace([{ percent: lim.percentUsed, resetsAt: lim.resetsAt, ms: CONFIG.limits[lim.kind]?.ms }], now)
 
 /** The same for any window: its share used, its reset and its length. */
 const paceLeft = (percent: number | undefined, resetsAt: string | undefined, win: number | undefined, now: number): number | null => {
@@ -286,9 +286,16 @@ const bindingReset = (id: string, wins: (Win | undefined)[], now: number, ic: Ic
   return !Number.isNaN(r) && r > now ? [{ id, glue: true, pieces: [{ text: ` ${ic.reset}${fmtSpan(r - now)}`, dim: true }] }] : []
 }
 
-/** The time until the first of these windows runs out at its pace so far, before it resets; null when none will (a budget already used up counts as none: the line says so in red). */
+/** A window used up (100% or more) whose reset has not passed: out now, whatever another window of its budget paces at. */
+const isOut = (w: { percent?: number; resetsAt?: string }, now: number): boolean => {
+  const resets = w.resetsAt ? Date.parse(w.resetsAt) : NaN
+  return (w.percent ?? 0) >= 100 && (Number.isNaN(resets) || resets > now)
+}
+
+/** The time until the first of these windows runs out at its pace so far, before it resets; null when none will, or when one is out already (a budget used up has no pace: the line says so in red). */
 const soonestPace = (wins: { percent?: number; resetsAt?: string; ms?: number }[], now: number): number | null => {
-  const left = wins.filter(w => (w.percent ?? 0) < 100).map(w => paceLeft(w.percent, w.resetsAt, w.ms, now)).filter((x): x is number => x !== null)
+  if (wins.some(w => isOut(w, now))) return null
+  const left = wins.map(w => paceLeft(w.percent, w.resetsAt, w.ms, now)).filter((x): x is number => x !== null)
   return left.length ? Math.min(...left) : null
 }
 
@@ -1840,7 +1847,7 @@ const USAGE_TOOL = `mcp__${MOD}__usage`
 
 const USAGE_DESCRIPTION = [
   'Usage and limits right now, as the status line shows them: this session (model, effort, context fill, 5h and 7d limits with reset times, cost, cache and warmer), the helper CLIs\' budgets (Kiro, Copilot, Codex, agy, Argon, Claude extra usage) and your person\'s other Claude accounts (5h and 7d).',
-  'runsOutIn is the status line\'s pace warning: at the pace so far that limit is full in that time, before its reset. Helper and account readings can be up to 5 minutes old (readingAge; stale: much older; readFailed: the last read failed, the figures are the last good ones); fresh: true first re-reads those older than 5 minutes (may take up to a minute).',
+  'runsOutIn is the status line\'s pace warning: at the pace so far that limit is full in that time, before its reset; out: a window is already used up (100%). Helper and account readings can be up to 5 minutes old (readingAge; stale: much older; readFailed: the last read failed, the figures are the last good ones); fresh: true first re-reads those older than 5 minutes (may take up to a minute).',
   'Call it before starting long or parallel work, before choosing a helper or another account, and when the person asks about limits or usage.',
 ].join('\n')
 
@@ -1861,8 +1868,10 @@ const ageFacts = (at: number, oldMs: number, now: number): Facts => ({ readingAg
 const windowsFacts = (wins: Win[], now: number): Facts =>
   Object.fromEntries(wins.map(w => liveWin(w, now)!).map(w => [w.label, { percent: Math.round(w.percent), ...resetFacts(w.resetsAt, now) }]))
 
-/** The line's ⚠ for these windows: `runsOutIn` when one runs out first at its pace, before it resets. */
-const paceFacts = (wins: { percent?: number; resetsAt?: string; ms?: number }[], now: number): Facts => {
+/** The line's ⚠ for these windows: `runsOutIn` when one runs out first at its pace, before it resets; `out` (the labels of the windows used up, or true) when one is out already. */
+const paceFacts = (wins: { label?: string; percent?: number; resetsAt?: string; ms?: number }[], now: number): Facts => {
+  const out = wins.filter(w => isOut(w, now))
+  if (out.length) return { out: out.map(w => w.label).filter(Boolean).join(', ') || true }
   const left = soonestPace(wins, now)
   return left === null ? {} : { runsOutIn: fmtSpan(left) }
 }

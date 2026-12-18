@@ -2,6 +2,9 @@
 
 Newest first. Entries are reconstructed from the conversation the mod was built in; dates are approximate. Later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.18.1 (2026-12-18)
+- A window already at 100% is out: the usage tool reports out (the window's label) instead of a runsOutIn from the budget's other window, and the line shows no ⚠ for it (owner report 2026-12-18, agy Gemini Models 7d 100% shown as runsOutIn 7m)
+
 ## 0.18.0 (2026-12-13)
 - usage tool for the model: mcp__session-status-line__usage returns the session's limits, the helpers' budgets and the other accounts' (fresh: true re-reads old readings within the 5-minute cadence; failed reads reported with error and age; quotas off stops fresh reads); failed-read errors kept in the shared store (owner request)
 

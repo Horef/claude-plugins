@@ -297,3 +297,15 @@ test('Kiro reads the XDG data dir when the macOS one is absent', async ($, on) =
   await $.command.run({ command: 'status-line', args: 'quotas on' } as any)
   expect(dbs[0]).toBe('/xdata/kiro-cli/data.sqlite3')
 })
+
+test('a window already at 100% shows no ⚠ from the pace of another window of the same budget', async ($, on) => {
+  const m = engine(on, { env: { CLAUDE_CONFIG_DIR: '/Users/test/.claude-uni' } })
+  await measure($)
+  // 5h: 90% two hours in (full in 13 minutes at that pace); 7d used up, resetting in two days.
+  m.files[`${DIR}/abcd1234.json`] = other({ five_hour: { percent: 90, resets_at: '2026-11-11T13:00:00Z' }, seven_day: { percent: 100, resets_at: '2026-11-13T10:00:00Z' } })
+  await $.command.run({ command: 'status-line', args: 'quotas on' } as any)
+  const line = await draw($)
+  console.log('out:', line)
+  expect(line).toContain('work 5h 90% 7d 100%')
+  expect(line).not.toMatch(/work[^│]*⚠/)
+})
