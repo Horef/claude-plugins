@@ -16,7 +16,7 @@ symbols of the repo).
 - `sciencefig.plot` — imported by 9
 - `sciencefig.neuro` — imported by 9
 - `docmap.docs` — imported by 9
+- `helpers` — imported by 8
 - `docmap.lifecycle` — imported by 8
 - `sciencefig.dynamics` — imported by 7
-- `helpers` — imported by 7
 - `sciencefig.check` — imported by 6

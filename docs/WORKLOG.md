@@ -2,6 +2,14 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-18 - herdr-delegate 0.22.0, a measured cache warmer for idle helpers
+
+Lead (t16v, brief s4): keep an idle non-Claude helper's prompt cache warm only when measured and paid for (O52).
+- `helpers.py cache [provider] [--json]`: per provider, from its own records (read only), calls after a large context binned by the idle gap before them; doubling bands pooled until an exact binomial test decides them warm or cold at `warming.confidence` (config, 0.9); cache life = first cold pool, keep-alive time = last warm pool before it; per model where records name models. Kiro (token counts 0 in v1, credits only in v3) and agy (protobuf without field names) are "not measurable" with what was looked at.
+- `helpers.py warm <name> --until ...`: pings (`hc send --if idle --wait`) at the keep-alive time only while the pings up to `--until` cost less than one cold re-read; prices are required config (`providers.<p>.warm`: `cached_input_ratio`, `request_charge`, `source`, `input_price_per_mtok` when a request is charged); never a Claude helper; `kill` stops it. New `scripts/cache_life.py`, `references/warming.md`, `evals/warm_cases.py` (19 checks), one judged case.
+- This Mac's records (30 days): Copilot 3259 samples, claude-opus-5.5 life 8 min (keep-alive at 4); Sonnet and GPT models undecided; Codex 731 samples, warm up to 64 min, no cold band (so `warm` refuses it).
+Commands: `torlio run ... loop.py eval herdr-delegate` exit 0 (all scripted files OK); `loop.py check --base origin/main` 0/0; `docmap.py update`, `check` 0/0; `git diff --check` clean.
+
 ## 2026-12-13 - model-router 0.51.0, the hand-off live test, session-handoff 0.1.1
 
 Owner: add your own rungs to the model-router ladder; test session-handoff live (PR #189's steps 1-7; steps 8-10 left to use); document, not force, a prompt under Claude Code's auto mode (O2); make the switch visible in the new chat's first line (O3).
