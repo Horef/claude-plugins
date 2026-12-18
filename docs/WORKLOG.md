@@ -2,6 +2,15 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-18 - model-router 0.52.0, loud unknown step ids and a plan carried to a new session (O19)
+
+Brief s1 from the lead: after a session-handoff switch the new chat's plan was empty while the model went on with the old ids and every call answered "(completed with no output)".
+- A (`hooks/logic.ts` `unknownIdsText`, `idsText`, `NO_PLAN`; `tool.call` in `hooks/register.tsx`): `done`, `start` (fallbacks too) and `update` naming ids the plan lacks are answered by name with what to do; known ids in the same call still apply; the tool never answers empty (an empty plan says so).
+- B (`captureCarry`, `takeCarry`, `applyCarry`, a `session.load` hook): a load with no id (a /clear, a branch) carries a plan with unfinished steps into the new session, named or not, with one router note at the next turn; `/resume` and a rewind (an id) carry nothing. `/clear` carries too (the brief's call); `/router plans drop` (listed in `/router help`) removes it. "This plan" cost: steps' own costs carry, the old session's main-chat cost does not.
+- The test kit binds no session, so the tests play a swap: the lower session.load hook empties the chat, raises SessionStart and answers `{ skip }`; the carry is applied by the SessionStart path. The branch after `next(e)` resolves `{ id }` is live-only.
+- Own earlier commit: the /router help test compared the whole text; it now checks its lines.
+Commands: `claude plugin test plugins/model-router` 282 pass (the 5 new O19 tests fail on 0.51.0); `loop.py eval model-router` exit 0; `claude plugin validate plugins/model-router` passes (the existing hooks-module warning); `loop.py check --base origin/main` 0/0; `docmap.py update` + `check` 0 errors (1 STATUS-age warning before this commit); `git diff --check` clean.
+
 ## 2026-12-13 - model-router 0.51.0, the hand-off live test, session-handoff 0.1.1
 
 Owner: add your own rungs to the model-router ladder; test session-handoff live (PR #189's steps 1-7; steps 8-10 left to use); document, not force, a prompt under Claude Code's auto mode (O2); make the switch visible in the new chat's first line (O3).

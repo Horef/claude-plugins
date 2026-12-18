@@ -11,7 +11,7 @@ import { SEED_NOTES, checkNote, findNote, mergeNotes, parseNotesFile } from '../
 import { isRouteError, parseJobOutput, projectKeyOf } from '../hooks/plans'
 import { buildSnapshot, chatKeyOf, newsLines, oldStateFiles, snapshotKey } from '../hooks/snapshot'
 import { DEFAULT_SETTINGS, KIND_TAGS, LADDER } from '../hooks/tiers'
-import { EXPLORE, VERSION, exploreRungs } from '../hooks/logic'
+import { EXPLORE, VERSION, carriesPlan, exploreRungs } from '../hooks/logic'
 import { kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from '../hooks/strengths'
 import type { HistoryEntry, Step } from '../types'
 
@@ -4571,21 +4571,18 @@ test('/router help: at most 12 plain lines: what it does, the three steps, the c
   const { clock } = await bootUp($, on, { installed: '7.8.9', latest: '7.8.9' })
   const help = await router($, 'help')
   expect(help.split('\n').length).toBeLessThanOrEqual(12)
-  expect(help).toBe(
-    [
-      'Model router plans multi-step tasks and runs each step on the cheapest model that does it well.',
-      'To start:',
-      '  1. Ask for something with several steps ("In three steps: find the five largest files here, summarize each, and pick the one most worth cleaning up").',
-      '  2. Approve the plan in the question that appears.',
-      '  3. Watch the steps, models and cost in the pane.',
-      '  /router                 open the pane',
-      '  /router report          write a diagnostics report to send',
-      '  /router update          check for a newer version and update it from here',
-      '  /router ladder          the lowest and highest rung automatic moves may use, rungs switched off, and rungs you add',
-      `Guide: ${GUIDE_URL}`,
-      'Version 7.8.9.',
-    ].join('\n'),
-  )
+  const lines = help.split('\n')
+  expect(lines.slice(0, 2)).toEqual(['Model router plans multi-step tasks and runs each step on the cheapest model that does it well.', 'To start:'])
+  expect(lines.slice(2, 5)).toEqual([
+    '  1. Ask for something with several steps ("In three steps: find the five largest files here, summarize each, and pick the one most worth cleaning up").',
+    '  2. Approve the plan in the question that appears.',
+    '  3. Watch the steps, models and cost in the pane.',
+  ])
+  // The commands: each listed once, in this order, with any more between them (the list grows).
+  const commands = ['/router  ', '/router report', '/router update', '/router ladder'].map(c => lines.findIndex(l => l.startsWith(`  ${c}`)))
+  expect(commands.every(i => i >= 5)).toBe(true)
+  expect([...commands].sort((x, y) => x - y)).toEqual(commands)
+  expect(lines.slice(-2)).toEqual([`Guide: ${GUIDE_URL}`, 'Version 7.8.9.'])
   expect(await router($, ' HELP ')).toBe(help)
   void clock
 })
@@ -7104,4 +7101,179 @@ test('with helpers on the helper rule sends steps with waits past the 5-minute s
   const rules = lastRow(rows)
   expect(rules).toContain('may wait more than ~5 minutes at a time')
   expect(rules).toContain("subagent's prompt cache lives 5 minutes")
+})
+
+// --- O19: unknown step ids are answered, and an unfinished plan comes along to a new session ---
+
+test('O19 done, start and update naming ids the plan lacks say so; known ids in the same call still apply; no answer is empty', async ($, on) => {
+  await boot($, on, [])
+  // No plan at all (a new session, /clear): the answer says so and what to do.
+  const none = String((await $.tool.call({ tool: PLAN, done: ['s7'], start: [{ id: 's5', fallback: 'no terminal' }] } as never)).result)
+  expect(none).toContain('This chat has no plan')
+  expect(none).toContain("steps: [...]")
+  expect(none).toContain("plan: {action: 'list'}")
+  expect(none).toContain('done of s7')
+  expect(none).toContain('start of s5')
+  expect((await $.tool.call({ tool: PLAN } as never)).result).toContain('This chat has no plan')
+
+  await $.tool.call({
+    tool: PLAN,
+    steps: ['s1', 's2', 's3', 's4'].map(id => ({ id, title: `Step ${id}`, tier: 'light', where: 'agent' })),
+  } as never)
+  const mixed = String((await $.tool.call({ tool: PLAN, done: ['s1', 's7'], start: ['s2', { id: 's9', fallback: 'x' }], update: [{ id: 's8', title: 'x' }] } as never)).result)
+  expect(mixed).toContain("No step s7 in this chat's plan (it holds s1-s4): done was not applied")
+  expect(mixed).toContain('No step s9')
+  expect(mixed).toContain('No step s8')
+  expect(mixed).toMatch(/\[s1\] Step s1: .*done/)
+  expect(mixed).toMatch(/\[s2\] Step s2: .*running/)
+})
+
+test('O19 /router plans drop clears the plan from this chat and is listed in /router help', async ($, on) => {
+  await boot($, on, [])
+  expect(await router($, 'plans drop')).toBe('This chat has no plan to drop.')
+  await $.tool.call({ tool: PLAN, steps: [{ id: 'a1', title: 'Alpha', tier: 'light', where: 'agent' }] } as never)
+  expect(await router($, 'plans drop')).toBe('Dropped the plan from this chat.')
+  expect(String((await $.tool.call({ tool: PLAN } as never)).result)).toContain('This chat has no plan')
+  expect(await router($, 'help')).toContain('/router plans ')
+})
+
+/**
+ * The test kit binds no session (a hook beneath the plugins answers { skip } or nothing), so a swap is played here the way
+ * Claude Code runs it: the lower hook empties the chat (the new session's own atoms) and raises SessionStart for it, as the
+ * engine does while it binds, and the router's session.load hook carries the plan in once it is bound.
+ */
+const swapWorld = (on: Parameters<TestBody>[1], $: Parameters<TestBody>[0], files: Map<string, string>) => {
+  const w = { source: 'clear', loads: 0 }
+
+  return {
+    w,
+    setup: () => {
+      helperWorld(on, files).setup()
+      on('classic.SessionStart', () => ({}))
+      on('session.load', async () => {
+        w.loads += 1
+        await router($, 'plans drop')
+        await $.classic.SessionStart({ source: w.source, session_id: 'new-session-1', cwd: '/' } as never)
+
+        return { skip: 'the test kit binds no session' } as never
+      })
+    },
+  }
+}
+/** A branch's rows (the test kit's lower hook answers the load, so the rows are never bound). Claude Code's own swap without
+ * rows is a /clear, which starts clean; a test-body load has the engine's origin, as /clear does. */
+const BRANCH_ROWS = [{ role: 'user', text: 'the work so far', toolUses: [] }]
+const threeSteps = [
+  { id: 's1', title: 'Read the papers', tier: 'light', where: 'agent' },
+  { id: 's2', title: 'Run the sweep', tier: 'standard', where: 'agent' },
+  { id: 's3', title: 'Write the report', tier: 'deep', where: 'here' },
+]
+
+test('O19 a branch (a load with no id that keeps the rows) carries the unfinished plan into the new session, with its progress, and tells the lead once', async ($, on) => {
+  const files = new Map<string, string>()
+  const world = swapWorld(on, $, files)
+  const { rows } = await boot($, on, [], [], files, world.setup)
+  await $.tool.call({ tool: PLAN, steps: threeSteps } as never)
+  await $.tool.call({ tool: PLAN, done: [{ id: 's1', links: { report: 'r1.md' } }], start: ['s2'] } as never)
+
+  await $.session.load({ messages: BRANCH_ROWS } as never)
+  expect(world.w.loads).toBe(1)
+  // The lead is told once, with the next turn.
+  await $.turn.start({ text: 'carry on', turnId: 't1' })
+  const note = lastRow(rows)
+  expect(note).toContain('came along into this new chat')
+  expect(note).toContain('2 steps open')
+  expect(note).toContain('[s3] Write the report')
+  expect(note).toContain('/router plans drop')
+  await $.turn.start({ text: 'and on', turnId: 't2' })
+  expect(rows.appended().filter(r => JSON.stringify(r).includes('came along')).length).toBe(1)
+
+  const shown = String((await $.tool.call({ tool: PLAN } as never)).result)
+  expect(shown).toMatch(/\[s1\] Read the papers: .*done/)
+  expect(shown).toMatch(/\[s2\] Run the sweep: .*running/)
+  expect(shown).toContain('[s3] Write the report')
+  // Later calls on the old ids land, as before the swap.
+  const after = String((await $.tool.call({ tool: PLAN, done: ['s2'] } as never)).result)
+  expect(after).not.toContain('No step')
+  expect(after).toMatch(/\[s2\] Run the sweep: .*done/)
+})
+
+test('O19 a named plan keeps its name in the new session and is still saved from it', async ($, on) => {
+  const files = new Map<string, string>()
+  const world = swapWorld(on, $, files)
+  const { rows } = await boot($, on, [], [], files, world.setup)
+  await $.tool.call({ tool: PLAN, name: 'sweep-v1', steps: threeSteps } as never)
+  await $.tool.call({ tool: PLAN, done: ['s1'] } as never)
+
+  world.w.source = 'fork'
+  await $.session.load({ messages: BRANCH_ROWS } as never)
+  await $.turn.start({ text: 'go on', turnId: 't1' })
+  expect(lastRow(rows)).toContain('came along into this new chat: the saved plan')
+  expect(lastRow(rows)).not.toContain('Loaded open plan')
+  const shown = String((await $.tool.call({ tool: PLAN } as never)).result)
+  expect(shown).toContain('Plan "sweep-v1"')
+  expect(shown).toMatch(/\[s1\] Read the papers: .*done/)
+  await $.tool.call({ tool: PLAN, done: ['s2'] } as never)
+  const saved = [...files.entries()].filter(([path]) => path.endsWith('/sweep-v1.json'))
+  expect(saved.length).toBe(1)
+  expect(saved[0]![1]).toMatch(/"id": "s2"[\s\S]*?"status": "done"/)
+})
+
+test('O19 a load that names a session (/resume, a rewind) or a plan with every step done carries nothing', async ($, on) => {
+  const files = new Map<string, string>()
+  const world = swapWorld(on, $, files)
+  await boot($, on, [], [], files, world.setup)
+  await $.tool.call({ tool: PLAN, steps: threeSteps } as never)
+
+  world.w.source = 'resume'
+  await $.session.load({ id: 'older-session' } as never)
+  expect(world.w.loads).toBe(1)
+  expect(String((await $.tool.call({ tool: PLAN } as never)).result)).toContain('This chat has no plan')
+
+  // Everything done: nothing left to carry.
+  await $.tool.call({ tool: PLAN, steps: threeSteps } as never)
+  await $.tool.call({ tool: PLAN, done: ['s1', 's2', 's3'] } as never)
+  world.w.source = 'clear'
+  await $.session.load({ messages: BRANCH_ROWS } as never)
+  expect(world.w.loads).toBe(2)
+  expect(String((await $.tool.call({ tool: PLAN } as never)).result)).toContain('This chat has no plan')
+})
+
+test('O19 a swap the engine refuses leaves the plan in this chat and carries nothing later', async ($, on) => {
+  const files = new Map<string, string>()
+  const { rows } = await boot($, on, [], [], files, () => {
+    helperWorld(on, files).setup()
+    on('classic.SessionStart', () => ({}))
+    on('session.load', () => ({ skip: 'on hold' }) as never)
+  })
+  await $.tool.call({ tool: PLAN, steps: threeSteps } as never)
+  const r = await $.session.load({ messages: BRANCH_ROWS } as never)
+  expect('skip' in r && r.skip).toBe('on hold')
+  expect(String((await $.tool.call({ tool: PLAN } as never)).result)).toContain('[s2] Run the sweep')
+  // A later start of a chat does not pick up a stale carry.
+  await $.classic.SessionStart({ source: 'clear', session_id: 'x' } as never)
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  expect(lastRow(rows)).not.toContain('came along')
+})
+
+test('O19 /clear (the engine loads with no id and no rows) starts clean: the plan stays with the old session (owner, 2026-12-18)', async ($, on) => {
+  const files = new Map<string, string>()
+  const world = swapWorld(on, $, files)
+  const { rows } = await boot($, on, [], [], files, world.setup)
+  await $.tool.call({ tool: PLAN, steps: threeSteps } as never)
+  await $.session.load({ messages: [] } as never)
+  expect(world.w.loads).toBe(1)
+  await $.turn.start({ text: 'something new', turnId: 't1' })
+  expect(rows.appended().filter(r => JSON.stringify(r).includes('came along')).length).toBe(0)
+  expect(String((await $.tool.call({ tool: PLAN } as never)).result)).toContain('This chat has no plan')
+})
+
+test('O19 carriesPlan: a plugin swapping to a new session (a hand-off) and a branch carry; /clear, /resume and a rewind do not', () => {
+  expect(carriesPlan({ messages: [] }, 'session-handoff')).toBe(true)
+  expect(carriesPlan({}, 'session-handoff')).toBe(true)
+  expect(carriesPlan({ messages: BRANCH_ROWS }, 'engine')).toBe(true)
+  expect(carriesPlan({ messages: [] }, 'engine')).toBe(false)
+  expect(carriesPlan({}, 'engine')).toBe(false)
+  expect(carriesPlan({ id: 'older-session' }, 'engine')).toBe(false)
+  expect(carriesPlan({ id: 'this-session', messages: BRANCH_ROWS }, 'session-handoff')).toBe(false)
 })
