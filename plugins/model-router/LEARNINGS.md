@@ -5,6 +5,7 @@ One line each: `- O<n> <date> [<kind>] <section>: <what happened, what would hav
 Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen N times; ` → <version>` = resolved there.
 
 ## Open
+- O19 2026-12-18 [failure] plan tool: done/start/update on unknown ids: after a session-handoff switch (2026-12-17, Neuroscience/simple-complex-v1, f17c4aca continuing e831cbf6) the new chat had no plan; the model went on with the old chat's ids: 9 start/done calls for s3, s5, s6, s7 (with verdicts and helper usage) over 25 hours all answered '(completed with no output)', the pane said 'No plan yet', and the runs never reached the history. markDone/markStarted ignore ids the plan lacks; a loud answer naming the unknown ids and saying 'post the remaining steps' would have caught it at the first call (claude-code, owner screenshot 2026-12-18)
 
 ## Resolved
 - O18 2026-12-01 [friction] routing: model-router's history says eval-run on standard: 4 of 7 weak; it suggests raising eval-run to opus/high. 2026-12-01 blind judges for verbatim restructures were mostly subagent start-up (~56k tokens read each for a one-file packet), which a fresh context needs by design (claude-code, model-router history) → 0.49.0
