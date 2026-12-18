@@ -11,6 +11,13 @@ Brief s1 from the lead: after a session-handoff switch the new chat's plan was e
 - Own earlier commit: the /router help test compared the whole text; it now checks its lines.
 Commands: `claude plugin test plugins/model-router` 282 pass (the 5 new O19 tests fail on 0.51.0); `loop.py eval model-router` exit 0; `claude plugin validate plugins/model-router` passes (the existing hooks-module warning); `loop.py check --base origin/main` 0/0; `docmap.py update` + `check` 0 errors (1 STATUS-age warning before this commit); `git diff --check` clean.
 
+## 2026-12-14 - session-status-line 0.18.1 and 0.19.0: out windows, budget reminders
+
+Lead brief s3: a window at 100% must be reported as out, not as a pace taken from another window; the model should be reminded unasked when a budget it uses runs low, with `/status-line nudge on|off`.
+- 0.18.1: `isOut` (percent at or over 100, reset not passed); a budget with any window out reports `out` and no `runsOutIn`; the own-limit ⚠0s is gone. Three tests added first, failing before.
+- 0.19.0 (O22): `hooks/nudge.ts` reads launches (`helpers.py run`, `hc run`, the router's plan `start`); `register.tsx` maps templates to budgets (CONFIG.nudge), sends one block per moment through `$.session.append` when a used budget first shows a pace, halves its time left, or is used up. Helper chats hear only their own account. 9 tests in `tests/nudge.test.tsx`.
+Commands (through `torlio run --kind tests`): `claude plugin test plugins/session-status-line` 117 pass; `claude plugin validate` passed with warnings (hooks module, as before). Not verified: `session.append` inside a live `session.measure`.
+
 ## 2026-12-13 - model-router 0.51.0, the hand-off live test, session-handoff 0.1.1
 
 Owner: add your own rungs to the model-router ladder; test session-handoff live (PR #189's steps 1-7; steps 8-10 left to use); document, not force, a prompt under Claude Code's auto mode (O2); make the switch visible in the new chat's first line (O3).
