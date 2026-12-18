@@ -11,7 +11,7 @@ import { SEED_NOTES, checkNote, findNote, mergeNotes, parseNotesFile } from '../
 import { isRouteError, parseJobOutput, projectKeyOf } from '../hooks/plans'
 import { buildSnapshot, chatKeyOf, newsLines, oldStateFiles, snapshotKey } from '../hooks/snapshot'
 import { DEFAULT_SETTINGS, KIND_TAGS, LADDER } from '../hooks/tiers'
-import { EXPLORE, VERSION, exploreRungs } from '../hooks/logic'
+import { EXPLORE, VERSION, carriesPlan, exploreRungs } from '../hooks/logic'
 import { kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from '../hooks/strengths'
 import type { HistoryEntry, Step } from '../types'
 
@@ -7160,20 +7160,23 @@ const swapWorld = (on: Parameters<TestBody>[1], $: Parameters<TestBody>[0], file
     },
   }
 }
+/** A branch's rows (the test kit's lower hook answers the load, so the rows are never bound). Claude Code's own swap without
+ * rows is a /clear, which starts clean; a test-body load has the engine's origin, as /clear does. */
+const BRANCH_ROWS = [{ role: 'user', text: 'the work so far', toolUses: [] }]
 const threeSteps = [
   { id: 's1', title: 'Read the papers', tier: 'light', where: 'agent' },
   { id: 's2', title: 'Run the sweep', tier: 'standard', where: 'agent' },
   { id: 's3', title: 'Write the report', tier: 'deep', where: 'here' },
 ]
 
-test('O19 /clear (a load with no id) carries the unfinished plan into the new session, with its progress, and tells the lead once', async ($, on) => {
+test('O19 a branch (a load with no id that keeps the rows) carries the unfinished plan into the new session, with its progress, and tells the lead once', async ($, on) => {
   const files = new Map<string, string>()
   const world = swapWorld(on, $, files)
   const { rows } = await boot($, on, [], [], files, world.setup)
   await $.tool.call({ tool: PLAN, steps: threeSteps } as never)
   await $.tool.call({ tool: PLAN, done: [{ id: 's1', links: { report: 'r1.md' } }], start: ['s2'] } as never)
 
-  await $.session.load({ messages: [] } as never)
+  await $.session.load({ messages: BRANCH_ROWS } as never)
   expect(world.w.loads).toBe(1)
   // The lead is told once, with the next turn.
   await $.turn.start({ text: 'carry on', turnId: 't1' })
@@ -7203,7 +7206,7 @@ test('O19 a named plan keeps its name in the new session and is still saved from
   await $.tool.call({ tool: PLAN, done: ['s1'] } as never)
 
   world.w.source = 'fork'
-  await $.session.load({ messages: [] } as never)
+  await $.session.load({ messages: BRANCH_ROWS } as never)
   await $.turn.start({ text: 'go on', turnId: 't1' })
   expect(lastRow(rows)).toContain('came along into this new chat: the saved plan')
   expect(lastRow(rows)).not.toContain('Loaded open plan')
@@ -7231,7 +7234,7 @@ test('O19 a load that names a session (/resume, a rewind) or a plan with every s
   await $.tool.call({ tool: PLAN, steps: threeSteps } as never)
   await $.tool.call({ tool: PLAN, done: ['s1', 's2', 's3'] } as never)
   world.w.source = 'clear'
-  await $.session.load({ messages: [] } as never)
+  await $.session.load({ messages: BRANCH_ROWS } as never)
   expect(world.w.loads).toBe(2)
   expect(String((await $.tool.call({ tool: PLAN } as never)).result)).toContain('This chat has no plan')
 })
@@ -7244,11 +7247,33 @@ test('O19 a swap the engine refuses leaves the plan in this chat and carries not
     on('session.load', () => ({ skip: 'on hold' }) as never)
   })
   await $.tool.call({ tool: PLAN, steps: threeSteps } as never)
-  const r = await $.session.load({ messages: [] } as never)
+  const r = await $.session.load({ messages: BRANCH_ROWS } as never)
   expect('skip' in r && r.skip).toBe('on hold')
   expect(String((await $.tool.call({ tool: PLAN } as never)).result)).toContain('[s2] Run the sweep')
   // A later start of a chat does not pick up a stale carry.
   await $.classic.SessionStart({ source: 'clear', session_id: 'x' } as never)
   await $.turn.start({ text: 'hi', turnId: 't1' })
   expect(lastRow(rows)).not.toContain('came along')
+})
+
+test('O19 /clear (the engine loads with no id and no rows) starts clean: the plan stays with the old session (owner, 2026-12-18)', async ($, on) => {
+  const files = new Map<string, string>()
+  const world = swapWorld(on, $, files)
+  const { rows } = await boot($, on, [], [], files, world.setup)
+  await $.tool.call({ tool: PLAN, steps: threeSteps } as never)
+  await $.session.load({ messages: [] } as never)
+  expect(world.w.loads).toBe(1)
+  await $.turn.start({ text: 'something new', turnId: 't1' })
+  expect(rows.appended().filter(r => JSON.stringify(r).includes('came along')).length).toBe(0)
+  expect(String((await $.tool.call({ tool: PLAN } as never)).result)).toContain('This chat has no plan')
+})
+
+test('O19 carriesPlan: a plugin swapping to a new session (a hand-off) and a branch carry; /clear, /resume and a rewind do not', () => {
+  expect(carriesPlan({ messages: [] }, 'session-handoff')).toBe(true)
+  expect(carriesPlan({}, 'session-handoff')).toBe(true)
+  expect(carriesPlan({ messages: BRANCH_ROWS }, 'engine')).toBe(true)
+  expect(carriesPlan({ messages: [] }, 'engine')).toBe(false)
+  expect(carriesPlan({}, 'engine')).toBe(false)
+  expect(carriesPlan({ id: 'older-session' }, 'engine')).toBe(false)
+  expect(carriesPlan({ id: 'this-session', messages: BRANCH_ROWS }, 'session-handoff')).toBe(false)
 })

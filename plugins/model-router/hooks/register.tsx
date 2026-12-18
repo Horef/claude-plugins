@@ -162,7 +162,7 @@ import { activeJobIds, asDeps, jobConfigText, parseJobsRequest, asGate, cleanLin
 import type { JobScope, LinkField } from './plans'
 import { defaultKindTags, kindList, kindTagsEdited, noteMapLine, runsNow, runsNowText, tagsOfKind, tierOfKind, toggleTag, trySuggestions, withKindTags } from './strengths'
 import type { Try } from './strengths'
-import { accountTagOf, settingsFileOf, settingsFromFile } from './logic'
+import { accountTagOf, carriesPlan, settingsFileOf, settingsFromFile } from './logic'
 import type { SettingsFile } from './logic'
 import type { Check, HelperAdvice, HelperMode, Learned, Suggestion } from './logic'
 import { buildSnapshot, chatKeyOf, newsLines, oldStateFiles, snapshotKey } from './snapshot'
@@ -1422,7 +1422,7 @@ async function applyCarry($: EngineInterface, doc: PersistedPlan, from: string) 
   const note =
     `The plan from the previous chat${from ? ` (${from.slice(0, 8)})` : ''} came along into this new chat${doc.name ? `: the saved plan "${doc.name}"` : ''}: ${open.length} step${open.length === 1 ? '' : 's'} open: ${list.join('; ')}${more}. ` +
     `Keep using these ids with done, start and update: the runs land in this chat's history as usual. ` +
-    `If the person did not mean to continue it (a /clear, say), they drop it with /router plans drop, or you post new steps.`
+    `If the person did not mean to continue it, they drop it with /router plans drop, or you post new steps.`
   // discoverProjectPlans may have announced the same saved plan when the swap began the chat.
   await update($, notes, n => [...n.filter(x => !(doc.name && x.startsWith(`Loaded open plan "${doc.name}"`))), note])
   await logEvent($, 'plan-carry', { steps: doc.steps.length, open: open.length, named: !!doc.name })
@@ -5970,7 +5970,7 @@ const HELP = [
   '  /router                 open the pane',
   '  /router report          write a diagnostics report to send',
   '  /router update          check for a newer version and update it from here',
-  '  /router plans           saved plans; plans drop: drop the plan from this chat (a plan carries over a /clear)',
+  '  /router plans           saved plans; plans drop: drop the plan from this chat (a hand-off carries it over)',
   '  /router ladder          the lowest and highest rung automatic moves may use, rungs switched off, and rungs you add',
 ].join('\n')
 
@@ -6169,12 +6169,12 @@ export const register: Register = (on, options) => {
     return r
   })
 
-  // A swap to a NEW session (/clear, a branch, a plugin's load without an id) leaves the plan with the old session, whose
-  // atoms are not this one's: the unfinished plan comes along, so the model's later done and start calls land (O19).
-  // /resume and a rewind name a session (e.id) and are left alone. Where Claude Code skips this hook, the plan tool
-  // answers loudly about ids the plan lacks instead.
+  // A swap to a NEW session leaves the plan with the old session, whose atoms are not this one's. A hand-off (a plugin's
+  // load without an id) or a branch continues the work, so the unfinished plan comes along and the model's later done
+  // and start calls land (O19); /clear starts clean, and /resume and a rewind keep their own (carriesPlan). Where Claude
+  // Code skips this hook, the plan tool answers loudly about ids the plan lacks instead.
   on('session.load', async ($, e, next) => {
-    if (e.id !== undefined || helperChat) return next(e)
+    if (helperChat || !carriesPlan(e, next.origin.plugin)) return next(e)
     carryPending = undefined
     try {
       const doc = await captureCarry($)

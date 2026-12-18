@@ -837,6 +837,15 @@ export const idsText = (ids: readonly string[], max = 12) => {
   return parts.length > max ? `${parts.slice(0, max).join(', ')} and ${parts.length - max} more` : parts.join(', ')
 }
 
+/**
+ * Whether a swap carries the unfinished plan into the new session (O19). A plugin's own swap to a new session (no id:
+ * session-handoff moving the work on) and a branch (no id, the chat's rows come along) continue the work, so the plan
+ * comes too. Claude Code's own /clear (origin `engine`, no rows) starts clean: someone who wants to go on hands off
+ * instead (owner, 2026-12-18). /resume and a rewind name a session and keep that session's own plan.
+ */
+export const carriesPlan = (load: { id?: string; messages?: readonly unknown[] }, originPlugin: string): boolean =>
+  load.id === undefined && (originPlugin !== 'engine' || (load.messages?.length ?? 0) > 0)
+
 /** What a chat with no plan tells the lead (a new session, /clear or a hand-off starts with none). */
 export const NO_PLAN = `This chat has no plan: a new session, /clear or a hand-off starts with none. Post the remaining steps with steps: [...], or open a saved plan (plan: {action: 'list'}).`
 
