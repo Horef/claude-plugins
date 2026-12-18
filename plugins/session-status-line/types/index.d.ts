@@ -141,8 +141,19 @@ export type Prefs = {
   ccIdle?: boolean
 }
 
+/**
+ * What the unasked budget reminders (`/status-line nudge`) know about this chat: the helper templates it launched
+ * (the budgets it used) and, per budget window, where the last reminder left off.
+ */
+export type Nudge = {
+  /** Templates this chat started (`copilot-standard`), only those whose provider maps to a budget. */
+  launched: string[]
+  /** By budget window (`own:five_hour`, `codex:5h`): the window's reset then (epoch ms), the projected time left at the last pace reminder (null: none yet), and whether "used up" was said. */
+  seen: Record<string, { resetsAt?: number; left: number | null; out: boolean }>
+}
+
 declare module 'claude-code' {
   interface PluginState {
-    'session-status-line': { enabled: boolean; layout: Layout; stats: Stats; usage: Usage; tick: number; quotas: Quotas; warm: Warm; prefs: Prefs }
+    'session-status-line': { enabled: boolean; layout: Layout; stats: Stats; usage: Usage; tick: number; quotas: Quotas; warm: Warm; prefs: Prefs; nudge: Nudge }
   }
 }

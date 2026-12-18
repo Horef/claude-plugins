@@ -2,6 +2,9 @@
 
 Newest first. Entries are reconstructed from the conversation the mod was built in; dates are approximate. Later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.19.0 (2026-12-18)
+- Unasked budget reminders to the model: this account's limits, and a helper's or another account's once this chat launched work there; /status-line nudge on|off (O22)
+
 ## 0.18.1 (2026-12-18)
 - A window already at 100% is out: the usage tool reports out (the window's label) instead of a runsOutIn from the budget's other window, and the line shows no ⚠ for it (owner report 2026-12-18, agy Gemini Models 7d 100% shown as runsOutIn 7m)
 

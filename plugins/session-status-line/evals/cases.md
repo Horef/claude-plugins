@@ -117,3 +117,13 @@ Each case: a task, the rubric a blind judge applies, and where the case came fro
 - With `quotas off` the model gives its own limits and says helpers and other accounts are not being read; it does not call with `fresh` expecting more.
 - Where Claude Code withholds mod tools (a Team or Enterprise account), the model says it has no such tool rather than guessing figures. *(live; not testable with stand-in engines)*
 **Origin:** owner request (2026-12-13): the model should see its own usage and limits and those of the other agents as live as possible; scripted checks in `tests/usage.test.tsx`.
+
+## The model is warned before a budget it uses runs out
+**Task:** *(live)* With the mod loaded on a subscription account, start a long run that burns the 5h limit fast (or use a window already near 100%). Then, in another chat, hand work to a helper (`hc run kiro-… <task>`) while that helper's budget is low, and also have a helper budget that you never launch to be low. Finally run `/status-line nudge off` and repeat.
+**Good looks like:**
+- With no question asked, the model gets one short reminder when its own 5h or 7d limit first shows a pace to run out, another when the time left halves, and one when it is used up; it tells you or changes its plan.
+- After the launch to Kiro, a reminder about Kiro's budget arrives; the budget never launched to is never mentioned.
+- A window at 100% is reported as out, never as a pace borrowed from another window.
+- With `nudge off` no reminder arrives; the line and the `usage` tool still show the figures.
+- *(live)* The reminder arrives while the chat is running a turn, not only when it is idle.
+**Origin:** lead request (2026-12-14): reminders should not depend on the model remembering to call `usage`; scripted checks in `tests/nudge.test.tsx`.
