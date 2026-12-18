@@ -43,7 +43,7 @@ export const BRIEF_HEADINGS = [
   'Project rules that mattered (AGENTS.md, CLAUDE.md, docs) and where they live.',
   'Failed attempts: what was tried, why it failed, what not to try again.',
   'Open questions, and what is waiting on whom.',
-  'Exact names: files and paths, branches, commits, PRs, commands that worked, job and helper ids, background tasks and how they report back.',
+  'Exact names: files and paths, branches, commits, PRs, commands that worked, job and helper ids, background tasks and how they report back; a model-router plan\'s open steps with their ids, tiers and where they run.',
   'Gotchas: traps in the code, the tools or the environment.',
   'Search words: terms the successor can give previous_session to find what the brief leaves out.',
 ]
@@ -106,6 +106,7 @@ const date = (ms: number) => new Date(ms).toISOString().replace('T', ' ').slice(
 export const openingPrompt = (h: Handoff) => [
   `Hand-off from session ${h.from} (${h.cwd}, model ${h.model}), ${date(h.at)}. That session's context was filling up, so it wrote the brief below for you and moved the work here; ${h.mode === 'auto' ? 'the person had switched on auto mode for hand-offs' : 'the person approved the hand-off'}.`,
   'Treat the brief as your own notes: check what matters before acting on it, and ask the person where it is unclear. Approvals carry over only where the brief quotes the person making them standing.',
+  'A plan another tool keeps (a model-router plan) belongs to a session: before you start or finish a step of the old chat\'s plan here, check that this chat\'s plan holds it (the plan tool with no arguments shows the plan in force); if it does not, post the remaining steps again first.',
   '',
   '--- brief ---',
   h.brief,

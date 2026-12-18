@@ -71,6 +71,7 @@ The briefs live in the mod's store (`/handoff list`), newest kept, within a quar
 ## Limits
 
 - **Terminal only.** Claude Code switches sessions only in the terminal. In the desktop app, VS Code or the SDK the tool keeps the brief and says so; `/handoff last` prints it to paste into a new chat.
+- **A model-router plan belongs to its session.** model-router carries an unfinished plan into the new session where it can; the new chat is also told to check that its plan holds a step before marking it, and to post the remaining steps again if not (the brief names their ids).
 - **Helper chats never hand off.** A chat started for a lead (`MODEL_ROUTER_HELPER` set, as model-router's helpers are) is refused, and told to report to its lead instead; such chats are never nudged.
 - **Team and Enterprise accounts**: the built-in sec-default plugin may withhold mod tools and skip mod hooks, in which case the model never sees the tool.
 - **Cold cache**: the new session starts with an empty prompt cache, so its first turn costs more than a compacted chat's would.

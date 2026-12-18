@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.1.2 (2026-12-18)
+- the new chat checks that a model-router plan came along before marking its steps; the brief names the plan's open steps (O5)
+
 ## 0.1.1 (2026-12-13)
 - Command output no longer repeats the mod name Claude Code already shows; the new chat's first reply opens with a line naming the old session and /resume; README and guide page say Claude Code's auto mode decides 'ask' calls itself (O2, O3)
 

@@ -2,6 +2,18 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-18 - model-router 0.52.0, session-handoff 0.1.2, session-status-line 0.19.0, herdr-delegate 0.22.0
+
+Owner: act on the router and status-line lessons; the model should hear unasked when a budget it used runs out (budgets this chat used, escalating); a hand-off lost the router plan (owner screenshot: the pane said "No plan yet" while the model started s7), carry it over, and /clear starts clean (to continue, hand off); a cache warmer for helpers, measured first (owner's choice after the lead's Codex numbers).
+- Evidence (O19, session-handoff O5): Neuroscience/simple-complex-v1 session f17c4aca, handed off from e831cbf6 (plan s1-s5), never posted a plan; 9 start/done calls for s3, s5, s6, s7 over 25 h answered "(completed with no output)", so those runs never reached the history.
+- model-router 0.52.0 (O19; copilot-standard helper, Sonnet 5.5, 176 AIC; the /clear rule by the lead): ids the plan lacks are answered by name with what to do, and the tool never answers empty; a `session.load` hook carries an unfinished plan into the new session when a plugin makes the swap (a hand-off, origin not `engine`) or a branch keeps the rows (`carriesPlan`); `/clear`, `/resume` and rewinds carry nothing; `/router plans drop`. Own earlier commit: the /router help test checks lines, not the whole text.
+- session-handoff 0.1.2 (O5, lead): the opening prompt says to check that the plan in force holds a step before marking it and to post the remaining steps again if not; the brief's exact names include the plan's open steps.
+- session-status-line 0.18.1 and 0.19.0 (O22; copilot-standard helper, 177 AIC): a window at 100% is reported `out`, never a pace from another window (agy Gemini 7d at 100% showed "runs out in 7m"); unasked reminders through `$.session.append` for this chat's own account and the helpers and accounts it launched (`helpers.py run`, `hc run`, the router's `start`), at the first pace warning, at each halving of the time left and once used up; `/status-line nudge on|off`.
+- herdr-delegate 0.22.0 (O52; copilot-deep helper, Opus 5.5, 565 AIC): `helpers.py cache` measures each provider's prompt-cache life from its own records (exact binomial test at the config's confidence); `helpers.py warm <name> --until` pings an idle non-Claude helper just before that life ends, only while the pings cost less than one cold re-read; prices are required config (none set yet). Measured here over 30 days: Copilot Opus 5.5 warm up to 8 min, cold after (780 samples); Copilot Sonnet 5.5 no cold band yet; Codex warm up to 64 min, no life; Kiro and agy record no cache figures.
+Commands (tests through `torlio run --kind tests`; the Mac was saturated by another session's jobs, so the queue waited up to 20 min): `claude plugin test` model-router 284 pass, session-status-line 117 pass, session-handoff 20 pass; `loop.py eval` herdr-delegate exit 0 (19 new warm checks); see the merge commit for the genome checks.
+Not verified live: a real hand-off with a plan open (and whether sec-default skips `session.load` on the uni account); a reminder reaching the model mid-turn; `warm` against a live helper (no prices).
+
+
 ## 2026-12-13 - model-router 0.51.0, the hand-off live test, session-handoff 0.1.1
 
 Owner: add your own rungs to the model-router ladder; test session-handoff live (PR #189's steps 1-7; steps 8-10 left to use); document, not force, a prompt under Claude Code's auto mode (O2); make the switch visible in the new chat's first line (O3).

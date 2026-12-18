@@ -15,7 +15,18 @@
   helpers.py kill <name> [--keep PID,..] [--keep-match REGEX] [--worktree DIR] [--grace SECONDS] [--dry-run]
                                                 clean-up for a helper: list its process tree (descendants, process-group mates) and any process
                                                 whose cwd is inside its worktree, `hc kill` it, TERM then KILL what is left (after the grace
-                                                period), recheck and report survivors loudly (exit 1); then run `hc rm <name>` yourself
+                                                period), recheck and report survivors loudly (exit 1); then run `hc rm <name>` yourself.
+                                                It also stops the helper's `warm` process, if one runs
+  helpers.py cache [provider ...] [--json]      each provider's prompt-cache life, measured from its own local records (Codex rollouts,
+                                                Copilot session events, Kiro sessions): warm/cold calls per idle-gap band, the cache life
+                                                and the idle time to ping at, decided at warming.confidence; "not measurable" with what was
+                                                looked at when the records hold no cache figures (O52)
+  helpers.py warm <name> --until <90m|2h|17:30|YYYY-MM-DDTHH:MM>
+                                                run in the background while you mean to reuse an idle non-Claude helper: when its idle
+                                                time reaches the measured keep-alive time it sends one short keep-alive (hc send --if idle),
+                                                only if the pings up to --until cost less than the cold re-read they save (prices in
+                                                providers.<p>.warm, required, no defaults); stops at --until, when the helper is gone or in
+                                                use, or on `kill`. Exit 1 (and no warming) without a measured cache life or prices
   helpers.py usage <name>                       the helper's session usage as JSON {provider, amount, unit}; run before hc kill
   helpers.py mark <template>                    record a fresh usage mark (Claude account, Codex, agy) right before an `hc run` that was not just picked
 
@@ -60,6 +71,7 @@ Rendered templates carry a `generated-by: herdr-delegate` line; render never tou
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -69,6 +81,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+import cache_life
 
 SKILL = Path(__file__).resolve().parent.parent
 MARK = "generated-by: herdr-delegate"
@@ -892,6 +906,9 @@ def kill_cmd(args):
     if dry:
         print(json.dumps(report))
         return 0
+    warmer = stop_warmer(rec.get("address") or name)  # O52: a warmer must not ping a helper that is being removed
+    if warmer:
+        report["warmer_stopped"] = warmer
     k = subprocess.run(["hc", "kill", name], capture_output=True, text=True)
     if k.returncode != 0:
         print(f"kill: `hc kill {name}` failed ({(k.stderr or k.stdout).strip()}); the processes found are still stopped below", file=sys.stderr)
@@ -1401,6 +1418,301 @@ def mark_cmd(name):
         return 1
     print(f"{provider}: usage mark recorded now")
     return 0
+
+
+# ---------------------------------------------------------------- prompt-cache warming (O52)
+# Non-Claude helpers have no cache warmer (Claude helpers have session-status-line's). A helper left idle may lose its prompt
+# cache and re-read its whole context at full price on its next turn; a keep-alive is itself a billed turn, and each
+# provider's cache lives differently. So `cache` measures each provider's cache life from its own records (cache_life.py),
+# and `warm` pings an idle helper only when its idle time reaches the measured keep-alive horizon AND the pings it would
+# take to reach --until cost less than the cold re-read they save (prices from the config: no defaults in code).
+KEEP_ALIVE = "Keep-alive from the lead: reply 'ok' and do nothing else."
+_clock = time.time  # replaced by the evals with a fake clock
+_sleep = time.sleep
+
+
+def warming_config(cfg):
+    """(confidence, lookback_days) from the config's `warming` block; ValueError naming what is missing."""
+    w = cfg.get("warming") or {}
+    try:
+        conf, days = float(w["confidence"]), float(w["lookback_days"])
+    except (KeyError, TypeError, ValueError) as err:
+        raise ValueError(f"the config needs warming.confidence and warming.lookback_days ({err}); see helpers.default.json") from err
+    if not 0.5 < conf < 1 or days <= 0:
+        raise ValueError(f"warming.confidence must be in (0.5, 1) and warming.lookback_days > 0, not {conf}, {days}")
+    return conf, days
+
+
+def cache_measure(prov, cfg):
+    conf, days = warming_config(cfg)
+    return cache_life.measure(prov, conf, days, now=_clock())
+
+
+def warm_prices(provider, prov):
+    """The price figures a warm decision needs, from providers.<p>.warm in the config. Required, no defaults: a missing or
+    bad one raises ValueError naming it. cached_input_ratio: price of a cached input token / an uncached one; request_charge:
+    what one request costs on top of its tokens, in price_unit (0 for token-billed plans); input_price_per_mtok: uncached
+    input price per million tokens in price_unit (needed only when request_charge is not 0); source: where the figures
+    come from (a pricing page and its date, a plan's terms)."""
+    w = prov.get("warm") or {}
+    missing = [k for k in ("cached_input_ratio", "request_charge", "source") if w.get(k) in (None, "")]
+    if not missing and w["request_charge"] and w.get("input_price_per_mtok") in (None, ""):
+        missing.append("input_price_per_mtok")
+    if missing:
+        raise ValueError(f"{provider}: no price figures for warming: set providers.{provider}.warm."
+                         + ", warm.".join(missing) + f" in {user_config_file()} (see references/warming.md)")
+    try:
+        ratio, charge = float(w["cached_input_ratio"]), float(w["request_charge"])
+        price = float(w["input_price_per_mtok"]) if charge else None
+    except (TypeError, ValueError) as err:
+        raise ValueError(f"{provider}: warm price figures must be numbers ({err})") from err
+    if not 0 <= ratio < 1 or charge < 0 or (price is not None and price <= 0):
+        raise ValueError(f"{provider}: warm.cached_input_ratio must be in [0, 1), request_charge >= 0, input_price_per_mtok > 0")
+    return {"cached_input_ratio": ratio, "request_charge": charge, "input_price_per_mtok": price,
+            "price_unit": w.get("price_unit") if charge else "uncached input tokens", "source": w["source"]}
+
+
+def ping_economics(context, prices, pings):
+    """(cost of `pings` keep-alives, saving of one warm re-read over a cold one), in price_unit, or in uncached-input-token
+    equivalents when request_charge is 0 (then the input price cancels out). A keep-alive re-reads the context at the cached
+    price and pays the request charge; its own few tokens are left out."""
+    per_token = prices["input_price_per_mtok"] / 1e6 if prices["request_charge"] else 1.0
+    ping = prices["request_charge"] + context * prices["cached_input_ratio"] * per_token
+    return pings * ping, context * (1 - prices["cached_input_ratio"]) * per_token
+
+
+def parse_deadline(text, now=None):
+    """--until: `90m`, `2h`, `1h30m`, `45s`; `HH:MM` (today, or tomorrow when already past); or `YYYY-MM-DDTHH:MM`. Epoch."""
+    now = _clock() if now is None else now
+    m = re.fullmatch(r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?", text)
+    if m and any(m.groups()):
+        h, mi, s = (float(g or 0) for g in m.groups())
+        return now + h * 3600 + mi * 60 + s
+    if re.fullmatch(r"\d{1,2}:\d{2}", text):
+        base = dt.datetime.fromtimestamp(now)
+        hh, mm = map(int, text.split(":"))
+        when = base.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if when.timestamp() <= now:
+            when += dt.timedelta(days=1)
+        return when.timestamp()
+    try:
+        return dt.datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        raise ValueError(f"--until {text!r}: give a duration (90m, 2h, 1h30m), a time (17:30) or YYYY-MM-DDTHH:MM") from None
+
+
+def warmers_dir():
+    return cfg_home() / "herdr-delegate" / "warmers"
+
+
+def warmer_file(address):
+    return warmers_dir() / f"{address}.json"
+
+
+def stop_warmer(address, table_fn=None):
+    """Stop the warmer of a helper (by its hc address); return its pid, or None when there was none running."""
+    f = warmer_file(address)
+    info = read_json(f, None)
+    if not isinstance(info, dict):
+        return None
+    pid = info.get("pid")
+    table = (table_fn or ps_table)()
+    stopped = None
+    if isinstance(pid, int) and alive(table, pid) and " warm " in f" {table[pid]['cmd']} ":
+        try:
+            os.kill(pid, signal.SIGTERM)
+            stopped = pid
+        except ProcessLookupError:
+            pass
+    f.unlink(missing_ok=True)
+    return stopped
+
+
+def hc_record(name):
+    r = subprocess.run(["hc", "get", name, "--json"], capture_output=True, text=True)
+    try:
+        rec = json.loads(r.stdout) if r.returncode == 0 else None
+    except ValueError:
+        rec = None
+    return rec if isinstance(rec, dict) else None
+
+
+def hc_ping(address, timeout):
+    """Send the keep-alive only if the helper is idle, and wait for the turn it starts. (sent, detail)."""
+    r = subprocess.run(["hc", "send", "--if", "idle", "--wait", "--timeout", str(max(1, int(timeout))), "--json", address, KEEP_ALIVE],
+                       capture_output=True, text=True)
+    return r.returncode == 0, (r.stdout or r.stderr).strip()[:300]
+
+
+def cache_cmd(args):
+    """`cache [provider ...] [--json]`: each provider's measured cache life, with samples per gap band."""
+    as_json = "--json" in args
+    wanted = [a for a in args if a != "--json"]
+    cfg = effective_config()
+    try:
+        conf, days = warming_config(cfg)
+    except ValueError as err:
+        print(f"cache: {err}", file=sys.stderr)
+        return 1
+    out = {}
+    for pname, prov in sorted(cfg.get("providers", {}).items()):
+        if wanted and pname not in wanted:
+            continue
+        if prov.get("kind") == "claude":
+            out[pname] = {"measurable": False, "why": "Claude helpers are kept warm by session-status-line; not measured here"}
+            continue
+        out[pname] = cache_life.measure(prov, conf, days, now=_clock())
+    unknown = [w for w in wanted if w not in out]
+    if unknown:
+        print(f"cache: no provider named {', '.join(unknown)} (see `helpers.py config`)", file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps(out, default=sorted))
+        return 0
+    print(f"cache life per provider: from its own records of the last {days:g} days, decided at confidence {conf:g}")
+    for pname, m in out.items():
+        if not m["measurable"]:
+            looked = "; looked at: " + "; ".join(m["looked"]) if m.get("looked") else ""
+            print(f"{pname}: not measurable: {m['why']}{looked}")
+            continue
+        head = (f"cache life {m['life_min']} min, keep-alive at {m['horizon_min']} min idle" if m["life_min"] is not None and m["horizon_min"]
+                else f"no cache life: {m['why']}")
+        print(f"{pname}: {head}; {m['samples']} samples (calls after a context of >= {m['large_input']:,.0f} tokens; "
+              f"a pool needs >= {m['min_samples']} to decide)")
+        print("  warm/all by idle gap: " + ", ".join(f"{b['band']} {b['warm']}/{b['n']}" for b in m["bands"]))
+        print("  pooled: " + ", ".join(f"{p['lo']}-{p['hi'] if p['hi'] is not None else ''} min {p['warm']}/{p['n']} "
+                                     f"{p['verdict'] or 'undecided'}" for p in m["pools"]))
+        if m.get("note"):
+            print(f"  note: {m['note']}")
+        for model, a in (m.get("by_model") or {}).items():
+            print(f"  {model}: " + (f"cache life {a['life_min']} min, keep-alive at {a['horizon_min']} min idle"
+                                    if a["life_min"] is not None and a["horizon_min"] else f"no cache life: {a['why']}")
+                  + f" ({a['samples']} samples); `warm` uses the helper's own model")
+    return 0
+
+
+def warm_cmd(args):
+    """`warm <name> --until <time|duration>`: keep an idle non-Claude helper's prompt cache warm (see the section comment).
+    Exit 1 when it cannot warm (missing measurement, prices, session; a Claude helper; gone or busy at start), 0 when it ran
+    and stopped (--until, the helper gone or in use, or pings no longer worth it); every decision is a JSON line on stdout."""
+    rest, until_text = [], None
+    it = iter(args)
+    for a in it:
+        if a == "--until":
+            until_text = next(it, None)
+        else:
+            rest.append(a)
+    if len(rest) != 1 or not until_text:
+        print("usage: helpers.py warm <name> --until <90m|2h|17:30|YYYY-MM-DDTHH:MM>  (--until is required)", file=sys.stderr)
+        return 2
+
+    def fail(msg):
+        print(f"warm: {msg}", file=sys.stderr)
+        return 1
+
+    try:
+        until = parse_deadline(until_text)
+    except ValueError as err:
+        return fail(str(err))
+    name = rest[0]
+    rec = hc_record(name)
+    if not rec or rec.get("state") != "live":
+        return fail(f"no live helper named {name} (hc get)")
+    address = rec.get("address") or name
+    provider = (rec.get("template") or name).split("-")[0]
+    cfg = effective_config()
+    prov = cfg.get("providers", {}).get(provider)
+    if prov is None:
+        return fail(f"{name}: no provider {provider!r} in the config (its template is {rec.get('template')!r})")
+    if prov.get("kind") == "claude":
+        return fail(f"{name} is a Claude helper: session-status-line keeps it warm; never warmed here")
+    try:
+        prices = warm_prices(provider, prov)
+        conf, days = warming_config(cfg)
+    except ValueError as err:
+        return fail(str(err))
+    m = cache_life.measure(prov, conf, days, now=_clock())
+    if not m["measurable"] or m.get("life_min") is None and not m.get("by_model"):
+        return fail(f"{provider}: no measured cache life ({m.get('why')}); run `helpers.py cache {provider}` for the bands")
+    if status_word(rec) not in ("idle", "done"):
+        return fail(f"{name} is {status_word(rec)}: start warm once it is idle")
+    try:
+        session = cache_life.helper_session(prov, record_pids(rec), rec.get("cwd"), (rec.get("created_ms") or 0) / 1000)
+    except LookupError as err:
+        return fail(f"{name}: cannot find its context size in {provider}'s records: {err}")
+    model = cache_life.session_model(session)
+    if model and m.get("by_model"):  # each model's cache is its own: measure the helper's model alone
+        m = cache_life.measure(prov, conf, days, now=_clock(), model=model)
+    if not m["measurable"] or m.get("life_min") is None or not m.get("horizon_min"):
+        return fail(f"{provider}{' ' + model if m.get('model') else ''}: no measured cache life ({m.get('why')}); "
+                    f"run `helpers.py cache {provider}` for the bands")
+    life, horizon = m["life_min"] * 60, m["horizon_min"] * 60
+    old = read_json(warmer_file(address), None)
+    if isinstance(old, dict) and isinstance(old.get("pid"), int) and alive(ps_table(), old["pid"]) and old["pid"] != os.getpid():
+        return fail(f"{name} already has a warmer (pid {old['pid']}); `helpers.py kill` or kill {old['pid']} stops it")
+    write_json(warmer_file(address), {"pid": os.getpid(), "helper": address, "name": name, "until": until, "started": _clock()})
+
+    def log(event, **kv):
+        print(json.dumps({"time": dt.datetime.fromtimestamp(_clock()).isoformat(timespec="seconds"), "helper": name,
+                          "event": event, **kv}), flush=True)
+
+    log("start", provider=provider, until=dt.datetime.fromtimestamp(until).isoformat(timespec="minutes"),
+        model=m.get("model"), life_min=m["life_min"], keep_alive_min=m["horizon_min"], samples=m["samples"], confidence=conf, lookback_days=days, prices=prices)
+    signal.signal(signal.SIGTERM, lambda *_: (log("stop", why="stopped (helpers.py kill or a signal)"), sys.exit(0)))
+    own_turn = rec.get("turn", 0)
+    try:
+        while True:
+            now = _clock()
+            if now >= until:
+                log("stop", why="--until reached")
+                return 0
+            rec = hc_record(address)
+            if not rec or rec.get("state") != "live":
+                log("stop", why="the helper is gone")
+                return 0
+            st = status_word(rec)
+            if st == "working" or rec.get("turn", 0) != own_turn:
+                log("stop", why="the helper is in use again (working, or a turn that was not a keep-alive)")
+                return 0
+            if st not in ("idle", "done"):
+                log("stop", why=f"the helper is {st}: it needs the lead")
+                return 1
+            idle_since = (rec.get("status_ms") or now * 1000) / 1000
+            if now - idle_since >= life:
+                log("stop", why=f"idle {(now - idle_since) / 60:.0f} min, past the cache life: a ping would pay the cold re-read itself")
+                return 0
+            due = idle_since + horizon
+            if due >= until:
+                log("stop", why="no keep-alive is needed before --until")
+                return 0
+            # Decided before the wait, from the context the records show now (an idle helper's context does not change):
+            # the pings needed from the next one up to --until, against the one cold re-read they would save.
+            context = cache_life.context_tokens(cache_life.helper_session(prov, record_pids(rec), rec.get("cwd"),
+                                                                          (rec.get("created_ms") or 0) / 1000))
+            pings = math.ceil((until - max(now, due)) / horizon)
+            cost, saving = ping_economics(context, prices, pings)
+            if cost >= saving:
+                log("stop", why="pings cost more than the cold re-read they save", context=context, pings=pings,
+                    cost=round(cost, 6), saving=round(saving, 6))
+                return 0
+            if now < due:
+                _sleep(due - now)
+                continue
+            sent, detail = hc_ping(address, until - now)
+            after = hc_record(address) or {}
+            log("ping", sent=sent, idle_min=round((now - idle_since) / 60, 1), context=context, pings_left=pings,
+                cost=round(cost, 6), saving=round(saving, 6), detail=None if sent else detail)
+            if not sent:
+                log("stop", why="the keep-alive was not sent (the helper is no longer idle)")
+                return 0
+            own_turn = after.get("turn", own_turn + 1)
+    except LookupError as err:
+        log("stop", why=f"cannot read the helper's context size: {err}")
+        return 1
+    finally:
+        info = read_json(warmer_file(address), None)
+        if isinstance(info, dict) and info.get("pid") == os.getpid():
+            warmer_file(address).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- config and rendering
@@ -2409,6 +2721,10 @@ def main(argv, today=None):
         return usage_cmd(args[0])
     if cmd == "mark" and len(args) == 1:
         return mark_cmd(args[0])
+    if cmd == "cache":
+        return cache_cmd(args)
+    if cmd == "warm":
+        return warm_cmd(args)
     if cmd == "status":
         names = sorted(p.stem for p in templates_dir().glob("*.md")) if templates_dir().is_dir() else []
         for provider in sorted({n.split("-")[0] for n in names} | set(state)):

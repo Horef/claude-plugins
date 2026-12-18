@@ -75,6 +75,7 @@
   <li><b>Terminal only</b><span>Claude Code switches sessions only in the terminal. In the desktop app the brief is kept: <code>/handoff last</code> prints it to paste into a new chat.</span></li>
   <li><b>Team and Enterprise</b><span>The built-in sec-default plugin may withhold mod tools and skip mod hooks; then Claude never sees the tool.</span></li>
   <li><b>Cold cache</b><span>The new session starts with an empty prompt cache, so its first turn costs more.</span></li>
+  <li><b>Router plans</b><span>A <a href="model-router.html">model-router</a> plan belongs to its session. The router carries an unfinished plan into the new chat where it can, and the new chat checks that its plan holds a step before marking it, posting the remaining steps again if not.</span></li>
   <li><b>Helper chats</b><span>Chats a lead started for a step (model-router's helpers) never hand off; they report to their lead instead.</span></li>
 </ul>
 

@@ -19,7 +19,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { CHECK_TIMEOUT_MS, UPDATING_URL, afterCheck, changelogUrl, dueForCheck, guideUrl, isDevInstall, isNewer, manifestUrl, shouldAnnounce, updateRequest, versionOfManifest } from './update'
 import type { UpdateState } from './update'
-import type { Account, Layout, Limit, Prefs, Quota, Quotas, Stats, Usage, Warm, Win } from '../types'
+import { providerOf, templatesInCommand, templatesInPlan } from './nudge'
+import type { Account, Layout, Limit, Nudge, Prefs, Quota, Quotas, Stats, Usage, Warm, Win } from '../types'
 
 const MOD = 'session-status-line'
 
@@ -84,6 +85,24 @@ const CONFIG = {
   paceMinElapsedMs: 86_400_000,
   // ...and only when the limit would be hit at least this share of the window before it resets.
   paceMargin: 0.1,
+  // Unasked reminders to the model (`/status-line nudge`): when a budget this chat used is on pace to run out
+  // before its reset. A budget counts as used when this chat launched a helper of its provider (a Bash command
+  // running `helpers.py run <template>` or `hc run <template>`, or the model-router plan tool's `start`);
+  // this chat's own account always counts. `providers` maps a template's provider (its name before the first
+  // dash, as `hc templates` lists them) to the budget its launches spend: `quota` is a reading's id (kiro,
+  // copilot, codex, agy), `account` another Claude account's label as the line shows it, `accountKey` its key
+  // (`default`: the main account, labelled main). A provider not listed here is ignored. `hcValueFlags` are
+  // the flags of `hc run` that take a value, to find the template after them. `agyClaude` tells an agy
+  // template of Claude or GPT model from one of Gemini (its group differs).
+  nudge: {
+    providers: {
+      kiro: { quota: 'kiro' }, copilot: { quota: 'copilot' }, codex: { quota: 'codex' }, agy: { quota: 'agy' },
+      home: { account: 'home' }, uni: { account: 'uni' }, personal: { accountKey: 'default' },
+    } as Record<string, { quota?: string; account?: string; accountKey?: string }>,
+    hcValueFlags: ['--name', '--cwd', '--on', '--label', '--parent', '--timeout'],
+    agyClaude: /claude|gpt/i,
+    plan: `mcp__model-router__plan`,
+  },
   critHint: '/compact',
   // Compaction counter turns orange from this many summaries on (each one loses detail).
   compactWarnAt: 3,
@@ -155,6 +174,8 @@ const quotas = atom({ plugin: 'session-status-line', key: 'quotas' } as const, {
 const WARM_OFF: Warm = { on: false, everyMs: CONFIG.warm.everyMs, everySet: false, until: null, lastReqAt: null, lastWarmAt: null, retryAt: null, count: 0 }
 const warm = atom({ plugin: 'session-status-line', key: 'warm' } as const, WARM_OFF)
 const PREFS_OFF: Prefs = { everyChat: false, idleCompact: false }
+const NUDGE_OFF: Nudge = { launched: [], seen: {} }
+const nudgeState = atom({ plugin: 'session-status-line', key: 'nudge' } as const, NUDGE_OFF)
 const prefs = atom({ plugin: 'session-status-line', key: 'prefs' } as const, PREFS_OFF)
 
 // Read once per load in session.start.
@@ -221,10 +242,10 @@ const level = (pct: number) => {
 
 /**
  * Time until a window hits 100% at its average pace so far, when that comes
- * before the window resets; null when the pace is fine or unknowable.
+ * before the window resets; null when the pace is fine or unknowable, or the window is out already.
  */
 const timeToLimit = (lim: Limit, now: number): number | null =>
-  paceLeft(lim.percentUsed, lim.resetsAt, CONFIG.limits[lim.kind]?.ms, now)
+  soonestPace([{ percent: lim.percentUsed, resetsAt: lim.resetsAt, ms: CONFIG.limits[lim.kind]?.ms }], now)
 
 /** The same for any window: its share used, its reset and its length. */
 const paceLeft = (percent: number | undefined, resetsAt: string | undefined, win: number | undefined, now: number): number | null => {
@@ -286,9 +307,16 @@ const bindingReset = (id: string, wins: (Win | undefined)[], now: number, ic: Ic
   return !Number.isNaN(r) && r > now ? [{ id, glue: true, pieces: [{ text: ` ${ic.reset}${fmtSpan(r - now)}`, dim: true }] }] : []
 }
 
-/** The time until the first of these windows runs out at its pace so far, before it resets; null when none will (a budget already used up counts as none: the line says so in red). */
+/** A window used up (100% or more) whose reset has not passed: out now, whatever another window of its budget paces at. */
+const isOut = (w: { percent?: number; resetsAt?: string }, now: number): boolean => {
+  const resets = w.resetsAt ? Date.parse(w.resetsAt) : NaN
+  return (w.percent ?? 0) >= 100 && (Number.isNaN(resets) || resets > now)
+}
+
+/** The time until the first of these windows runs out at its pace so far, before it resets; null when none will, or when one is out already (a budget used up has no pace: the line says so in red). */
 const soonestPace = (wins: { percent?: number; resetsAt?: string; ms?: number }[], now: number): number | null => {
-  const left = wins.filter(w => (w.percent ?? 0) < 100).map(w => paceLeft(w.percent, w.resetsAt, w.ms, now)).filter((x): x is number => x !== null)
+  if (wins.some(w => isOut(w, now))) return null
+  const left = wins.map(w => paceLeft(w.percent, w.resetsAt, w.ms, now)).filter((x): x is number => x !== null)
   return left.length ? Math.min(...left) : null
 }
 
@@ -1136,6 +1164,7 @@ async function refreshAccounts($: EngineInterface): Promise<void> {
     if (!(await read($, quotas)).on) return
     const accounts = await readAccounts($, await $.clock.now())
     await update($, quotas, q => (JSON.stringify(q.accounts) === JSON.stringify(accounts) ? q : { ...q, accounts }))
+    await nudge($)
   } catch (err) {
     miss('accounts', `threw: ${String(err).slice(0, 100)}`)
   }
@@ -1168,6 +1197,7 @@ async function readQuotas($: EngineInterface, force: boolean) {
     const saved = (await $.store.get('quotaReadings')) as SavedReadings | undefined
     if (!force && saved && now - saved.at < CONFIG.quotas.everyMs) {
       await update($, quotas, q => ({ ...q, at: saved.at, items: saved.items }))
+      await nudge($)
       return
     }
     const prev = saved?.items ?? (await read($, quotas)).items
@@ -1188,6 +1218,7 @@ async function readQuotas($: EngineInterface, force: boolean) {
     }
     await $.store.set('quotaReadings', { at: now, items, errors })
     await update($, quotas, q => ({ ...q, at: now, items }))
+    await nudge($)
   }
 }
 
@@ -1732,6 +1763,7 @@ const HELP = [
   '  /status-line                    switch it on or off (also: on | off)',
   '  /status-line auto | one | rows  layout: one line, or two when narrow (auto)',
   '  /status-line quotas on | off    also show Kiro, Copilot, Codex and your other Claude accounts',
+  '  /status-line nudge on | off     tell the model, unasked, when a budget it used is running out (on)',
   '  /status-line warm               keep the prompt cache warm while the chat waits (warm help: options)',
   '  /status-line update             check for a newer version and update it from here',
   '  /status-line update-check off   stop the quiet daily check for updates (on: resume)',
@@ -1831,6 +1863,146 @@ const updateCheckCommand = async ($: EngineInterface, sub: string): Promise<stri
   return `Daily update check: ${on && !env ? 'on' : 'off'}${env ? ' (CLAUDE_PLUGINS_NO_UPDATE_CHECK=1)' : ''}${(await devInstall($)) ? '; not used for a checkout or --plugin-dir' : ''}. Change it with /status-line update-check on | off.`
 }
 
+// ─── Unasked budget reminders (for the model) ────────────────────────────
+// The model rarely calls the usage tool by itself, so the mod tells it when a budget it used in this chat is on
+// pace to run out before its reset: once when it first is (the line's ⚠), again each time the projected time left
+// has halved since the last reminder, and once when it is used up; a window that resets starts over. Evaluated
+// when a reading changes (own limits at session.measure, outside budgets and accounts as they are read), never
+// on a clock of its own. Delivered with `$.session.append` (it reaches the model at its next request, mid-turn
+// too, and does not depend on prompt.compose, which a built-in plugin skips on some accounts).
+
+/** One window of a budget the reminders may name. `used`: whether this chat spent it, given the templates it launched. */
+type Gauge = { key: string; name: string; window: string; percent: number; resetsAt?: string; ms?: number; used: (templates: string[]) => boolean }
+
+/** The templates among these whose provider maps to the given reading id (kiro, copilot, codex, agy). */
+const launchesOf = (templates: string[], quota: string) => templates.filter(t => CONFIG.nudge.providers[providerOf(t)]?.quota === quota)
+
+/** Whether an agy template spends this group: one naming a Claude or GPT model, the Claude and GPT group; one naming a Gemini model, its own group if there is one, else the shared Gemini group; a tier template, every group. */
+const agyUses = (template: string, group: string, groups: string[]): boolean => {
+  const rest = template.toLowerCase().replace(/^agy-?/, '')
+  if (CONFIG.nudge.agyClaude.test(rest)) return CONFIG.nudge.agyClaude.test(group)
+  const gemini = /gemini-\d[\d.]*-([a-z0-9]+)/.exec(rest)
+  if (!gemini) return true
+  const own = groups.find(g => OWN_MODEL.test(g) && g.toLowerCase().includes(gemini[1]))
+  return own !== undefined ? group === own : /gemini/i.test(group) && !OWN_MODEL.test(group)
+}
+
+/** Every window the reminders consider: this account's own limits (always used) and the outside budgets and accounts. */
+const nudgeGauges = (u: Usage, q: Quotas, now: number): Gauge[] => {
+  const out: Gauge[] = []
+  for (const lim of u.limits ?? []) {
+    const known = CONFIG.limits[lim.kind]
+    out.push({ key: `own:${lim.kind}`, name: "this chat's Claude account", window: known?.label ?? lim.kind.replace(/_/g, ' '), percent: lim.percentUsed, resetsAt: lim.resetsAt, ms: known?.ms, used: () => true })
+  }
+  if (!q.on) return out
+  const wins = (key: string, name: string, ws: (Win | undefined)[], used: Gauge['used']) => {
+    for (const w of ws) {
+      const live = w ? liveWin(w, now) : undefined
+      if (live) out.push({ key: `${key}:${live.label}`, name, window: live.label, percent: live.percent, resetsAt: live.resetsAt, ms: labelMs(live.label), used })
+    }
+  }
+  for (const item of q.items) {
+    if (item.id === 'codex') {
+      wins('codex', 'Codex', item.windows ?? [], ts => launchesOf(ts, 'codex').length > 0)
+    } else if (item.id === 'agy') {
+      const groups = item.groups ?? []
+      const names = groups.map(g => g.name)
+      const tags = new Map(agyTags(groups.filter(g => !OWN_MODEL.test(g.name))).map(({ g, tag }) => [g, tag]))
+      for (const g of groups) {
+        const own = OWN_MODEL.test(g.name)
+        const name = own ? g.name.trim().split(/\s+/).pop()! : `agy ${tags.get(g)}`
+        const used: Gauge['used'] = ts => launchesOf(ts, 'agy').some(t => agyUses(t, g.name, names))
+        wins(`agy:${g.name}`, name, own ? [g.week === undefined ? undefined : { label: '7d', percent: g.week, resetsAt: g.weekResetsAt }]
+          : [g.five === undefined ? undefined : { label: '5h', percent: g.five, resetsAt: g.fiveResetsAt }, g.week === undefined ? undefined : { label: '7d', percent: g.week, resetsAt: g.weekResetsAt }], used)
+      }
+    } else if (item.id === 'kiro' || item.id === 'copilot') {
+      if (item.login || item.percent === undefined) continue
+      out.push({
+        key: item.id, name: item.label ?? (item.id === 'kiro' ? 'Kiro' : 'Copilot'), window: '', percent: item.percent, resetsAt: item.resetsAt,
+        ms: monthBefore(item.resetsAt), used: ts => launchesOf(ts, item.id).length > 0,
+      })
+    }
+  }
+  for (const a of q.accounts ?? []) {
+    wins(`acct:${a.key}`, `Claude account ${a.label}`, [a.five, a.week], ts => ts.some(t => {
+      const p = CONFIG.nudge.providers[providerOf(t)]
+      return (p?.account !== undefined && p.account === a.label.toLowerCase()) || (p?.accountKey !== undefined && p.accountKey === a.key)
+    }))
+  }
+  return out
+}
+
+/** Whether a reading's window is the one the last reminder was about: its reset moved by less than half a window (a new window moves it by a whole one). */
+const sameWindow = (before: number | undefined, after: number | undefined, ms: number | undefined): boolean =>
+  before === undefined || after === undefined || Math.abs(after - before) <= (ms ?? 60_000) / 2
+
+/** The reminders due now for the windows this chat used, as text, and the state after sending them. */
+const nudgeDue = (gauges: Gauge[], st: Nudge, now: number): { lines: string[]; seen: Nudge['seen'] } => {
+  const lines: string[] = []
+  const seen: Nudge['seen'] = {}
+  for (const g of gauges) {
+    if (!g.used(st.launched)) continue
+    const out = isOut(g, now)
+    const left = out ? null : soonestPace([g], now)
+    if (!out && left === null) continue
+    const resets = g.resetsAt ? Date.parse(g.resetsAt) : undefined
+    const prev = st.seen[g.key]
+    const cur = prev && sameWindow(prev.resetsAt, resets, g.ms) ? prev : { resetsAt: resets, left: null, out: false }
+    const due = out ? !cur.out : cur.left === null || left! <= cur.left / 2
+    if (!due) continue
+    seen[g.key] = { resetsAt: resets, left: out ? cur.left : left, out: out || cur.out }
+    const reset = resets !== undefined && resets > now ? ` (resets in ${fmtSpan(resets - now)})` : ''
+    lines.push(`${g.name}${g.window ? ` ${g.window}` : ''} ${Math.round(g.percent)}%, ${out ? 'used up' : `on pace to run out in ${fmtSpan(left!)}`}${reset}`)
+  }
+  return { lines, seen }
+}
+
+let nudgeOn = true // /status-line nudge on | off, kept in $.store (every chat); loaded at session.start and each minute
+let nudging: Promise<void> = Promise.resolve() // one evaluation at a time, so two readings arriving together send one block
+
+/** Tells the model about the budgets this chat used that are running out, if a reminder is due. Never throws, never rejects. */
+const nudge = ($: EngineInterface): Promise<void> => {
+  nudging = nudging.then(async () => {
+    if (!nudgeOn) return
+    const [u, q, st, now] = await Promise.all([read($, usage), read($, quotas), read($, nudgeState), $.clock.now()])
+    helperChat ??= await isHelperChat($)
+    // A helper chat is the lead's to nudge: it hears only about its own account.
+    const gauges = nudgeGauges(u, q, now).filter(g => !helperChat || g.key.startsWith('own:'))
+    const { lines, seen } = nudgeDue(gauges, st, now)
+    if (!lines.length) return
+    const text = `session-status-line: budgets you used here are running out before their reset: ${lines.join('; ')}. ` +
+      'Plan around it (another helper, a smaller step, waiting for a reset); the usage tool has the rest.'
+    const sent = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
+    if ('deny' in sent && sent.deny) return void miss('nudge', `refused: ${String(sent.deny).slice(0, 100)}`)
+    delete misses.nudge
+    await update($, nudgeState, n => ({ ...n, seen: { ...n.seen, ...seen } }))
+  }).catch(err => void miss('nudge', `threw: ${String(err).slice(0, 100)}`))
+  return nudging
+}
+
+/** A Bash command or a model-router plan call that starts helpers: remember the budgets they spend, then see whether one is running out. */
+const noticeLaunch = async ($: EngineInterface, e: Record<string, unknown>): Promise<void> => {
+  const templates = e.tool === 'Bash' && typeof e.command === 'string'
+    ? templatesInCommand(e.command, CONFIG.nudge.hcValueFlags)
+    : e.tool === CONFIG.nudge.plan ? templatesInPlan(e) : []
+  const known = templates.filter(t => CONFIG.nudge.providers[providerOf(t)])
+  if (!known.length) return
+  await update($, nudgeState, n => (known.every(t => n.launched.includes(t)) ? n : { ...n, launched: [...new Set([...n.launched, ...known])] }))
+  await nudge($)
+}
+
+const nudgeCommand = async ($: EngineInterface, sub: string): Promise<string> => {
+  if (sub === 'on' || sub === 'off') {
+    nudgeOn = sub === 'on'
+    await $.store.set('nudge', nudgeOn)
+    return nudgeOn
+      ? 'Budget reminders on: the model is told, unasked, when a budget it used in this chat (its own account, a helper or account it launched) is on pace to run out before its reset.'
+      : 'Budget reminders off. The usage tool still answers when the model asks.'
+  }
+  if (sub !== '') return 'Usage: /status-line nudge on | off.'
+  return `Budget reminders: ${nudgeOn ? 'on' : 'off'}. When on, the model is told, unasked, when a budget it used in this chat is on pace to run out before its reset (first time, each time the time left halves, once when used up). Change it with /status-line nudge on | off.`
+}
+
 // ─── Hooks ───────────────────────────────────────────────────────────────
 // ─── The usage tool (for the model) ──────────────────────────────────────
 // The figures the line shows, as a tool the model can call: `mcp__session-status-line__usage`. Same sources as the
@@ -1840,8 +2012,8 @@ const USAGE_TOOL = `mcp__${MOD}__usage`
 
 const USAGE_DESCRIPTION = [
   'Usage and limits right now, as the status line shows them: this session (model, effort, context fill, 5h and 7d limits with reset times, cost, cache and warmer), the helper CLIs\' budgets (Kiro, Copilot, Codex, agy, Argon, Claude extra usage) and your person\'s other Claude accounts (5h and 7d).',
-  'runsOutIn is the status line\'s pace warning: at the pace so far that limit is full in that time, before its reset. Helper and account readings can be up to 5 minutes old (readingAge; stale: much older; readFailed: the last read failed, the figures are the last good ones); fresh: true first re-reads those older than 5 minutes (may take up to a minute).',
-  'Call it before starting long or parallel work, before choosing a helper or another account, and when the person asks about limits or usage.',
+  'runsOutIn is the status line\'s pace warning: at the pace so far that limit is full in that time, before its reset; out: a window is already used up (100%). Helper and account readings can be up to 5 minutes old (readingAge; stale: much older; readFailed: the last read failed, the figures are the last good ones); fresh: true first re-reads those older than 5 minutes (may take up to a minute).',
+  'Call it before starting long or parallel work, before choosing a helper or another account, and when the person asks about limits or usage. The status line also tells you unasked when a budget you used here is on pace to run out.',
 ].join('\n')
 
 type Facts = Record<string, unknown>
@@ -1861,8 +2033,10 @@ const ageFacts = (at: number, oldMs: number, now: number): Facts => ({ readingAg
 const windowsFacts = (wins: Win[], now: number): Facts =>
   Object.fromEntries(wins.map(w => liveWin(w, now)!).map(w => [w.label, { percent: Math.round(w.percent), ...resetFacts(w.resetsAt, now) }]))
 
-/** The line's ⚠ for these windows: `runsOutIn` when one runs out first at its pace, before it resets. */
-const paceFacts = (wins: { percent?: number; resetsAt?: string; ms?: number }[], now: number): Facts => {
+/** The line's ⚠ for these windows: `runsOutIn` when one runs out first at its pace, before it resets; `out` (the labels of the windows used up, or true) when one is out already. */
+const paceFacts = (wins: { label?: string; percent?: number; resetsAt?: string; ms?: number }[], now: number): Facts => {
+  const out = wins.filter(w => isOut(w, now))
+  if (out.length) return { out: out.map(w => w.label).filter(Boolean).join(', ') || true }
   const left = soonestPace(wins, now)
   return left === null ? {} : { runsOutIn: fmtSpan(left) }
 }
@@ -1991,6 +2165,7 @@ export const register: Register = on => {
     if (savedLayout === 'two') await update($, layout, () => 'rows')
     const savedQuotas = await $.store.get('quotasOn')
     if (typeof savedQuotas === 'boolean') await update($, quotas, q => ({ ...q, on: savedQuotas }))
+    nudgeOn = (await $.store.get('nudge')) !== false
     const savedLive = await $.store.get('accountsLive')
     if (typeof savedLive === 'boolean') liveOn = savedLive
 
@@ -2008,7 +2183,7 @@ export const register: Register = on => {
     }).catch(err => miss('usage tool', `not registered: ${String(err).slice(0, 120)}`))
     await $.command.register({
       name: 'status-line',
-      description: 'Session status line: help, toggle, on | off, layout auto | one | rows, quotas on | off, account-label <name>, live on | off, warm [on | off | now | for 8h | until 07:30 | every 50m], update [dismiss], update-check on | off, or debug',
+      description: 'Session status line: help, toggle, on | off, layout auto | one | rows, quotas on | off, nudge on | off, account-label <name>, live on | off, warm [on | off | now | for 8h | until 07:30 | every 50m], update [dismiss], update-check on | off, or debug',
     })
     // A chat keeps its warmer state across a reload: one on an earlier version's default wait follows the
     // current default from now on (a warm already overdue by it goes at the next tick); a chosen wait stays.
@@ -2039,6 +2214,7 @@ export const register: Register = on => {
       void refreshQuotas($)
       void refreshAccounts($)
       // The options first (another chat may have changed them), then a warm or compaction they allow.
+      void $.store.get('nudge').then(v => { nudgeOn = v !== false }, () => {}) // another chat may have changed it
       void loadPrefs($).catch(() => {}).then(() => Promise.all([maybeWarm($).catch(() => {}), maybeCompact($).catch(() => {})]))
     })
     return next(e)
@@ -2050,6 +2226,7 @@ export const register: Register = on => {
     if (arg === 'update' || arg.startsWith('update ')) return { text: await updateCommand($, arg.slice(6).trim()) }
     if (arg === 'update-check' || arg.startsWith('update-check ')) return { text: await updateCheckCommand($, arg.slice(12).trim()) }
     if (arg === 'warm' || arg.startsWith('warm ')) return { text: await warmCommand($, e.args.trim().slice(4)) }
+    if (arg === 'nudge' || arg.startsWith('nudge ')) return { text: await nudgeCommand($, arg.slice(5).trim()) }
     const named = /^account-label(?:\s+([\s\S]*))?$/i.exec(e.args.trim())
     if (named) {
       const acc = await ownAccount($)
@@ -2189,6 +2366,7 @@ export const register: Register = on => {
     if (path && !('deny' in result && result.deny) && !result.isError) {
       await update($, stats, s => (s.files.includes(path) ? s : { ...s, files: [...s.files, path].slice(-500) }))
     }
+    if ((e.tool === 'Bash' || e.tool === CONFIG.nudge.plan) && !('deny' in result && result.deny)) await noticeLaunch($, e as unknown as Record<string, unknown>)
     return result
   })
 
@@ -2236,6 +2414,7 @@ export const register: Register = on => {
       limits: e.rateLimits.length ? e.rateLimits : u.limits,
     }))
     if (e.rateLimits.length) await writeOwnReading($, e.rateLimits)
+    if (e.rateLimits.length && e.changed.includes('rateLimits')) await nudge($)
     await noticeDrop($, e.context.tokens, true)
     return next(e)
   })
@@ -2247,6 +2426,7 @@ export const register: Register = on => {
       // The warmer belongs to the chat: the next one starts with it off and nothing known cached.
       epoch++
       await update($, warm, w => ({ ...WARM_OFF, ttlMs: w.ttlMs, open: w.open }))
+      await update($, nudgeState, () => NUDGE_OFF) // the budgets a chat used are its own
       measureCalmUntil = (await $.clock.now()) + CONFIG.warm.dropQuietMs // a fresh chat is no compaction
       lastTokens = null
       await refreshUsage($)

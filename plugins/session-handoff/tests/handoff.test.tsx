@@ -3,7 +3,7 @@
 // The test's hooks stand for the engine; no API call.
 import { test, expect } from 'claude-code/testing'
 
-import { openingPrompt } from '../hooks/text'
+import { handoffDescription, openingPrompt } from '../hooks/text'
 import { BRIEF, HANDOFF, endTurn, engine, run, start } from './engine'
 
 const texts = (rows: any) => rows.appended().map((r: any) => r.message.content?.[0]?.text ?? '') as string[]
@@ -174,4 +174,11 @@ test('command output leaves the mod name to Claude Code; the first reply in the 
   const h = { from: 'old-1', cwd: '/proj', model: 'm', at: 0, brief: BRIEF, transcript: '/t.jsonl', mode: 'ask' } as never
   expect(openingPrompt(h)).toContain('Begin your reply with one line the person cannot miss')
   expect(openingPrompt(h)).toContain('/resume old-1 goes back')
+})
+
+test('the new chat checks that a plan kept per session (model-router) came along before marking its steps (O5)', async () => {
+  const h = { from: 'old-1', cwd: '/proj', model: 'm', at: 0, brief: BRIEF, transcript: '/t.jsonl', mode: 'ask' } as never
+  expect(openingPrompt(h)).toContain('check that this chat\'s plan holds it')
+  expect(openingPrompt(h)).toContain('post the remaining steps again first')
+  expect(handoffDescription('ask', false)).toContain('a model-router plan\'s open steps with their ids')
 })

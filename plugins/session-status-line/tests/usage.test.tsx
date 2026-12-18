@@ -222,3 +222,26 @@ test('the warmer\'s state is in the answer', async ($, on) => {
   expect(got.session.warmer).toMatchObject({ on: true, warmsSent: 0, until: '2026-11-11T18:00:00.000Z' })
   expect(m.registered.length).toBe(1) // registered once, at the chat's start
 })
+
+test('a window at 100% is out: the budget says so and shows no pace warning from another of its windows', async ($, on) => {
+  const m = engine(on)
+  // 5h: 90% an hour in (at that pace full in 7 minutes); 7d: used up, resets in 1d21h.
+  const GEMINI = { id: 'agy', at: NOW - MIN, groups: [{ name: 'Gemini Models', five: 90, week: 100,
+    fiveResetsAt: '2026-11-11T14:00:00Z', weekResetsAt: '2026-11-13T07:00:00Z' }] }
+  m.store.set('quotaReadings', seeded(NOW - MIN, [GEMINI]))
+  await $.command.run({ command: 'status-line', args: 'quotas on' } as any)
+  const g = (await ask($)).helpers.find((h: any) => h.name === 'agy G')
+  console.log('agy out:', JSON.stringify(g))
+  expect(g.windows['7d']).toMatchObject({ percent: 100, resetsIn: 'in 1d21h' })
+  expect(g.out).toBe('7d')
+  expect(g.runsOutIn).toBeUndefined()
+})
+
+test('a session limit at 100% is out, with no pace time', async ($, on) => {
+  engine(on)
+  await measure($, 100, 30)
+  const got = await ask($)
+  expect(got.session.limits['5h']).toMatchObject({ percent: 100, out: true })
+  expect(got.session.limits['5h'].runsOutIn).toBeUndefined()
+  expect(got.session.limits['7d'].out).toBeUndefined()
+})

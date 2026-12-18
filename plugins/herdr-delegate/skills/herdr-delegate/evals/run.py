@@ -193,4 +193,11 @@ failures += kl.returncode != 0
 print(f"{'OK  ' if kl.returncode == 0 else 'FAIL'} kill_cases.py: {tail}")
 if kl.returncode != 0:
     print("\n".join(l for l in kl.stdout.splitlines() if l.startswith("FAIL")))
+# `helpers.py cache` / `warm` (O52): fake provider records and clock, fake hc; a real warmer process that `kill` stops.
+wm = subprocess.run([sys.executable, str(HERE / "warm_cases.py")], capture_output=True, text=True)
+tail = wm.stdout.strip().splitlines()[-1] if wm.stdout.strip() else wm.stderr.strip()[-300:]
+failures += wm.returncode != 0
+print(f"{'OK  ' if wm.returncode == 0 else 'FAIL'} warm_cases.py: {tail}")
+if wm.returncode != 0:
+    print("\n".join(l for l in wm.stdout.splitlines() if l.startswith("FAIL")))
 sys.exit(1 if failures else 0)
