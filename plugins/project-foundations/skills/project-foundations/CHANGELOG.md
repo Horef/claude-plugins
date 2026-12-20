@@ -2,6 +2,12 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.10.0 (2026-12-20)
+- tests-triage: a test or tool names what it serves (a `# Serves:` line naming a decision or a plan section) and docmap.py tests-triage lists tests whose target is superseded, historical, closed or gone (info only); job scripts as live uses left out (no run-to-script field in the runs ledger) (O92)
+
+## 6.9.1 (2026-12-20)
+- users module points to docs-for-people for the README and guide words (O93)
+
 ## 6.9.0 (2026-12-20)
 - reflection pass: docmap fixes (decided_by index, runs rows by path and id, merge-fix, worktrees new, runs add path check, results add, symlinked ignored folders), the public export and users modules (config table stripped, leak checks, working-tree dry run, renames in links, guide forms, a short README for people), and practice guidance (paired components agree by record, --rebase=merges, retiring docs and tests with their subject, test tiers as an offer); O84 resolved as a win (O69, O70, O71, O72, O73, O74, O75, O76, O77, O78, O79, O80, O81, O82, O83, O84, O85, O86, O87, O88, O89, O90)
 

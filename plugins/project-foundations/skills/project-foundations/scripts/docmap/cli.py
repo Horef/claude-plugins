@@ -28,6 +28,9 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
                                        the test files that import PATH, directly or through other modules; --base REF:
                                        the Python files changed since REF (merge base, working tree) as PATHs;
                                        --paths: only the test paths on one line, for `pytest $(... --paths)`
+  python tools/docmap.py tests-triage  info only: test files and tools whose `Serves: D36` / `Serves: docs/plans/x.md#section`
+                                       line names a retired target (superseded or historical decision, closed plan section
+                                       or doc, archived doc) or a missing one; files with no Serves line are only counted
   python tools/docmap.py pack QUERY... [--files PATH...] [--budget TOKENS]
                                        one budgeted orientation brief for a topic: files, signatures, field flow, live
                                        decisions/results/facts, tests, recent commits; never over the budget
@@ -105,9 +108,10 @@ from .lifecycle import cmd_docs
 from .pack import cmd_pack
 from .public import cmd_export
 from .runs import cmd_results, cmd_runs
+from .triage import cmd_tests_triage
 
 
-COMMANDS = {"export": cmd_export, "pack": cmd_pack, "field": cmd_field, "why": cmd_why, "key": cmd_field, "tests-for": cmd_tests_for, "update": cmd_update, "check": cmd_check, "where": cmd_where, "show": cmd_show, "uses": cmd_uses, "rotate": cmd_rotate, "runs": cmd_runs, "results": cmd_results,
+COMMANDS = {"export": cmd_export, "pack": cmd_pack, "field": cmd_field, "why": cmd_why, "key": cmd_field, "tests-for": cmd_tests_for, "tests-triage": cmd_tests_triage, "update": cmd_update, "check": cmd_check, "where": cmd_where, "show": cmd_show, "uses": cmd_uses, "rotate": cmd_rotate, "runs": cmd_runs, "results": cmd_results,
             "calls": cmd_calls, "deps": cmd_deps, "map": cmd_map,
             "get": cmd_get, "find": cmd_find, "depends": cmd_depends, "stats": cmd_stats, "worklog": cmd_worklog,
             "local": cmd_local, "docs": cmd_docs, "ids": cmd_ids, "worktrees": cmd_worktrees, "archive": cmd_archive,

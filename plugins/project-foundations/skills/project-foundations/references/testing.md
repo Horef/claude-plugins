@@ -114,3 +114,15 @@ A trainer and the judge that scores its runs, an engine and its reference simula
 7. **A setting the consumer cannot honour raises.** A consumer that silently ignores a producer's setting is a fallback: it lists the settings it understands and fails on any other that is set.
 
 These belong in a project's `docs/CONTRACTS.md` (architecture module) once a pair exists: one section per pair naming its record, its check and its exclusion lists. The consolidation checkpoint (`references/consolidation.md`) re-reads the exclusion lists.
+
+## 7. Say what a test serves
+A test outlives its reason when nothing records the reason. One header line in each new test file (and in a tool or script that exists for one decision or plan section) names what it serves, in the first 40 lines, after any comment marker:
+
+```python
+# Serves: D36
+# Serves: docs/plans/x.md#section, D41
+```
+
+Grammar: `Serves:` then one or more targets separated by commas. A target is either an id defined in a configured index (`D36`, and `R5` for RESULTS entry 5), or a repo-relative doc path, optionally with `#section` (GitHub's anchor: the heading in lower case, punctuation dropped, spaces as hyphens). Free text is not a target: `docmap.py tests-triage` lists such a line as not understood.
+
+`python tools/docmap.py tests-triage` (info only, exit 0) reads these lines against the decisions and plans and lists the files whose target is retired (a decision whose status is superseded or historical, a doc or section whose Status is closed, historical, archived or superseded, a doc in the archive) or missing (no such id, file or section). Files with no `Serves:` line are only counted: an old test without one is not a finding. A listed test is a candidate for the scaffolding class of `references/consolidation.md`, Part 3; the person decides each, and a regression test for code that stays is kept (change its line to the decision that now covers it).

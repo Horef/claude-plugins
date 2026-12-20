@@ -9,6 +9,16 @@ Kinds:
 
 Module: the module the row belongs to (`references/modules.md`); `core` rows apply to every project. Skip the rows of modules the project does not have.
 
+## 6.10.0 (2026-12-20)
+| Kind | Module | Change | How |
+|---|---|---|---|
+| offer | python-graph | A test or tool may name what it serves in its first 40 lines (`# Serves: D36`, `# Serves: docs/plans/x.md#section`); `docmap.py tests-triage` lists tests whose target is superseded, historical, closed or gone (info only, exit 0) | add `Serves:` lines where a test guards one decision or plan section; run `tests-triage` at the consolidation checkpoint |
+
+## 6.9.1 (2026-12-20)
+| Kind | Module | Change | How |
+|---|---|---|---|
+| auto | users | `references/users.md` points to the docs-for-people skill for writing and reader-testing the README and guide | nothing |
+
 ## 6.9.0 (2026-12-20)
 | Kind | Module | Change | How |
 |---|---|---|---|
