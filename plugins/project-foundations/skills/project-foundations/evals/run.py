@@ -2951,6 +2951,88 @@ def changes_catalogue_covers_every_release():
            and "never re-date a doc or a Works row you did not verify" in tpl, "the AGENTS template has fail-loudly and warning ownership")
 
 
+@case("core", "6.9.0")
+def o76_template_git_and_ci_rules_learned_the_hard_way():
+    """O76: pull with --rebase=merges (plain --rebase flattens a local --no-ff merge); run check after the last STATUS/WORKLOG
+    edit (a per-clone pre-commit hook); pytest.importorskip before any import that pulls the blocked package in"""
+    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    start = tpl.split("## Start of every session", 1)[1].split("\n## ", 1)[0]
+    expect("git pull --rebase=merges" in start and "git pull --rebase=merges" in skill and "`git pull --rebase`" not in start + skill,
+           "O76(1): the session start and SKILL.md's Defaults pull with --rebase=merges")
+    git = tpl.split("\n## Git", 1)[1]
+    expect("pre-commit" in git and "working tree" in git and "STATUS" in git, "O76(2): the Git section runs check after the last STATUS edit, hook optional")
+    expect("importorskip` before any import" in git, "O76(3): the pre-push line puts importorskip before the imports")
+    testing = (SKILL_DIR / "references/testing.md").read_text(encoding="utf-8").split("## 5.", 1)[1]
+    expect("before any import that pulls the package in" in testing, "O76(3): testing.md section 5 says where importorskip goes")
+
+
+@case("core", "6.9.0")
+def o72_paired_components_agree_by_record():
+    """O72: two components that must compute the same object drifted for days through a flag on one side and an exclusion list;
+    the template carries the rule and testing.md section 6 the safeguards (contract record, justified exclusions, D entry
+    for an option with an effect, paired agreement with a direction test, legacy key values)"""
+    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    conv = tpl.split("## Conventions", 1)[1].split("\n## ", 1)[0]
+    expect("**Two sides of one computation agree by record.**" in conv and "section 6" in conv, "O72: the Conventions rule, pointing at testing.md")
+    text = (SKILL_DIR / "references/testing.md").read_text(encoding="utf-8")
+    sec = text.split("## 6.", 1)[1] if "## 6." in text else ""
+    expect(all(k in sec for k in ("field by field", "not classified", "Exclusion lists are claims", "D entry", "sign test", "legacy value")),
+           "O72: testing.md section 6 holds the contract, exclusion, decision, paired-agreement and legacy-value safeguards")
+    cons = (SKILL_DIR / "references/consolidation.md").read_text(encoding="utf-8")
+    expect("**Exclusion lists.**" in cons, "O72: the consolidation checkpoint re-reads the exclusion lists")
+
+
+@case("lifecycle", "6.9.0")
+def o78_resolved_reviews_and_dated_records_retire_at_once():
+    """O78: resolved reviews, dated one-off records and done plans stayed in docs/ for weeks because archive ran only at
+    milestones; the template retires them in the commit that finishes them, and the plan of a merged branch is archived at merge"""
+    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    row = next((l for l in tpl.splitlines() if l.startswith("| resolve the last open finding of a review")), "")
+    expect("historical (resolved" in row and "historical (record of" in row and "not at the next milestone" in row,
+           "O78: a maintenance row retires a resolved review or a dated record in the same commit and archives it that session")
+    done = next((l for l in tpl.splitlines() if l.startswith("| finish a line of work")), "")
+    expect("archive --apply" in done and "merge" in done, "O78: finishing a line of work archives its plan (the lead, at a branch's merge)")
+    other = (SKILL_DIR / "templates/other-docs.md").read_text(encoding="utf-8")
+    expect("historical (record of <date>)" in other and "in the commit that resolves the last one" in other,
+           "O78: other-docs.md gives reviews and dated records their retiring Status lines")
+    # the Status forms the template asks for are read as retired by docmap
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docs/reviews/2026-12-01-audit.md": "# Audit\n\nStatus: historical (resolved 2026-12-19)\n",
+                       "docs/smoke_2026-12-02.md": "# Smoke\n\nStatus: historical (record of 2026-12-02)\n"})
+        p = docmap(root, "archive")
+        expect("2026-12-01-audit.md" in p.stdout and "smoke_2026-12-02.md" in p.stdout, "O78: archive lists both as retired", p)
+
+
+@case("core", "6.9.0")
+def o83_test_tiers_are_an_offer_when_the_suite_is_a_gate():
+    """O83: retrofit 8a made the slow tier a do; on a project whose default run is the release gate and documented to outside
+    contributors the owner declined. Retrofit 8a, upgrade 6c and testing.md section 1 make it an offer there"""
+    retro = (SKILL_DIR / "references/retrofit.md").read_text(encoding="utf-8")
+    up = (SKILL_DIR / "references/upgrade.md").read_text(encoding="utf-8")
+    testing = (SKILL_DIR / "references/testing.md").read_text(encoding="utf-8").split("## 2.", 1)[0]
+    step = next((l for l in retro.splitlines() if l.startswith("8a.")), "")
+    expect("release gate" in step and "offer, not a do" in step, "O83: retrofit 8a is an offer when the default run is the release gate")
+    expect("an offer instead when the default run is the release gate" in up, "O83: upgrade 6c says the same")
+    expect("Offer, do not impose" in testing and "outside contributors" in testing, "O83: testing.md section 1 explains when and why")
+
+
+@case("core", "6.9.0")
+def o90_tests_retire_with_their_subject_and_get_triaged():
+    """O90 (owner, 2026-12-20): tests accumulate and many outlive the tool, diagnostic or experiment they guarded; retiring a
+    subject retires its tests, and the consolidation checkpoint triages the backlog into contract/regression/scaffolding/duplicate"""
+    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    row = next((l for l in tpl.splitlines() if l.startswith("| retire a tool, diagnostic")), "")
+    expect("tests-for" in row and "regression test" in row and "Part 3" in row, "O90: a maintenance row takes the tests with their subject")
+    cons = (SKILL_DIR / "references/consolidation.md").read_text(encoding="utf-8")
+    part = cons.split("## Part 3", 1)[1].split("\n## ", 1)[0] if "## Part 3" in cons else ""
+    expect(all(k in part for k in ("*contract*", "*regression*", "*scaffolding*", "*duplicate*", "coverage", "never drop a regression test")),
+           "O90: consolidation Part 3 has the four classes, the coverage evidence and the deletion rule")
+    other = (SKILL_DIR / "templates/other-docs.md").read_text(encoding="utf-8")
+    expect("## Tests" in other.split("Consolidation review", 1)[1], "O90: the consolidation review template has a Tests table")
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 

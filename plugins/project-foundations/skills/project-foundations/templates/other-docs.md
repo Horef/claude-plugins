@@ -10,7 +10,8 @@ Produces `CHANGELOG.md`, `docs/RESULTS.md`, `docs/plans/<slug>.md` and `docs/rev
   ```
 - **Variant registry** (experiments with several arms or variants, e.g. `v8`, `v81`, `v84p`): suggest it up front, before the second variant exists. One table that every run, plot and report script reads (`variants.json`, a `VARIANTS` dict or a CSV), one row per variant: id, the flags or config it sets, what it pairs with or is compared to, its role in the report (baseline, ablation, headline). Adding a variant is one row; scripts iterate over the table and never test `if variant == "v81"`. A variant a script does not know fails loudly. `[tool.docmap.facts]` can project the table into `docs/FACTS.md`, so docs cite it instead of copying it.
 - `docs/plans/<slug>.md`: a `Status:` line in the first lines, in the forms `check` reads: `Status: proposal (<date>)`, `Status: current (verified <date>; in progress)`, `Status: historical (done <date>; results <ids>)`, `Status: historical (abandoned <date>: <why>)`; then Objective, Non-goals, Steps, Verification, Risks.
-- `docs/reviews/…`: findings B/Q/M with severity, evidence, fix; a resolution log at the top; `Status: current (verified <date>)` until every finding is resolved, then `Status: historical (resolved <date>)`.
+- `docs/reviews/…`: findings B/Q/M with severity, evidence, fix; a resolution log at the top; `Status: current (verified <date>)` until every finding is resolved, then `Status: historical (resolved <date>)` in the commit that resolves the last one, and archive it that session (`docmap.py archive --apply`): a resolved review left in `docs/reviews/` reads as open work, and in a public export as clutter.
+- Dated one-off records (a test log, a smoke check, a one-time measurement, `docs/<topic>_YYYY-MM-DD.md`): `Status: historical (record of <date>)` from the start, so `check` lists them as retired and `archive` moves them once read; a record that a live folder must keep goes under `archive_keep` instead.
 - **Consolidation review** (`docs/reviews/YYYY-MM-DD-consolidation.md`; procedure: `references/consolidation.md`):
   ```markdown
   # Consolidation <YYYY-MM-DD>: <period or milestone>
@@ -27,6 +28,11 @@ Produces `CHANGELOG.md`, `docs/RESULTS.md`, `docs/plans/<slug>.md` and `docs/rev
   ## Flags and variants
   Tag before deleting: `pre-consolidation-<date>` (D<n>).
   | Entry point | Option | Default | Values in use (count) | Cited by | Verdict (desired / superseded / failed / keep for reproducibility) |
+  |---|---|---|---|---|---|
+
+  ## Tests
+  Before: <files> files, <functions> tests, <time>; after: <files>, <functions>, <time>.
+  | Test file | Subjects | Live uses outside tests | Class (contract / regression / scaffolding / duplicate) | Action | Owner's call |
   |---|---|---|---|---|---|
 
   ## Next checkpoint

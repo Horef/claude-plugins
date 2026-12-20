@@ -58,7 +58,7 @@ Use these unless the project's own rules or the user's defaults file say otherwi
 - Portable tooling only: no plugins, MCP servers or tool-specific hooks in the project setup. Everything must work for Claude Code, Copilot, Kiro and a human with a shell.
 - Machine facts in `AGENTS.local.md` (git-ignored, one per checkout), with a tracked `AGENTS.local.example.md` listing the keys; agents create it when missing and keep it current.
 - Git: an `origin` remote (the account comes from the user's defaults file or the interview), branch `main`, direct commits unless the project uses PRs.
-  - Start with `git status` (and `git pull --rebase` when there is a remote). Never commit, discard or overwrite changes you did not make - ask.
+  - Start with `git status` (and `git pull --rebase=merges` when there is a remote). Never commit, discard or overwrite changes you did not make - ask.
   - One logical, tested change per commit; Conventional Commits unless the project documents another style; summary ≤72 chars, body says why; cite D/R ids.
   - Before a code commit: tests green, `python tools/docmap.py check` green, `git diff --check` clean. Docs-only commits still run `docmap.py check`.
   - Push after committing. If the SSH key prompts for a passphrase, run the push unpiped so the user can type it; never ask for, echo or store it. If you cannot push, say so.
@@ -117,7 +117,7 @@ Git-ignored directories that docs mention (`data/`, `outputs/`) don't exist in a
 
 Fill templates with real, specific facts; delete sections that don't apply; no `<placeholder>` may survive (except in `AGENTS.local.example.md`, which is a template); absolute dates (`2026-10-23`). Tracked files must stay machine-independent: where a template needs a path, interpreter or limit, name its `AGENTS.local.md` key.
 
-The templates are not in this file: for each module chosen in Step 2, read its template from `templates/` (next to this file; the Template column of the catalogue) when you write that file, and only those. Keep the template's headings and section order; delete a section only when it does not apply. If this harness shows only SKILL.md and not the skill's other files, fetch the template from `https://raw.githubusercontent.com/Horef/claude-plugins/main/plugins/project-foundations/skills/project-foundations/templates/<file>`.
+The templates are not in this file: for each module chosen in Step 2, read its template from `templates/` (next to this file; the Template column of the catalogue) when you write that file, and only those. Keep the template's headings and section order; delete a section only when it does not apply.
 
 No template: `tools/docmap.py` with `docs/MAP.md` and the CI workflow (Step 4), `docs/CONTRACTS.md`, `docs/FACTS.md` (generated), `docs/archive/` and `backlog/` (write them from the catalogue's "Adds" column in Step 2).
 Write a workflow card (`docs/workflows/`, `templates/workflow-card.md`) when a multi-file task repeats; use `templates/start-here.md` for a human+agent landing page.
@@ -167,7 +167,7 @@ Also check that every file written has the headings of its template (compare eac
 
 ## Step 6 - Audit mode
 
-Read `references/audit.md` and follow it: Step 5, then `docmap.py docs`, then the staleness, clutter, bloat, drift, portability and gaps checks, with a findings list. A **consolidation checkpoint** (research audit plus flag and variant cleanup, planned after a method stabilises or before a paper or release) is a separate procedure: `references/consolidation.md`.
+Read `references/audit.md` and follow it: Step 5, then `docmap.py docs`, then the staleness, clutter, bloat, drift, portability and gaps checks, with a findings list. A **consolidation checkpoint** (research audit, flag and variant cleanup, test triage; planned after a method stabilises or before a paper or release) is a separate procedure: `references/consolidation.md`.
 
 ## Step 7 - Finish
 
