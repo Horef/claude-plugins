@@ -136,7 +136,7 @@ helper_cwd = tmp / "wt-h1"
 helper_cwd.mkdir()
 created = NOW - 3600
 codex_session("live", helper_cwd, created + 30, [(created + 40, 40000, 0, 300), (created + 100, 52000, 40000, 700)])
-PRICES = {"cached_input_ratio": 0.1, "request_charge": 0, "source": "eval figures, not real prices"}
+PRICES = {"cached_input_ratio": 0.1, "cache_write_ratio": 1, "request_charge": 0, "source": "eval figures, not real prices"}
 write_config({"providers": {"codex": {"warm": PRICES}, "home": {"kind": "claude", "config_dir": str(tmp / "claude-home")}}})
 
 
@@ -241,7 +241,7 @@ try:
     check(bm.get("m-short", {}).get("life_min") == 8 and bm.get("m-long", {}).get("life_min") is None,
           f"cache measures each model apart: {bm}")
     write_config({"providers": {"copilot": {"warm": PRICES}}})
-    for model, cwd in (("m-short", tmp / "wt-c1"), ("m-long", tmp / "wt-c2")):
+    for model, cwd in (("m-short", tmp / "wt-c1"), ("m-few", tmp / "wt-c2")):
         cwd.mkdir()
         copilot_session("live-" + model, cwd, created + 30, [(created + 40, 40000, 0, 300, model, False),
                                                             (created + 100, 52000, 40000, 700, model, False),
@@ -253,8 +253,8 @@ try:
           f"a Copilot helper is warmed by its own model's life and context: exit {code}, model {lines[0].get('model') if lines else err}")
     f = Fake(NOW - 60, template="copilot-standard", cwd=tmp / "wt-c2")
     code, lines, err = run_warm(f, 30)
-    check(code == 1 and not f.pings and "m-long" in err and "no measured cache life" in err,
-          f"a model with no measured life is not warmed, even when another model's is known: {err.strip()[:120]}")
+    check(code == 1 and not f.pings and "m-few" in err and "no measured cache life" in err,
+          f"a model whose records decide nothing is not warmed, even when another model's is known: {err.strip()[:120]}")
 finally:
     helpers._clock, helpers._sleep, helpers.hc_record, helpers.hc_ping = real
 
