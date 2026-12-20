@@ -1,0 +1,6 @@
+{
+  "name": "docs-for-people",
+  "version": "0.1.0",
+  "description": "Write and test docs for people for a repo: a short README a newcomer can act on (what it is in two lines, prerequisites, the first three commands, the next needs as links) and a guide split by need (tutorial, how-to, reference, explanation; Diataxis), then a fresh-reader loop where reader agents play named newcomers (a lab member who wants to run their code on the cluster) and every question they ask is answered in the doc or logged. Use when asked to write, shorten or rewrite a README, a user guide, a getting-started or quickstart page, or to check whether people can follow existing docs. Not for agent-facing scaffolding (AGENTS.md, STATUS, the docs/guide layout and its docmap checks: project-foundations' users module sets those up), papers and write-ups (research-writing), or API reference generated from code.",
+  "license": "MIT"
+}

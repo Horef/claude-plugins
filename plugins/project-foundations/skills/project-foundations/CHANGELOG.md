@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.9.1 (2026-12-20)
+- users module points to docs-for-people for the README and guide words (O93)
+
 ## 6.9.0 (2026-12-20)
 - reflection pass: docmap fixes (decided_by index, runs rows by path and id, merge-fix, worktrees new, runs add path check, results add, symlinked ignored folders), the public export and users modules (config table stripped, leak checks, working-tree dry run, renames in links, guide forms, a short README for people), and practice guidance (paired components agree by record, --rebase=merges, retiring docs and tests with their subject, test tiers as an offer); O84 resolved as a win (O69, O70, O71, O72, O73, O74, O75, O76, O77, O78, O79, O80, O81, O82, O83, O84, O85, O86, O87, O88, O89, O90)
 
