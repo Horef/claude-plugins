@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.23.0 (2026-12-20)
+- warm prices read from the providers' records (Copilot usage records, a Codex window-share fit), config overriding; cold re-read at the cache-write price; with no cold point a keep-alive inside the longest measured-warm gap; cache shows the prices (O53)
+
 ## 0.22.0 (2026-12-18)
 - measured prompt-cache warmer for idle non-Claude helpers: helpers.py cache and warm (O52)
 

@@ -2,6 +2,11 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-20 - the lead: shared readings and record prices (PR for both)
+
+Owner: agy's usage rises with nobody using it; the polling is not the cause by the logs (every agy run on 2026-12-18/19 was `/usage`, with `loadCodeAssist` and `fetchAvailableModels` only, no generate call; HorefPulse's history shows the quota spent in bursts at times nothing on this Mac ran agy), but one reading for the Mac was worth having (O23). Prices pulled automatically, and a Codex warmer for multi-hour jobs (O53).
+- Two helpers (copilot-standard 116 AIC, copilot-deep 613 AIC); the lead declined one whole-disk `find /`, fixed the session-status-line open count (O3 still open) and the root README herdr-delegate row.
+
 ## 2026-12-20 - session-status-line 0.20.0
 
 Owner: one outside-budget reading for the whole Mac (O23: 962 `agy -p /usage` launches a day, 288 per account, because `$.store` is per Claude account).
@@ -9,6 +14,14 @@ Owner: one outside-budget reading for the whole Mac (O23: 962 `agy -p /usage` la
 - Tests: `tests/shared.test.tsx` (10 cases; two accounts, held / stale / dead-pid claim, extra per account, force, unusable file, unwritable reading); all 10 fail on 0.19.0.
 Commands (through `torlio run --kind tests`): `claude plugin test plugins/session-status-line` 127 pass (117 before, none edited); `claude plugin validate` passes (the existing no-author warning); `loop.py eval session-status-line` exit 0.
 Not verified live: two real Claude Code processes racing for the claim; `ln` and `kill -0` on this Mac's shell through the mod sandbox (tests fake them); a takeover race between two chats that both find the same stale claim (rare; costs one extra read).
+
+## 2026-12-20 - herdr-delegate 0.23.0: warm prices from the providers' records
+
+Owner (through the lead): read warm prices from the providers' own records, config only as an override; a Codex warmer for helpers waiting on multi-hour jobs although no cold point is measured (O53).
+- herdr-delegate 0.23.0 (O53; helper t2, Copilot Opus 5.5): new `scripts/prices.py`. Copilot: the newest `session.usage_record` naming the model gives its prices (`copilotUsage.tokenDetails`); `totalNanoAiu` equals the token charges in all 12,363 records, so no per-request part. Codex: a fixed-effects least-squares fit of the whole-percent ticks of each rate-limit window (one offset per window instance, cluster-robust errors, t with instances - 1 df, Fieller interval for cached/uncached); the 7-day window has too few instances to fit. The cold re-read is priced at cache_write (Copilot 1.25 of input; Codex records none, 1). With no cold point, the keep-alive lies inside the longest band decided warm and `warm` never idles past it (for every provider; warm case 8b moved to its new meaning in its own commit first). Codex's model is read from `turn_context`, so its cache life is measured per model. `cache` shows prices and their source; a config override needs all four figures, now including `cache_write_ratio`.
+- On this Mac (30 days): Copilot opus-5.5, sonnet-5.5 and gpt-6.2-sol cached 0.05 of input, write 1.25; Codex (761 ticks in 20 five-hour windows) gpt-6.3-astra cached 0.058 [0.047, 0.073], gpt-6.2-sol 0.023 [0.019, 0.027] at confidence 0.9; Codex gpt-6.3-astra keep-alive within 128 min (a ping at 32 min idle).
+Commands (through `torlio run --kind tests`): `loop.py eval herdr-delegate` exit 0 (warm_cases 0 failures with 7 new cases); `helpers.py cache` on the real records; genome checks in the commit.
+Not verified: `warm` against a live helper; Codex use on other machines adds percent without tokens here (absorbed by the window offsets only if steady).
 
 ## 2026-12-18 - model-router 0.52.0, session-handoff 0.1.2, session-status-line 0.19.0, herdr-delegate 0.22.0
 

@@ -20,13 +20,15 @@
   helpers.py cache [provider ...] [--json]      each provider's prompt-cache life, measured from its own local records (Codex rollouts,
                                                 Copilot session events, Kiro sessions): warm/cold calls per idle-gap band, the cache life
                                                 and the idle time to ping at, decided at warming.confidence; "not measurable" with what was
-                                                looked at when the records hold no cache figures (O52)
+                                                looked at when the records hold no cache figures (O52); per model, the prices `warm` uses
+                                                and where they come from (the records, or the config overriding them; O53)
   helpers.py warm <name> --until <90m|2h|17:30|YYYY-MM-DDTHH:MM>
                                                 run in the background while you mean to reuse an idle non-Claude helper: when its idle
                                                 time reaches the measured keep-alive time it sends one short keep-alive (hc send --if idle),
-                                                only if the pings up to --until cost less than the cold re-read they save (prices in
-                                                providers.<p>.warm, required, no defaults); stops at --until, when the helper is gone or in
-                                                use, or on `kill`. Exit 1 (and no warming) without a measured cache life or prices
+                                                only if the pings up to --until cost less than the cold re-read they save (prices read
+                                                from the provider's records at each decision, prices.py; providers.<p>.warm overrides them);
+                                                stops at --until, when the helper is gone or in use, or on `kill`. Exit 1 (and no warming)
+                                                without a measured keep-alive time or decided prices
   helpers.py usage <name>                       the helper's session usage as JSON {provider, amount, unit}; run before hc kill
   helpers.py mark <template>                    record a fresh usage mark (Claude account, Codex, agy) right before an `hc run` that was not just picked
 
@@ -83,6 +85,7 @@ import time
 from pathlib import Path
 
 import cache_life
+import prices as price_records
 
 SKILL = Path(__file__).resolve().parent.parent
 MARK = "generated-by: herdr-delegate"
@@ -1424,8 +1427,9 @@ def mark_cmd(name):
 # Non-Claude helpers have no cache warmer (Claude helpers have session-status-line's). A helper left idle may lose its prompt
 # cache and re-read its whole context at full price on its next turn; a keep-alive is itself a billed turn, and each
 # provider's cache lives differently. So `cache` measures each provider's cache life from its own records (cache_life.py),
-# and `warm` pings an idle helper only when its idle time reaches the measured keep-alive horizon AND the pings it would
-# take to reach --until cost less than the cold re-read they save (prices from the config: no defaults in code).
+# and `warm` pings an idle helper only when its idle time reaches the measured keep-alive time AND the pings it would take
+# to reach --until cost less than the cold re-read they save. The prices come from the provider's own records at each
+# decision (prices.py); providers.<p>.warm in the config overrides them. No price is a default in code.
 KEEP_ALIVE = "Keep-alive from the lead: reply 'ok' and do nothing else."
 _clock = time.time  # replaced by the evals with a fake clock
 _sleep = time.sleep
@@ -1448,37 +1452,67 @@ def cache_measure(prov, cfg):
     return cache_life.measure(prov, conf, days, now=_clock())
 
 
-def warm_prices(provider, prov):
-    """The price figures a warm decision needs, from providers.<p>.warm in the config. Required, no defaults: a missing or
-    bad one raises ValueError naming it. cached_input_ratio: price of a cached input token / an uncached one; request_charge:
-    what one request costs on top of its tokens, in price_unit (0 for token-billed plans); input_price_per_mtok: uncached
-    input price per million tokens in price_unit (needed only when request_charge is not 0); source: where the figures
-    come from (a pricing page and its date, a plan's terms)."""
+PRICE_FIELDS = ("cached_input_ratio", "cache_write_ratio", "request_charge", "input_price_per_mtok")
+
+
+def config_prices(provider, prov):
+    """Prices stated in providers.<p>.warm, which override the records; None when it states none. Once one is stated all
+    are required (ValueError naming the missing or bad ones): cached_input_ratio, the price of a cached input token / an
+    uncached one; cache_write_ratio, the price of a token written to the cache / an uncached one (1 where the provider
+    charges no write); request_charge, what one request costs on top of its tokens, in price_unit (0 for token-billed
+    plans); input_price_per_mtok, the uncached input price per million tokens in price_unit (only when request_charge is
+    not 0); source, where the figures come from. Returned in units of one uncached input token, as prices.py does."""
     w = prov.get("warm") or {}
-    missing = [k for k in ("cached_input_ratio", "request_charge", "source") if w.get(k) in (None, "")]
+    if not any(w.get(k) not in (None, "") for k in PRICE_FIELDS):
+        return None
+    missing = [k for k in ("cached_input_ratio", "request_charge", "cache_write_ratio", "source") if w.get(k) in (None, "")]
     if not missing and w["request_charge"] and w.get("input_price_per_mtok") in (None, ""):
         missing.append("input_price_per_mtok")
     if missing:
-        raise ValueError(f"{provider}: no price figures for warming: set providers.{provider}.warm."
-                         + ", warm.".join(missing) + f" in {user_config_file()} (see references/warming.md)")
+        raise ValueError(f"{provider}: incomplete price figures in the config: set providers.{provider}.warm."
+                         + ", warm.".join(missing) + f" in {user_config_file()}, or remove providers.{provider}.warm to "
+                         "read the prices from its records (see references/warming.md)")
     try:
-        ratio, charge = float(w["cached_input_ratio"]), float(w["request_charge"])
+        ratio, write, charge = float(w["cached_input_ratio"]), float(w["cache_write_ratio"]), float(w["request_charge"])
         price = float(w["input_price_per_mtok"]) if charge else None
     except (TypeError, ValueError) as err:
         raise ValueError(f"{provider}: warm price figures must be numbers ({err})") from err
-    if not 0 <= ratio < 1 or charge < 0 or (price is not None and price <= 0):
-        raise ValueError(f"{provider}: warm.cached_input_ratio must be in [0, 1), request_charge >= 0, input_price_per_mtok > 0")
-    return {"cached_input_ratio": ratio, "request_charge": charge, "input_price_per_mtok": price,
-            "price_unit": w.get("price_unit") if charge else "uncached input tokens", "source": w["source"]}
+    if not 0 <= ratio < 1 or write <= 0 or charge < 0 or (price is not None and price <= 0):
+        raise ValueError(f"{provider}: warm.cached_input_ratio must be in [0, 1), cache_write_ratio > 0, "
+                         "request_charge >= 0, input_price_per_mtok > 0")
+    return {"cached_input": ratio, "cached_input_range": [ratio, ratio], "cache_write": write, "cache_write_range": [write, write],
+            "request": charge / (price / 1e6) if charge else 0.0, "from": "config", "source": w["source"],
+            "note": f"providers.{provider}.warm in the config overrides the records",
+            **({"detail": {"request_charge": charge, "input_price_per_mtok": price, "price_unit": w.get("price_unit")}} if charge else {})}
+
+
+def warm_prices(provider, prov, model, conf, days):
+    """The prices a warm decision for `model` uses: the config's, when it states them, else the newest the provider's
+    records hold (prices.py). Raises ValueError (bad config) or prices.PriceError (the records do not decide them)."""
+    override = config_prices(provider, prov)
+    if override:
+        return dict(override, model=model)
+    return price_records.read(provider, prov, model, conf, days, now=_clock())
+
+
+def price_summary(p):
+    """The prices of one decision, for the warm log and `cache`."""
+    out = {"model": p.get("model"), "cached_input": round(p["cached_input"], 4),
+           "cached_input_range": [round(x, 4) for x in p["cached_input_range"]], "cache_write": round(p["cache_write"], 4),
+           "request": round(p["request"], 4), "from": p["from"], "source": p["source"]}
+    if p["cache_write_range"][0] != p["cache_write_range"][1]:
+        out["cache_write_range"] = [round(x, 4) for x in p["cache_write_range"]]
+    return dict(out, **({"note": p["note"]} if p.get("note") else {}))
 
 
 def ping_economics(context, prices, pings):
-    """(cost of `pings` keep-alives, saving of one warm re-read over a cold one), in price_unit, or in uncached-input-token
-    equivalents when request_charge is 0 (then the input price cancels out). A keep-alive re-reads the context at the cached
-    price and pays the request charge; its own few tokens are left out."""
-    per_token = prices["input_price_per_mtok"] / 1e6 if prices["request_charge"] else 1.0
-    ping = prices["request_charge"] + context * prices["cached_input_ratio"] * per_token
-    return pings * ping, context * (1 - prices["cached_input_ratio"]) * per_token
+    """(cost of `pings` keep-alives, saving of one warm re-read over a cold one), in uncached input tokens of the helper's
+    model. A keep-alive re-reads the context at the cached price and pays the per-request part; a cold re-read writes the
+    context to the cache again at the cache-write price. Each price is taken at the end of its range least favourable to
+    pinging, so a ping is sent only when it pays across the whole range the records support. The keep-alive's own few
+    tokens are left out."""
+    cached, write = prices["cached_input_range"][1], prices["cache_write_range"][0]
+    return pings * (prices["request"] + context * cached), context * (write - cached)
 
 
 def parse_deadline(text, now=None):
@@ -1544,8 +1578,46 @@ def hc_ping(address, timeout):
     return r.returncode == 0, (r.stdout or r.stderr).strip()[:300]
 
 
+def keep_alive_text(m):
+    """How a measurement (a provider's or one model's) would warm: its cache life and keep-alive time, or why not."""
+    if m.get("life_min") is not None and m.get("horizon_min"):
+        return f"cache life {m['life_min']} min, keep-alive at {m['horizon_min']} min idle"
+    if m.get("life_min") is None and m.get("horizon_min"):
+        within = f"within {m['warm_to_min']} min" if m.get("warm_to_min") else f"from {m['horizon_min']} min on"
+        return (f"no cold point; keep-alive {within}, the longest measured-warm gap (a ping at {m['horizon_min']} min idle; "
+                "nothing is known beyond it)")
+    return f"no cache life: {m['why']}"
+
+
+def cache_prices(pname, prov, conf, days):
+    """{model: prices summary or {error}} for `cache`: the config's (one entry, '*') or each model's from the records."""
+    try:
+        override = config_prices(pname, prov)
+    except ValueError as err:
+        return {"*": {"error": str(err)}}
+    if override:
+        return {"*": price_summary(override)}
+    try:
+        got = price_records.models(pname, prov, conf, days, now=_clock())
+    except price_records.PriceError as err:
+        return {"*": {"error": str(err)}}
+    return {m: p if "error" in p else price_summary(p) for m, p in got.items()}
+
+
+def price_text(p):
+    if "error" in p:
+        return f"prices not decided: {p['error']}"
+    lo, hi = p["cached_input_range"]
+    rng = "" if lo == hi else f" [{lo:g}, {hi:g}]"
+    wr = p.get("cache_write_range")
+    return (f"prices per uncached input token: cached input {p['cached_input']:g}{rng}, cache write (a cold re-read) "
+            f"{p['cache_write']:g}{f' [{wr[0]:g}, {wr[1]:g}]' if wr else ''}, per request {p['request']:g}; from "
+            + (f"the config ({p['source']}), overriding the records" if p["from"] == "config" else p["source"]))
+
+
 def cache_cmd(args):
-    """`cache [provider ...] [--json]`: each provider's measured cache life, with samples per gap band."""
+    """`cache [provider ...] [--json]`: each provider's measured cache life, with samples per gap band, and the prices
+    `warm` would use per model with where they come from."""
     as_json = "--json" in args
     wanted = [a for a in args if a != "--json"]
     cfg = effective_config()
@@ -1562,6 +1634,8 @@ def cache_cmd(args):
             out[pname] = {"measurable": False, "why": "Claude helpers are kept warm by session-status-line; not measured here"}
             continue
         out[pname] = cache_life.measure(prov, conf, days, now=_clock())
+        if out[pname]["measurable"]:
+            out[pname]["prices"] = cache_prices(pname, prov, conf, days)
     unknown = [w for w in wanted if w not in out]
     if unknown:
         print(f"cache: no provider named {', '.join(unknown)} (see `helpers.py config`)", file=sys.stderr)
@@ -1575,26 +1649,30 @@ def cache_cmd(args):
             looked = "; looked at: " + "; ".join(m["looked"]) if m.get("looked") else ""
             print(f"{pname}: not measurable: {m['why']}{looked}")
             continue
-        head = (f"cache life {m['life_min']} min, keep-alive at {m['horizon_min']} min idle" if m["life_min"] is not None and m["horizon_min"]
-                else f"no cache life: {m['why']}")
-        print(f"{pname}: {head}; {m['samples']} samples (calls after a context of >= {m['large_input']:,.0f} tokens; "
-              f"a pool needs >= {m['min_samples']} to decide)")
+        print(f"{pname}: {keep_alive_text(m)}; {m['samples']} samples (calls after a context of >= {m['large_input']:,.0f} "
+              f"tokens; a pool needs >= {m['min_samples']} to decide)")
         print("  warm/all by idle gap: " + ", ".join(f"{b['band']} {b['warm']}/{b['n']}" for b in m["bands"]))
         print("  pooled: " + ", ".join(f"{p['lo']}-{p['hi'] if p['hi'] is not None else ''} min {p['warm']}/{p['n']} "
                                      f"{p['verdict'] or 'undecided'}" for p in m["pools"]))
         if m.get("note"):
             print(f"  note: {m['note']}")
+        prices = dict(m.get("prices") or {})
+        if "*" in prices:
+            print(f"  {price_text(prices.pop('*'))}")
         for model, a in (m.get("by_model") or {}).items():
-            print(f"  {model}: " + (f"cache life {a['life_min']} min, keep-alive at {a['horizon_min']} min idle"
-                                    if a["life_min"] is not None and a["horizon_min"] else f"no cache life: {a['why']}")
-                  + f" ({a['samples']} samples); `warm` uses the helper's own model")
+            print(f"  {model}: {keep_alive_text(a)} ({a['samples']} samples); `warm` uses the helper's own model")
+            if model in prices:
+                print(f"    {price_text(prices.pop(model))}")
+        for model, p in prices.items():
+            print(f"  {model}: {price_text(p)}")
     return 0
 
 
 def warm_cmd(args):
     """`warm <name> --until <time|duration>`: keep an idle non-Claude helper's prompt cache warm (see the section comment).
-    Exit 1 when it cannot warm (missing measurement, prices, session; a Claude helper; gone or busy at start), 0 when it ran
-    and stopped (--until, the helper gone or in use, or pings no longer worth it); every decision is a JSON line on stdout."""
+    Exit 1 when it cannot warm (no measured keep-alive time, prices not decided, session not found; a Claude helper; gone
+    or busy at start), 0 when it ran and stopped (--until, the helper gone or in use, or pings no longer worth it); every
+    decision is a JSON line on stdout with the prices it used and where they came from."""
     rest, until_text = [], None
     it = iter(args)
     for a in it:
@@ -1627,13 +1705,14 @@ def warm_cmd(args):
     if prov.get("kind") == "claude":
         return fail(f"{name} is a Claude helper: session-status-line keeps it warm; never warmed here")
     try:
-        prices = warm_prices(provider, prov)
+        config_prices(provider, prov)  # a bad override fails before anything else
         conf, days = warming_config(cfg)
     except ValueError as err:
         return fail(str(err))
     m = cache_life.measure(prov, conf, days, now=_clock())
-    if not m["measurable"] or m.get("life_min") is None and not m.get("by_model"):
-        return fail(f"{provider}: no measured cache life ({m.get('why')}); run `helpers.py cache {provider}` for the bands")
+    if not m["measurable"] or not m.get("horizon_min") and not m.get("by_model"):
+        return fail(f"{provider}: no measured cache life or keep-alive time ({m.get('why')}); "
+                    f"run `helpers.py cache {provider}` for the bands")
     if status_word(rec) not in ("idle", "done"):
         return fail(f"{name} is {status_word(rec)}: start warm once it is idle")
     try:
@@ -1643,10 +1722,21 @@ def warm_cmd(args):
     model = cache_life.session_model(session)
     if model and m.get("by_model"):  # each model's cache is its own: measure the helper's model alone
         m = cache_life.measure(prov, conf, days, now=_clock(), model=model)
-    if not m["measurable"] or m.get("life_min") is None or not m.get("horizon_min"):
-        return fail(f"{provider}{' ' + model if m.get('model') else ''}: no measured cache life ({m.get('why')}); "
-                    f"run `helpers.py cache {provider}` for the bands")
-    life, horizon = m["life_min"] * 60, m["horizon_min"] * 60
+    if not m["measurable"] or not m.get("horizon_min"):
+        return fail(f"{provider}{' ' + model if m.get('model') else ''}: no measured cache life or keep-alive time "
+                    f"({m.get('why')}); run `helpers.py cache {provider}` for the bands")
+    try:
+        prices = warm_prices(provider, prov, model, conf, days)
+    except (ValueError, price_records.PriceError) as err:
+        return fail(str(err))
+    horizon = m["horizon_min"] * 60
+    # Past the cache life a ping would pay the cold re-read itself; with no cold point, past the longest gap the records
+    # show warm nothing is known, so the warmer does not go there either.
+    if m["life_min"] is not None:
+        limit, past = m["life_min"] * 60, "past the cache life"
+    else:
+        limit = m["warm_to_min"] * 60 if m.get("warm_to_min") else None
+        past = "past the longest measured-warm gap (the cache may be cold)"
     old = read_json(warmer_file(address), None)
     if isinstance(old, dict) and isinstance(old.get("pid"), int) and alive(ps_table(), old["pid"]) and old["pid"] != os.getpid():
         return fail(f"{name} already has a warmer (pid {old['pid']}); `helpers.py kill` or kill {old['pid']} stops it")
@@ -1657,7 +1747,8 @@ def warm_cmd(args):
                           "event": event, **kv}), flush=True)
 
     log("start", provider=provider, until=dt.datetime.fromtimestamp(until).isoformat(timespec="minutes"),
-        model=m.get("model"), life_min=m["life_min"], keep_alive_min=m["horizon_min"], samples=m["samples"], confidence=conf, lookback_days=days, prices=prices)
+        model=m.get("model"), life_min=m["life_min"], keep_alive_min=m["horizon_min"], warm_to_min=m.get("warm_to_min"),
+        samples=m["samples"], confidence=conf, lookback_days=days, prices=price_summary(prices))
     signal.signal(signal.SIGTERM, lambda *_: (log("stop", why="stopped (helpers.py kill or a signal)"), sys.exit(0)))
     own_turn = rec.get("turn", 0)
     try:
@@ -1678,8 +1769,8 @@ def warm_cmd(args):
                 log("stop", why=f"the helper is {st}: it needs the lead")
                 return 1
             idle_since = (rec.get("status_ms") or now * 1000) / 1000
-            if now - idle_since >= life:
-                log("stop", why=f"idle {(now - idle_since) / 60:.0f} min, past the cache life: a ping would pay the cold re-read itself")
+            if limit is not None and now - idle_since >= limit:
+                log("stop", why=f"idle {(now - idle_since) / 60:.0f} min, {past}: a ping would pay the cold re-read itself")
                 return 0
             due = idle_since + horizon
             if due >= until:
@@ -1687,13 +1778,15 @@ def warm_cmd(args):
                 return 0
             # Decided before the wait, from the context the records show now (an idle helper's context does not change):
             # the pings needed from the next one up to --until, against the one cold re-read they would save.
+            # The prices too are read again: the newest record is the current price list.
             context = cache_life.context_tokens(cache_life.helper_session(prov, record_pids(rec), rec.get("cwd"),
                                                                           (rec.get("created_ms") or 0) / 1000))
+            prices = warm_prices(provider, prov, model, conf, days)
             pings = math.ceil((until - max(now, due)) / horizon)
             cost, saving = ping_economics(context, prices, pings)
             if cost >= saving:
                 log("stop", why="pings cost more than the cold re-read they save", context=context, pings=pings,
-                    cost=round(cost, 6), saving=round(saving, 6))
+                    cost=round(cost, 1), saving=round(saving, 1), unit="uncached input tokens", prices=price_summary(prices))
                 return 0
             if now < due:
                 _sleep(due - now)
@@ -1701,13 +1794,20 @@ def warm_cmd(args):
             sent, detail = hc_ping(address, until - now)
             after = hc_record(address) or {}
             log("ping", sent=sent, idle_min=round((now - idle_since) / 60, 1), context=context, pings_left=pings,
-                cost=round(cost, 6), saving=round(saving, 6), detail=None if sent else detail)
+                cost=round(cost, 1), saving=round(saving, 1), unit="uncached input tokens", prices=price_summary(prices),
+                detail=None if sent else detail)
             if not sent:
                 log("stop", why="the keep-alive was not sent (the helper is no longer idle)")
                 return 0
             own_turn = after.get("turn", own_turn + 1)
+    except price_records.PriceError as err:
+        log("stop", why=f"the prices are no longer decided: {err}")
+        return 1
     except LookupError as err:
         log("stop", why=f"cannot read the helper's context size: {err}")
+        return 1
+    except ValueError as err:
+        log("stop", why=str(err))
         return 1
     finally:
         info = read_json(warmer_file(address), None)
