@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import ctx
 from .code_cmds import is_collected, pytest_file_patterns
-from .ctx import CODE_EXT, matches, tracked_files, under
+from .ctx import CODE_EXT, tracked_files, under
 from .lang_py import is_test_file
 from .lifecycle import supersessions
 
