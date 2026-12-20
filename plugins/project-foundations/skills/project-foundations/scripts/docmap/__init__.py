@@ -13,4 +13,5 @@ from .runs import *
 from .users import *
 from .public import *
 from .pack import *
+from .triage import *
 from .cli import *

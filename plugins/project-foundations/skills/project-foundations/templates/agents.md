@@ -25,6 +25,7 @@ Goal, scope and open questions: `docs/BRIEF.md`. Scaffolding: the project-founda
 - `python` means the interpreter named by `python` in `AGENTS.local.md` (<how the env is built, e.g. `conda env create -f env/environment.yml`>); never the base interpreter. (Python projects only; for another toolchain name its key instead.)
 - Install: `<command>`. Tests (offline, fast): `<command>`. Docs check: `python tools/docmap.py check`.
 - [python-graph] Tests in tiers (`references/testing.md` in the project-foundations skill): while working, the tests the change reaches: `python -m pytest $(python tools/docmap.py tests-for --base main --paths)`; before committing, the default run (slow tests skipped); before merging, everything (`-m ''`). A test that is slow by nature gets `@pytest.mark.slow` in the same commit.
+- [python-graph] A new test or tool carries one header line naming what it serves, `# Serves: D36` or `# Serves: docs/plans/x.md#section` (grammar: `references/testing.md`, section 7); `python tools/docmap.py tests-triage` lists those whose target is retired.
 - [compute] Limits: stay within `memory_budget` (AGENTS.local.md); ask before <heavy work>; heavy jobs run on <where; access details under `compute` in AGENTS.local.md>.
 
 ## Boundaries

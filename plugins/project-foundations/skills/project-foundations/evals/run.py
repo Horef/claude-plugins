@@ -3400,6 +3400,83 @@ def o90_tests_retire_with_their_subject_and_get_triaged():
     expect("## Tests" in other.split("Consolidation review", 1)[1], "O90: the consolidation review template has a Tests table")
 
 
+TRIAGE_FILES = {
+    "docs/DECISIONS.md": ("# Decision log\nDecisions.\n\n## D1. Use stdlib (2026-10-30; status: accepted)\n- **Decision:** stdlib only.\n\n"
+                          "## D2. Old format (2026-10-30; status: superseded by D5)\n- **Decision:** csv.\n\n"
+                          "## D3. Diagnostic X (2026-10-30; status: historical)\n- **Decision:** a one-off diagnostic.\n\n"
+                          "## D5. New format (2026-11-02; status: accepted)\n- **Decision:** jsonl.\n"),
+    "docs/plans/p.md": ("Status: current (verified 2026-12-01)\n\n# Plan\n\n## Open section\nStatus: current\nWork in progress.\n\n"
+                        "## Closed section\nStatus: closed (2026-11-20)\nDone.\n"),
+    "docs/plans/old.md": "Status: historical\n\n# Old plan\n\n## Part\nGone.\n",
+    "demo/tool_x.py": '"""A tool."""\n',
+    "tests/test_live.py": "# Serves: D1\n\n\ndef test_live():\n    assert 1\n",
+    "tests/test_superseded.py": "# Serves: D2\n\n\ndef test_old_format():\n    assert 1\n",
+    "tests/test_historical.py": "# Serves: D3\n\n\ndef test_diag():\n    assert 1\n",
+    "tests/test_closed_section.py": "# Serves: docs/plans/p.md#closed-section\n\n\ndef test_closed():\n    assert 1\n",
+    "tests/test_open_section.py": "# Serves: docs/plans/p.md#open-section\n\n\ndef test_open():\n    assert 1\n",
+    "tests/test_old_doc.py": "# Serves: docs/plans/old.md\n\n\ndef test_old_doc():\n    assert 1\n",
+    "tests/test_missing_id.py": "# Serves: D99\n\n\ndef test_gone():\n    assert 1\n",
+    "tests/test_missing_file.py": "# Serves: docs/plans/nothing.md#x\n\n\ndef test_gone_file():\n    assert 1\n",
+    "tests/test_missing_section.py": "# Serves: docs/plans/p.md#no-such-section\n\n\ndef test_gone_section():\n    assert 1\n",
+    "tests/test_free_text.py": "# Serves: the old thing\n\n\ndef test_text():\n    assert 1\n",
+    "tests/test_bare_one.py": "def test_bare_one():\n    assert 1\n",
+    "tests/test_bare_two.py": "def test_bare_two():\n    assert 1\n",
+}
+
+
+def triage_lines(p: subprocess.CompletedProcess, kind: str) -> str:
+    """The lines of one group of the `tests-triage` output (the block under the line that says `kind`), joined"""
+    out, grab = [], False
+    for ln in p.stdout.splitlines():
+        if ln and not ln.startswith(" "):
+            grab = kind in ln
+        elif grab:
+            out.append(ln)
+    return "\n".join(out)
+
+
+@case("python-graph", "6.10.0")
+def o92_tests_triage_lists_tests_whose_serves_target_is_retired():
+    """O92 (owner, 2026-12-20): a `Serves:` line in a test names what it guards; `tests-triage` lists the tests whose target is a
+    superseded or historical decision, a closed plan section, a historical doc, or is missing; tests with no line are only counted"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, TRIAGE_FILES)
+        p = docmap(root, "tests-triage")
+        retired, missing, unread = (triage_lines(p, k) for k in ("subject retired", "does not exist", "not understood"))
+        expect(p.returncode == 0, "tests-triage is info only: exit 0 with findings", p)
+        expect("test_superseded.py" in retired and "superseded by D5" in retired, "a test serving a superseded decision is listed, with its replacement", p)
+        expect("test_historical.py" in retired and "historical" in retired, "a test serving a historical decision is listed", p)
+        expect("test_closed_section.py" in retired and "#closed-section" in retired, "a test serving a closed plan section is listed", p)
+        expect("test_old_doc.py" in retired, "a test serving a doc whose Status is historical is listed", p)
+        expect("test_live.py" not in p.stdout and "test_open_section.py" not in p.stdout, "tests serving an accepted decision or an open section are not listed", p)
+        expect(all(k in missing for k in ("test_missing_id.py", "test_missing_file.py", "test_missing_section.py")),
+               "a target that no longer exists (id, file, section) is listed as missing", p)
+        expect("test_free_text.py" in unread, "a Serves line that is neither an id nor a path is listed, not ignored", p)
+        expect("2 without" in p.stdout and "test_bare_one.py" not in p.stdout and "test_bare_two.py" not in p.stdout,
+               "tests with no Serves line are counted (2), never listed as findings", p)
+
+
+@case("python-graph", "6.10.0")
+def o92_tests_triage_reads_the_grammar_and_stays_quiet_when_all_is_live():
+    """O92: one grammar (`Serves: target[, target]` after a comment marker in the first lines of a test or tool); a tool counts too;
+    a project whose targets are all live gets a plain all-clear and exit 0"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {k: v for k, v in TRIAGE_FILES.items() if not k.startswith("tests/test_") or k in ("tests/test_live.py", "tests/test_open_section.py")}
+                | {"demo/tool_y.py": '"""A tool."""\n# Serves: D1, docs/plans/p.md#open-section\n',
+                   "tests/test_two.py": "def test_two():\n    assert 1\n"})
+        p = docmap(root, "tests-triage")
+        expect(p.returncode == 0 and "no file names a retired or missing subject" in p.stdout, "all targets live: the all-clear line", p)
+        expect("3 test file(s): 2 with a Serves line, 1 without" in p.stdout and "1 other file(s)" in p.stdout, "counts: tests with, tests without, tools with a line", p)
+        (root / "demo/tool_y.py").write_text('"""A tool."""\n# Serves: D2, D1\n', encoding="utf-8")
+        p = docmap(root, "tests-triage")
+        expect("tool_y.py" in p.stdout and "superseded by D5" in p.stdout and "Serves: D1" not in p.stdout,
+               "a tool is read like a test, and each of several targets is judged on its own", p)
+        p = docmap(root, "tests-triage", "extra")
+        expect(p.returncode != 0 and "usage" in (p.stdout + p.stderr), "arguments are refused loudly, not ignored", p)
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 
