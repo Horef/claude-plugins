@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Scripted evals for the prompt-cache warmer (O52): `helpers.py cache` measures each provider's cache life from its own
 records, `helpers.py warm` keeps an idle helper warm only when that pays, and `helpers.py kill` stops the warmer.
+Cases 9-15 (O53): prices read from the records (Copilot usage records, a fitted Codex window share), the config overriding.
 
 Provider records are fake (Codex rollouts and Kiro sessions written into a temp HOME / CODEX_HOME); `warm` runs in-process
 with a fake clock and fake hc calls, and once as a real process that `kill` stops (a fake `hc` on PATH). No real terminal,
@@ -255,6 +256,144 @@ try:
     code, lines, err = run_warm(f, 30)
     check(code == 1 and not f.pings and "m-few" in err and "no measured cache life" in err,
           f"a model whose records decide nothing is not warmed, even when another model's is known: {err.strip()[:120]}")
+
+    # ------------------------------------------------ prices from the providers' own records (O53)
+    # 9. no config prices and no Copilot record stating the model's prices: refuses loudly, naming the override.
+    write_config({})
+    code, lines, err = run_warm(Fake(NOW - 60, template="copilot-standard", cwd=tmp / "wt-c1"), 6)
+    check(code == 1 and "m-short" in err and "no usage record states prices" in err and "providers.copilot.warm" in err,
+          f"a model missing from the Copilot price records refuses loudly: exit {code}, {err.strip()[:160]}")
+    # 10. Copilot's prices from its newest usage record (an older one states other prices), used in the decision, with
+    # the cold re-read at the cache-write price: 20 pings at 0.05 cost 1.0 context, the saving is 1.25 - 0.05 = 1.2
+    # contexts (at the plain input price it would be 0.95, and no ping would pay).
+    def copilot_priced(sid, t, cached_per_m):
+        d = Path(os.environ["COPILOT_HOME"]) / "session-state" / sid
+        d.mkdir(parents=True, exist_ok=True)
+        per_m = {"input": 400e9, "cache_read": cached_per_m, "cache_write": 500e9, "output": 2000e9}
+        counts = {"input": 1000, "cache_read": 0, "cache_write": 0, "output": 10}
+        details = [{"batchSize": 1000000, "costPerBatch": per_m[k], "tokenCount": counts[k], "tokenType": k, "model": "m-short"}
+                   for k in per_m]
+        total = sum(counts[k] * per_m[k] / 1e6 for k in per_m)
+        (d / "events.jsonl").write_text(json.dumps({"type": "session.usage_record", "timestamp": iso(t), "data": {"usage": {
+            "inputTokens": 1000, "cacheReadTokens": 0, "outputTokens": 10, "duration": 1000, "model": "m-short",
+            "accounting": {"sourceSessionId": sid}, "copilotUsage": {"tokenDetails": details, "totalNanoAiu": total}}}}) + "\n")
+        return d / "events.jsonl"
+    copilot_priced("priced-old", NOW - 3 * 86400, 200e9)
+    newest = copilot_priced("priced-new", NOW - 86400, 20e9)
+    code, lines, err = run_warm(Fake(NOW - 60, template="copilot-standard", cwd=tmp / "wt-c1"), 4 + 4 * 20)
+    ping = next((l for l in lines if l.get("event") == "ping"), {})
+    pr = ping.get("prices", {})
+    check(ping and pr.get("from") == "records" and str(newest) in pr.get("source", "") and pr.get("cached_input") == 0.05
+          and pr.get("cache_write") == 1.25 and pr.get("request") == 0 and lines[0].get("prices", {}).get("from") == "records",
+          f"Copilot prices come from its newest usage record and are logged per decision: {pr or lines[-1:] or err}")
+    check(ping.get("pings_left") == 20 and ping.get("cost") == 52700 and ping.get("saving") == round(52700 * 1.2, 1),
+          f"the cold re-read is priced at cache_write (1.25), so 20 pings at 0.05 pay: cost {ping.get('cost')}, "
+          f"saving {ping.get('saving')}")
+    # 11. a config price overrides the records, and the log says so: at 0.1 and a cache write of 1, 20 pings do not pay.
+    write_config({"providers": {"copilot": {"warm": PRICES}}})
+    code, lines, err = run_warm(Fake(NOW - 60, template="copilot-standard", cwd=tmp / "wt-c1"), 4 + 4 * 20)
+    last = lines[-1] if lines else {}
+    check(code == 0 and "cost more" in last.get("why", "") and last.get("prices", {}).get("from") == "config"
+          and "overrides the records" in last.get("prices", {}).get("note", ""),
+          f"a config price overrides the records, and the log says so: {last or err}")
+
+    # Codex: window share per token type, fitted from whole-percent ticks. Each rollout below is one 300-min window
+    # instance: calls 5 min apart whose context grows (each re-reads the last one from cache), and the used_percent the
+    # records would show, the floor of an offset plus 40 %/Mtok uncached, 2.4 cached, 300 output (cached/uncached 0.06).
+    import random
+    W = {"uncached": 40e-6, "cached": 2.4e-6, "output": 300e-6}
+
+    def codex_windows(home, n, seed):
+        rng = random.Random(seed)
+        d = home / "sessions" / "2026" / "12" / "02"
+        d.mkdir(parents=True, exist_ok=True)
+        for g in range(n):
+            t0, resets = NOW - 20 * 86400 + g * 43200, NOW - 20 * 86400 + g * 43200 + 300 * 60 + rng.randint(-3, 3)
+            lines = [{"timestamp": iso(t0), "type": "session_meta", "payload": {"id": f"w{g}", "timestamp": iso(t0), "cwd": "/w"}},
+                     {"timestamp": iso(t0), "type": "turn_context", "payload": {"model": "gpt-x"}}]
+            used, ctx, total = rng.uniform(0, 5), 0, 0
+            for i in range(20):
+                unc, out = rng.randint(2000, 20000), rng.randint(50, 3000)
+                used += W["uncached"] * unc + W["cached"] * ctx + W["output"] * out
+                total += unc + ctx + out
+                lines.append({"timestamp": iso(t0 + 300 * (i + 1)), "type": "event_msg", "payload": {"type": "token_count", "info": {
+                    "total_token_usage": {"total_tokens": total},
+                    "last_token_usage": {"input_tokens": unc + ctx, "cached_input_tokens": ctx, "cache_write_input_tokens": 0,
+                                         "output_tokens": out}},
+                    "rate_limits": {"primary": {"used_percent": float(int(used)), "window_minutes": 300, "resets_at": resets}}}})
+                ctx += unc
+            (d / f"rollout-w{g}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+
+    def codex_model_session(home, name, cwd, start, calls):
+        d = home / "sessions" / "2026" / "12" / "03"
+        d.mkdir(parents=True, exist_ok=True)
+        lines = [{"timestamp": iso(start), "type": "session_meta", "payload": {"id": name, "timestamp": iso(start), "cwd": str(cwd)}},
+                 {"timestamp": iso(start), "type": "turn_context", "payload": {"model": "gpt-x"}}]
+        total = 0
+        for t, inp, cached, out in calls:
+            total += inp + out
+            lines.append({"timestamp": iso(t), "type": "event_msg", "payload": {"type": "token_count", "info": {
+                "total_token_usage": {"total_tokens": total},
+                "last_token_usage": {"input_tokens": inp, "cached_input_tokens": cached, "output_tokens": out}}}})
+        (d / f"rollout-{name}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+
+    def codex_home(name, windows):
+        """A Codex home whose cache stays warm at every gap up to 40 min (no cold point), with `windows` fitted windows
+        and the live helper's session (model gpt-x, context 52,700) in tmp/wt-<name>."""
+        home = tmp / name
+        codex_windows(home, windows, seed=len(name))
+        for k2, (gap, _) in enumerate(PLAN * 6):
+            t0 = past + k2 * 7200
+            codex_model_session(home, f"m{k2}", tmp / "old", t0, [(t0, 1000, 0, 50), (t0 + 6, 500000, 0, 500),
+                                                                 (t0 + 6 + gap * 60, 501000, 500000, 500)])
+        (tmp / f"wt-{name}").mkdir()
+        codex_model_session(home, "live", tmp / f"wt-{name}", created + 30,
+                            [(created + 40, 40000, 0, 300), (created + 100, 52000, 40000, 700)])
+        return home
+
+    saved_codex = os.environ["CODEX_HOME"]
+    try:
+        write_config({})
+        os.environ["CODEX_HOME"] = str(codex_home("cx-fit", 12))
+        # 12. the weights fitted from the ticks: the cached/uncached ratio's interval holds the true 0.06 and is narrow.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            helpers.main(["cache", "codex", "--json"])
+        got = json.loads(out.getvalue())["codex"]
+        pg = got.get("prices", {}).get("gpt-x", {})
+        lo, hi = pg.get("cached_input_range", [None, None])
+        check(pg.get("from") == "records" and lo is not None and lo <= 0.06 <= hi < 0.1 and pg.get("cache_write") == 1,
+              f"Codex's cached/uncached price is fitted from whole-percent ticks: {pg.get('cached_input')} in [{lo}, {hi}], "
+              f"cache write {pg.get('cache_write')}")
+        # 13. no cold point: the keep-alive lands inside the longest gap band the records decide warm (32-64 min).
+        check(got.get("life_min") is None and got.get("horizon_min") == 32 and got.get("warm_to_min") == 64,
+              f"no cold point: keep-alive at the lower edge of the longest warm pool: {got.get('horizon_min')}-{got.get('warm_to_min')} min")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            helpers.main(["cache", "codex"])
+        check("no cold point; keep-alive within 64 min, the longest measured-warm gap" in out.getvalue()
+              and "prices per uncached input token" in out.getvalue(),
+              f"cache says so, with the prices: {out.getvalue().strip().splitlines()[1][:120]}")
+        f = Fake(NOW - 60, cwd=tmp / "wt-cx-fit")
+        code, lines, err = run_warm(f, 96)
+        idle = [round((p - s0) / 60, 1) for p, s0 in zip(f.pings, [NOW - 60] + [p + 20 for p in f.pings])]  # a ping restarts it
+        check(code == 0 and idle and all(32 <= i < 64 for i in idle) and lines[0].get("life_min") is None
+              and lines[0].get("warm_to_min") == 64 and lines[0].get("prices", {}).get("from") == "records",
+              f"a Codex helper with no cold point is kept alive inside its longest warm band: pings at {idle} min idle, "
+              f"exit {code}, {lines[-1].get('why') if lines else err}")
+        # 14. ... and not when the pings to --until cost more than the one cold re-read.
+        f = Fake(NOW - 60, cwd=tmp / "wt-cx-fit")
+        code, lines, err = run_warm(f, 32 * 25)
+        check(code == 0 and not f.pings and "cost more" in (lines[-1].get("why", "") if lines else ""),
+              f"no keep-alive when its pings cost more: {lines[-1] if lines else err}")
+        # 15. too few windows to fit: "not decided", with the sample counts; refuses and names the override.
+        os.environ["CODEX_HOME"] = str(codex_home("cx-few", 3))
+        f = Fake(NOW - 60, cwd=tmp / "wt-cx-few")
+        code, lines, err = run_warm(f, 96)
+        check(code == 1 and not f.pings and "not decided" in err and "3 windows" in err and "providers.codex.warm" in err,
+              f"too few ticks: not decided, refuses, names the override: exit {code}, {err.strip()[:220]}")
+    finally:
+        os.environ["CODEX_HOME"] = saved_codex
 finally:
     helpers._clock, helpers._sleep, helpers.hc_record, helpers.hc_ping = real
 

@@ -35,6 +35,7 @@
       "unit": "AIC",
       "usage_screen": {"pattern": "Session:\\s*([\\d.]+)\\s*AIC used|AI Credits\\s+([\\d.]+)", "unit": "AIC"},
       "cache_source": "copilot-events",
+      "price_source": "copilot-usage-details",
       "headless": "copilot --prompt={prompt} --model {model} --reasoning-effort {effort} --no-ask-user --allow-tool=read --allow-tool=write '--allow-tool=shell(cat)' '--allow-tool=shell(head)' '--allow-tool=shell(tail)' '--allow-tool=shell(wc)' '--allow-tool=shell(ls)' '--allow-tool=shell(pwd)' '--allow-tool=shell(grep)' '--allow-tool=shell(rg)' '--allow-tool=shell(sort)' '--allow-tool=shell(uniq)' '--allow-tool=shell(cut)' '--allow-tool=shell(diff)' '--allow-tool=shell(stat)' '--allow-tool=shell(du)' '--allow-tool=shell(file)' '--allow-tool=shell(jq)' '--allow-tool=shell(echo)' '--allow-tool=shell(date)' '--allow-tool=shell(which)' '--allow-tool=shell(git log)' '--allow-tool=shell(git diff)' '--allow-tool=shell(git show)' '--allow-tool=shell(git status)' '--allow-tool=shell(git grep)' '--allow-tool=shell(git blame)' '--allow-tool=shell(git ls-files)' '--allow-tool=shell(git rev-parse)'",
       "models_source": "copilot-acp",
       "tiers": {
@@ -66,6 +67,7 @@
       "unit": "% of 7d",
       "quota_source": "codex",
       "cache_source": "codex-rollouts",
+      "price_source": "codex-window-share",
       "headless": "codex exec --model {model} -c model_reasoning_effort={effort} --sandbox workspace-write --skip-git-repo-check {prompt}",
       "models_source": "codex-models",
       "tiers": {
@@ -119,7 +121,7 @@
   "warming": {
     "confidence": 0.9,
     "lookback_days": 30,
-    "note": "Cache-life measurement (helpers.py cache, warm; O52): a gap band is called warm or cold only when an exact binomial test against 1/2 decides it at this confidence; records older than lookback_days are left out (the 30 days the lead measured Codex over on 2026-12-18). Prices for warm are per provider in providers.<p>.warm (cached_input_ratio, request_charge, input_price_per_mtok when request_charge is not 0, source) and have no defaults: set them in your helpers.json."
+    "note": "Cache-life measurement (helpers.py cache, warm; O52): a gap band is called warm or cold only when an exact binomial test against 1/2 decides it at this confidence; records older than lookback_days are left out (the 30 days the lead measured Codex over on 2026-12-18). The same confidence decides prices fitted from the records (Codex's window share per token type; prices.py, O53). Prices are read from each provider's records (price_source) at every warm decision; providers.<p>.warm in your helpers.json (cached_input_ratio, cache_write_ratio, request_charge, input_price_per_mtok when request_charge is not 0, source) overrides them, all or none. No price is a default."
   },
   "custom": []
 }

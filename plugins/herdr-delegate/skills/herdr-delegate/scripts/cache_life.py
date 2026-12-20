@@ -11,7 +11,9 @@ bands are pooled from the shortest up until each pool is decided warm or cold by
 confidence the config states. The cache life is the lower edge of the first pool decided cold: the gap beyond which a call
 is more likely cold than warm. The keep-alive horizon is the lower edge of the last pool decided warm below it: up to there
 and through that whole pool calls were mostly warm, so a ping at that idle time lands while the cache is still alive
-(at most twice as often as strictly needed, the price of the band resolution).
+(at most twice as often as strictly needed, the price of the band resolution). With no pool decided cold there is no cache
+life, but the same rule still gives a keep-alive time inside the longest pool decided warm (`warm_to_min` its upper edge,
+the longest idle gap the records show warm): beyond that nothing is known, and no life is invented.
 
 "Large" is taken from the data: the median input of the provider's own calls in the window.
 """
@@ -36,25 +38,29 @@ def home():
 # ---------------------------------------------------------------- readers (the domain specifics, one per provider)
 
 def codex_reader(since):
-    """~/.codex/sessions/**/rollout-*.jsonl (or $CODEX_HOME/sessions): session_meta {cwd, timestamp}; event_msg token_count
-    events with info.last_token_usage {input_tokens, cached_input_tokens, output_tokens} and a timestamp (the call's end).
-    A token_count whose total_token_usage repeats the previous one is the same call reported again and is skipped."""
+    """~/.codex/sessions/**/rollout-*.jsonl (or $CODEX_HOME/sessions): session_meta {cwd, timestamp}; turn_context {model}
+    (the model of the calls after it; each model is its own stream); event_msg token_count events with
+    info.last_token_usage {input_tokens, cached_input_tokens, output_tokens} and a timestamp (the call's end). A
+    token_count whose total_token_usage repeats the previous one is the same call reported again and is skipped."""
     root = Path(os.environ.get("CODEX_HOME") or home() / ".codex") / "sessions"
     looked = [f"{root}/**/rollout-*.jsonl: token_count events (info.last_token_usage.input_tokens, cached_input_tokens)"]
     sessions = []
     for path in sorted(root.glob("**/rollout-*.jsonl")):
         if path.stat().st_mtime < since:
             continue
-        meta, calls, last_total = {}, [], None
+        meta, calls, last_total, model = {}, [], None, None
         with open(path, errors="replace") as fh:
             for line in fh:
-                if '"session_meta"' not in line and '"token_count"' not in line:
+                if '"session_meta"' not in line and '"token_count"' not in line and '"turn_context"' not in line:
                     continue
                 try:
                     e = json.loads(line)
                 except ValueError:
                     continue
                 p = e.get("payload") or {}
+                if e.get("type") == "turn_context":
+                    model = p.get("model") or model
+                    continue
                 if e.get("type") == "session_meta":
                     meta = {"cwd": p.get("cwd"), "started": _ts(p["timestamp"]) if p.get("timestamp") else None, "id": p.get("id")}
                     continue
@@ -68,7 +74,7 @@ def codex_reader(since):
                 u = info["last_token_usage"]
                 t = _ts(e["timestamp"])
                 calls.append({"t": t, "start": t, "input": u.get("input_tokens") or 0, "cached": u.get("cached_input_tokens") or 0,
-                              "output": u.get("output_tokens") or 0, "model": None, "stream": "main"})
+                              "output": u.get("output_tokens") or 0, "model": model, "stream": model or "main"})
         if calls:
             sessions.append({"id": meta.get("id") or path.stem, "path": str(path), "cwd": meta.get("cwd"),
                              "started": meta.get("started") or calls[0]["t"], "pids": set(), "calls": calls})
@@ -255,21 +261,22 @@ def analyse(sessions, confidence):
     if cur:
         cur["verdict"] = None
         pools.append(cur)
-    life = horizon = None
+    life = horizon = warm_to = None
     for p in pools:
         if p["verdict"] == "cold":
             life = p["lo"]
             break
         if p["verdict"] == "warm":
-            horizon = p["lo"]
+            horizon, warm_to = p["lo"], p["hi"]
     result = {"samples": len(got), "large_input": large, "confidence": confidence, "min_samples": min_samples(confidence),
               "bands": [b for b in bands if b["n"]], "pools": pools, "life_min": life,
-              "horizon_min": horizon if life is not None else None}
+              "horizon_min": horizon, "warm_to_min": warm_to if life is None else None}
     if life is None:
-        warm_to = max((p["hi"] for p in pools if p["verdict"] == "warm" and p["hi"]), default=None)
         result["why"] = ("too few samples to decide" if not any(p["verdict"] for p in pools) else
                          f"no gap band is decided cold: calls stayed mostly warm up to {warm_to} min idle, and the longer "
                          "gaps are too few to decide" if warm_to else "no gap band is decided cold")
+        if not horizon:
+            result["horizon_min"] = None
     elif not horizon:
         result["why"] = "no gap band before the cache life is decided warm, so there is no safe idle time to ping at"
     if life is not None and any(p["verdict"] == "warm" and p["lo"] > life for p in pools):
@@ -304,7 +311,7 @@ def measure(prov, confidence, lookback_days, now=None, model=None):
         for name in models:
             sub = [dict(s, calls=[c for c in s["calls"] if c["model"] == name]) for s in sessions]
             a = analyse([s for s in sub if s["calls"]], confidence)
-            out["by_model"][name] = {k: a.get(k) for k in ("samples", "life_min", "horizon_min", "why")}
+            out["by_model"][name] = {k: a.get(k) for k in ("samples", "life_min", "horizon_min", "warm_to_min", "why")}
     return out
 
 

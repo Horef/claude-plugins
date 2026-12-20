@@ -2,6 +2,14 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-20 - herdr-delegate 0.23.0: warm prices from the providers' records
+
+Owner (through the lead): read warm prices from the providers' own records, config only as an override; a Codex warmer for helpers waiting on multi-hour jobs although no cold point is measured (O53).
+- herdr-delegate 0.23.0 (O53; helper t2, Copilot Opus 5.5): new `scripts/prices.py`. Copilot: the newest `session.usage_record` naming the model gives its prices (`copilotUsage.tokenDetails`); `totalNanoAiu` equals the token charges in all 12,363 records, so no per-request part. Codex: a fixed-effects least-squares fit of the whole-percent ticks of each rate-limit window (one offset per window instance, cluster-robust errors, t with instances - 1 df, Fieller interval for cached/uncached); the 7-day window has too few instances to fit. The cold re-read is priced at cache_write (Copilot 1.25 of input; Codex records none, 1). With no cold point, the keep-alive lies inside the longest band decided warm and `warm` never idles past it (for every provider; warm case 8b moved to its new meaning in its own commit first). Codex's model is read from `turn_context`, so its cache life is measured per model. `cache` shows prices and their source; a config override needs all four figures, now including `cache_write_ratio`.
+- On this Mac (30 days): Copilot opus-5.5, sonnet-5.5 and gpt-6.2-sol cached 0.05 of input, write 1.25; Codex (761 ticks in 20 five-hour windows) gpt-6.3-astra cached 0.058 [0.047, 0.073], gpt-6.2-sol 0.023 [0.019, 0.027] at confidence 0.9; Codex gpt-6.3-astra keep-alive within 128 min (a ping at 32 min idle).
+Commands (through `torlio run --kind tests`): `loop.py eval herdr-delegate` exit 0 (warm_cases 0 failures with 7 new cases); `helpers.py cache` on the real records; genome checks in the commit.
+Not verified: `warm` against a live helper; Codex use on other machines adds percent without tokens here (absorbed by the window offsets only if steady).
+
 ## 2026-12-18 - model-router 0.52.0, session-handoff 0.1.2, session-status-line 0.19.0, herdr-delegate 0.22.0
 
 Owner: act on the router and status-line lessons; the model should hear unasked when a budget it used runs out (budgets this chat used, escalating); a hand-off lost the router plan (owner screenshot: the pane said "No plan yet" while the model started s7), carry it over, and /clear starts clean (to continue, hand off); a cache warmer for helpers, measured first (owner's choice after the lead's Codex numbers).
