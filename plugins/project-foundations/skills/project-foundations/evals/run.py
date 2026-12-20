@@ -2755,6 +2755,161 @@ def public_export_replaces_the_tree_from_the_ref_and_never_publishes():
 
 
 
+@case("git", "6.9.0")
+def o79_export_removes_the_public_table_from_an_exported_pyproject():
+    """O79: pyproject.toml is exported, and [tool.docmap.public] (people, leak_patterns) lived in it: the export dropped the table
+    and its leak check no longer flagged the configuration; a table it cannot drop cleanly stops the export"""
+    pyproject = ('[project]\nname = "demo"\nversion = "0.1.0"\n\n[tool.docmap.public]\ninclude = ["demo/**", "pyproject.toml"]\n'
+                 'people = ["Zoltan Quux"]\nleak_patterns = ["TODO-private"]\n\n[[tool.docmap.forbid]]\nsource = "demo.core"\nimports = ["json"]\nreason = "core stays pure"\n')
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, "", {"pyproject.toml": pyproject})
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect(p.returncode == 0 and "leaks: none found" in p.stdout and "tool.docmap.public" in p.stdout,
+               "O79: a dry run is clean (the config is not a leak) and says the table is removed from the export", p)
+        p = docmap(root, "check")
+        expect("would leak" not in p.stdout, "O79: check does not warn about the configuration in pyproject.toml", p)
+        public_repo(pub, {"keep.txt": b"k\n"})
+        p = docmap(root, "export", "--to", str(pub))
+        text = (pub / "pyproject.toml").read_text(encoding="utf-8") if (pub / "pyproject.toml").exists() else ""
+        expect(p.returncode == 0 and "Zoltan" not in text and "TODO-private" not in text and "tool.docmap.public" not in text,
+               f"O79: the exported pyproject.toml has no public table ({text!r})", p)
+        expect('name = "demo"' in text and "[[tool.docmap.forbid]]" in text and 'reason = "core stays pure"' in text,
+               "O79: the rest of pyproject.toml, tables after the public one included, is exported unchanged", p)
+        (root / "pyproject.toml").write_text(pyproject.replace("[tool.docmap.public]\n", "[tool.docmap]\npublic.include = [\"demo/**\", \"pyproject.toml\"]\n"), encoding="utf-8")
+        sh(root, "git", "commit", "-qam", "dotted")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect(p.returncode == 1 and "pyproject.toml" in p.stdout + p.stderr and "docmap.toml" in p.stdout + p.stderr,
+               "O79: a public table that cannot be removed cleanly is an error that points to docmap.toml", p)
+
+
+@case("git", "6.9.0")
+def o80_private_doc_names_match_paths_and_links_not_bare_names():
+    """O80: a tool's own cache file named STATUS.md gave 6 findings; now the status file's configured path (docs/STATUS.md) and links that
+    resolve to it are findings, a bare name in code or prose is not"""
+    files = {"demo/cache.py": '"""Cache."""\nCACHE = "~/.cache/tool/STATUS.md"   # not the project status\nOTHER = "/var/tool/docs/STATUS.md"\n',
+             "docs/guide.md": "# Guide\n\nSee [the status](STATUS.md) and [the log](../docs/WORKLOG.md). The file STATUS.md in prose is fine.\n"}
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, '[public]\ninclude = ["demo/**", "docs/guide.md", "README.md"]\n', {**files, "README.md": "# Demo\n\nSee docs/STATUS.md and ./docs/DECISIONS.md.\n"})
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        out = p.stdout
+        expect("demo/cache.py:" not in out, "O80: a STATUS.md name in code strings (a cache path, an absolute path) is not a private doc", p)
+        expect("docs/guide.md:3: private doc: STATUS.md" in out and "docs/guide.md:3: private doc: ../docs/WORKLOG.md" in out,
+               "O80: a Markdown link that resolves to the status or worklog file is a finding, in the form the link was written", p)
+        expect("docs/guide.md:3: private doc: STATUS.md" in out and out.count("docs/guide.md:3: private doc") == 2,
+               "O80: the bare name in prose adds no finding", p)
+        expect("README.md:3: private doc: docs/STATUS.md" in out and "README.md:3: private doc: ./docs/DECISIONS.md" in out,
+               "O80: the configured path itself (also behind ./) is still a finding", p)
+
+
+@case("git", "6.9.0")
+def o81_dry_run_worktree_plans_the_working_tree():
+    """O81: every fix during the first dry runs needed a commit and a re-tag; --dry-run --worktree plans the working tree (tracked and
+    untracked files), and a real export still takes exactly one commit"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, PUBLIC_TOML)
+        (root / "demo/core.py").write_text('"""Core, edited."""\n\nTODO = "see docs/STATUS.md"\n', encoding="utf-8")
+        (root / "demo/new.py").write_text('"""New, untracked."""\n', encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect(p.returncode == 0 and "demo/new.py" not in p.stdout, "O81: a plain dry run plans the committed tree: no leak, no untracked file", p)
+        p = docmap(root, "export", "--to", str(pub), "--dry-run", "--worktree")
+        expect(p.returncode == 1 and "demo/core.py:3: private doc: docs/STATUS.md" in p.stdout and "  + demo/new.py" in p.stdout and "working tree" in p.stdout,
+               "O81: --worktree plans the working tree: the edited file's leak and the untracked file show", p)
+        (root / "demo/core.py").write_text('"""Core, fixed."""\n', encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run", "--worktree")
+        expect(p.returncode == 0 and "leaks: none found" in p.stdout and "nothing was written" in p.stdout and not pub.exists(),
+               "O81: after the fix in the working tree the plan is clean, with nothing committed and nothing written", p)
+        p = docmap(root, "export", "--to", str(pub), "--worktree")
+        expect(p.returncode == 1 and "--dry-run" in p.stdout + p.stderr and not pub.exists(), "O81: --worktree without --dry-run is refused (a release is one commit)", p)
+        p = docmap(root, "export", "--to", str(pub), "--dry-run", "--worktree", "--ref", "HEAD")
+        expect(p.returncode == 1 and "--ref" in p.stdout + p.stderr, "O81: --worktree and --ref together are refused", p)
+
+
+@case("lifecycle", "6.9.0")
+def o82_check_resolves_links_to_a_public_rename():
+    """O82: a doc written for the public layout links the rename target (docs/design_0.1.md); check failed it in the private repo,
+    while linking the private path fails the export"""
+    toml = ('[public]\ninclude = ["demo/**", "README.md"]\n'
+            'rename = {"docs/public/design.md" = "docs/design_0.1.md", "docs/public/index.md" = "docs/index.md"}\n')
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, toml, {
+            "README.md": f"# Demo\nStatus: current (verified {today.isoformat()})\n\nState: [STATUS](docs/STATUS.md). Design: [design](docs/design_0.1.md), [folder](docs/).\nGone: [x](docs/gone.md).\n",
+            "docs/public/design.md": "# Design\n\nThe design.\n",
+            "docs/public/index.md": "# Index\n\nSee [guide](guide.md) and [design](design_0.1.md); not [there](nothing.md).\n",
+            "docs/guide.md": "# Guide\n\nThe guide.\n"})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        broken = sorted(re.findall(r"^error: (\S+): broken link -> (\S+)", p.stdout, re.M))
+        expect(broken == [("README.md", "docs/gone.md"), ("docs/public/index.md", "nothing.md")],
+               f"O82: only the links that exist in neither layout are broken: a rename target resolves as its source, and a renamed page's links read from its public folder ({broken})", p)
+
+
+@case("git", "6.9.0")
+def o85_leak_check_flags_mentions_of_files_the_export_lacks():
+    """O85: a folder README under an exported folder pointed at docs/ARCHITECTURE.md and tools/docmap.py, which the public repo lacks,
+    and the leak check passed; it now flags a mention of a tracked file that is not in the export"""
+    files = {"demo/README.md": "# demo/\n\nThe demo package; design in docs/ARCHITECTURE.md and docs/notes/design.md, code in demo/core.py.\nNot a file: docs/nothing.md. Bare ARCHITECTURE.md.\n",
+             "docs/ARCHITECTURE.md": "# Architecture\n\nThe packages.\n", "docs/notes/design.md": "# Design\n\nNotes.\n"}
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, '[public]\ninclude = ["demo/**", "README.md", "docs/notes/**"]\n', files)
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        out = p.stdout
+        expect("demo/README.md:3: private path: docs/ARCHITECTURE.md" in out, "O85: a mention of a tracked file the export lacks is a finding", p)
+        expect(out.count("private path: ") == 1 and "leaks: 1 finding" in out,
+               "O85: exported files, files the repo does not have and bare names are not", p)
+        (root / "docmap.toml").write_text('[public]\ninclude = ["demo/**", "README.md", "docs/notes/**"]\nleak_allow = ["demo/README.md:docs/ARCHITECTURE.md"]\n', encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect(p.returncode == 0 and "private path" not in p.stdout, "O85: leak_allow accepts it", p)
+
+
+@case("git", "6.9.0")
+def o89_export_counts_and_removes_only_files_the_public_repo_keeps():
+    """O89: '20 removed' when one file was removed in git: 19 were git-ignored __pycache__ files left by the release's test run;
+    the summary and the removal skip what the public repository ignores"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, '[public]\ninclude = ["demo/**", "README.md"]\nrename = {"docs/public/gitignore.txt" = ".gitignore"}\n', {"docs/public/gitignore.txt": "__pycache__/\n"})
+        public_repo(pub, {"keep.txt": b"k\n"})
+        p = docmap(root, "export", "--to", str(pub))
+        expect(p.returncode == 0, "O89: the first export succeeds", p)
+        sh(pub, "git", "add", "-A")
+        sh(pub, "git", "commit", "-qm", "release")
+        (pub / "demo/__pycache__").mkdir()
+        (pub / "demo/__pycache__/core.cpython-312.pyc").write_bytes(b"\0pyc")
+        (pub / "stale.txt").write_text("old\n", encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect("1 removed" in p.stdout and "__pycache__" not in p.stdout and "  - stale.txt" in p.stdout,
+               "O89: the plan counts only the file the public repo would lose, not its ignored files", p)
+        p = docmap(root, "export", "--to", str(pub))
+        expect(p.returncode == 0 and "1 removed" in p.stdout and not (pub / "stale.txt").exists() and (pub / "demo/__pycache__/core.cpython-312.pyc").exists(),
+               "O89: a real export removes the stale file and leaves the ignored one alone", p)
+
+
+@case("lifecycle", "6.9.0")
+def o86_o88_guide_may_be_one_markdown_file_and_the_readme_can_be_the_guide():
+    """O86, O88: guide_dir took only a folder with its README, so a project whose manual is one file (docs/guide.md), or is its README,
+    could not switch the users checks on; guide_dir now names a folder or one Markdown file, and a configured one that is missing says so"""
+    stamp_today = today.isoformat()
+    guide = [f"# Manual", f"Status: current (verified {stamp_today})", "", "Real: `demo/core.py`. Gone: `demo/missing.py`.", "```bash", "python -m demo.nothing", "```"]
+    readme = f"# Demo\nStatus: current (verified {stamp_today})\n\nState: [STATUS](docs/STATUS.md).\n\nGone: `demo/gone.py`.\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"README.md": readme, "docs/guide.md": "\n".join(guide) + "\n", "docmap.toml": 'guide_dir = "docs/guide.md"\n'})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        ws = "\n".join(ln for ln in p.stdout.splitlines() if ln.startswith("warning:"))
+        expect("docs/guide.md:4: names `demo/missing.py`" in ws and "docs/guide.md:6: `python -m demo.nothing`" in ws and "README.md:6: names `demo/gone.py`" in ws,
+               "O88: a one-file guide and the README are checked for backticked paths and python -m modules", p)
+        expect("no README.md index" not in p.stdout and "does not link" not in ws, "O88: a one-file guide needs no index", p)
+        (root / "docmap.toml").write_text('guide_dir = "README.md"\n', encoding="utf-8")
+        p = docmap(root, "check")
+        ws = "\n".join(ln for ln in p.stdout.splitlines() if ln.startswith("warning:"))
+        expect("README.md:6: names `demo/gone.py`" in ws and "docs/guide.md" not in ws and "no README.md index" not in p.stdout,
+               "O86: guide_dir = README.md turns the checks on for a README that is the guide, with no docs/guide folder", p)
+        (root / "docmap.toml").write_text('guide_dir = "docs/manual"\n', encoding="utf-8")
+        p = docmap(root, "check")
+        expect("guide_dir" in p.stdout and "docs/manual" in p.stdout and "does not exist" in p.stdout,
+               "O86: a configured guide_dir that does not exist warns instead of switching the checks off silently", p)
+
+
 @case("core", "6.6.0")
 def o59_an_upgraded_package_keeps_its_readme():
     """O59: replacing tools/docmap/ on an upgrade (rm -rf, cp -r) left no purpose paragraph, so update wrote a TODO stub

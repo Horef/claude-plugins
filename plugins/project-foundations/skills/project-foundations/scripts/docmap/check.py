@@ -238,6 +238,9 @@ def cmd_check(args):
                 continue
             t = target.split("#")[0]
             if t and not exists_exact(ctx.ROOT / Path(f).parent / t):
+                from .public import public_layout_link
+                if public_layout_link(f, t):
+                    continue
                 errors.append(f"{f}: broken link -> {target}" + (" (letter case differs)" if (ctx.ROOT / Path(f).parent / t).exists() else ""))
     for ix in ctx.CFG["indexes"]:  # cited ids exist
         if "ids" not in ix or not (ctx.ROOT / ix["file"]).exists():
