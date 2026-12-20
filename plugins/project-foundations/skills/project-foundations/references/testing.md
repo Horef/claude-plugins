@@ -1,9 +1,11 @@
 # Testing: fast by default, state checked where bugs hide
 
-Status: current (2026-12-08). Read it when you set up or upgrade a project's tests (Retrofit step 8a, Upgrade step 6c), when the test run gets slow, when you write or change a training loop or another stateful step, or when a result surprises you.
+Status: current (2026-12-20). Read it when you set up or upgrade a project's tests (Retrofit step 8a, Upgrade step 6c), when the test run gets slow, when you write or change a training loop or another stateful step, when two components must compute the same thing (section 6), or when a result surprises you.
 
 ## 1. Two tiers, measured
 A suite everyone runs on every change must stay fast; once a run takes minutes, people and agents start skipping it.
+
+**Offer, do not impose, when the default run is a gate for others.** If the default run is the project's release gate (no CI runs the full suite) or is documented to outside contributors as the run to do (CONTRIBUTING, a public guide), skipping a tier by default changes what that gate checks. Then measure and propose the tiers to the owner with the times, and change the default only on their answer (record it in STATUS's Waiting for the owner until then); a slow tier can still be marked without skipping it by default.
 
 1. **Measure.** `python -m pytest -q --durations=30` (other runners: their timing flag). Note the total and the slowest tests in the WORKLOG entry.
 2. **Mark the slow tier.** Tests that run a simulator, a training run, a real CLI or a network call, or that take over ~2 s each, get `@pytest.mark.slow` (a whole file: `pytestmark = pytest.mark.slow`). Register the marker and skip it by default:
@@ -91,7 +93,7 @@ A suite that passes on the dev machine and fails in CI usually differs in what i
        _sys.meta_path.insert(0, _BlockImports())
        _ilu.find_spec = _find_spec
    ```
-   Do not block by setting `sys.modules[name] = None`: libraries that probe `sys.modules.get(name)` (scipy does, for torch) then break in ways CI never shows. A test that needs a blocked package must skip itself (`pytest.importorskip`), which this run proves.
+   Do not block by setting `sys.modules[name] = None`: libraries that probe `sys.modules.get(name)` (scipy does, for torch) then break in ways CI never shows. A test that needs a blocked package must skip itself (`pytest.importorskip`), which this run proves. Call it at the top of the test module, before any import that pulls the package in (a repo module that imports torch counts): a module whose earlier import fails errors at collection instead of skipping.
 2. **Name the conditions in AGENTS.md** (the pre-push line of `templates/agents.md`): the packages and variables the runner lacks, so every agent runs the same command before pushing code.
 3. **Guard platform-bound expectations.** Bit-for-bit golden files and chaotic scripted runs (where tiny floating-point differences grow) are compared only on the platform that recorded them (`skipif(platform.machine() != ...)`); elsewhere they check tolerances or shape, never skip silently with no other check.
 4. **One CI run per burst of pushes:** in the workflow, `concurrency: {group: tests-${{ github.ref }}, cancel-in-progress: true}`.
@@ -99,3 +101,16 @@ A suite that passes on the dev machine and fails in CI usually differs in what i
 The run is right when it reproduces CI's failure count exactly; after that, a green local run predicts a green CI run.
 
 When the differences go beyond packages (config files under the home folder, tools on PATH, the platform), run the workflow's own steps in a Linux container instead: `docker run --rm -v "$PWD":/w -w /w python:3.12 sh -c '<the workflow run lines>'`. Do not imitate the runner by pointing HOME at an empty folder on macOS: the keychain lives there, so Chrome, `security` and other apps raise dialogs on the person's screen, one per launch, and the runs stall.
+
+## 6. Two components that compute the same thing
+A trainer and the judge that scores its runs, an engine and its reference simulator, a writer and its reader, a cache and the code that fills it: each pair must agree on what it computes, and they drift apart one change at a time. In one project a flag that changed the simulated trial's start state was added to the trainer only, had no decision, and sat in the recipe check's exclusion list; for nine days a 2-point gap looked like a simulator error. The safeguards, each written for any such pair:
+
+1. **One contract, written by both sides.** Each side writes the resolved values it actually used, read from the objects it built (not from its flags), into a record; a check compares the two records field by field before the result is used. Each field is `equal`, `differs by design` (with its D id and measured bound) or `runtime` (ignored, with the reason). A field missing on one side, or not classified, fails loudly, so new fields come from what the objects report, never from a hand-written list.
+2. **Exclusion lists are claims.** Every entry of a list of things left out of an identity, recipe or cache key carries a reason (`path`, `recorded elsewhere: <where>`, `same bytes`, `same batches`); a `same ...` reason names the test that shows it. An entry for which no such test can be written does change the result; the start-state flag would have been caught this way.
+3. **Options with an effect are decisions.** A new option or flag that can change a result gets its D entry in the commit that adds it, and joins the contract (1), not an exclusion list.
+4. **Paired agreement on every result.** When two implementations compute the same quantity, run both on the same items each time a result is produced: report the paired table and test the direction of the disagreements (an exact sign test), not only their number. A one-sided gap is a difference between the implementations, not noise; flag it at a bound set from the run's own repeat noise.
+5. **New key parts have legacy values.** When a key or verdict gains a part, records made before it are read at a declared legacy value; "missing" never means "matches", so old verdicts go stale instead of staying silently current.
+6. **Derived files name their sources.** An exported or derived file records the hashes of its inputs (and refuses a dirty checkout without a stated reason); a consumer that also reads those inputs compares the hashes. A constant used on both sides has one definition, or a test binds the copies.
+7. **A setting the consumer cannot honour raises.** A consumer that silently ignores a producer's setting is a fallback: it lists the settings it understands and fails on any other that is set.
+
+These belong in a project's `docs/CONTRACTS.md` (architecture module) once a pair exists: one section per pair naming its record, its check and its exclusion lists. The consolidation checkpoint (`references/consolidation.md`) re-reads the exclusion lists.
