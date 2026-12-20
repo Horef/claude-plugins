@@ -2,6 +2,9 @@
 
 Newest first. Entries are reconstructed from the conversation the mod was built in; dates are approximate. Later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.20.0 (2026-12-20)
+- One outside-budget reading for the whole Mac: Kiro, Copilot, Codex and agy are read by one chat at a time and shared by all chats of all accounts through ~/.config/session-status-line/quota-readings.json, claimed by a lock file with time and pid; Claude extra usage stays per account (O23) (O23)
+
 ## 0.19.0 (2026-12-18)
 - Unasked budget reminders to the model: this account's limits, and a helper's or another account's once this chat launched work there; /status-line nudge on|off (O22)
 

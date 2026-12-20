@@ -2,6 +2,14 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-20 - session-status-line 0.20.0
+
+Owner: one outside-budget reading for the whole Mac (O23: 962 `agy -p /usage` launches a day, 288 per account, because `$.store` is per Claude account).
+- session-status-line 0.20.0 (O23; brief t1 from the lead): Kiro, Copilot, Codex and agy are read by one chat at a time and shared by every chat of every account through `${XDG_CONFIG_HOME:-~/.config}/session-status-line/quota-readings.json` (`{version, at, items, errors}`, temp file + `mv`). A chat claims the read first with `quota-readings.lock` (`{version, at, pid, token}`, written whole and linked into place with `ln`, so two chats never both take it); the others poll (the readers' longest timeout / 30) for the result. A claim is stale after 1.5 times that timeout (agy's, now `CONFIG.quotas.readerTimeoutMs`) or when its pid is gone (`kill -0`), and is taken over. `force` goes through the same claim and joins a read under way. Claude extra usage stays per account (`$.store` `extraReading`). An unusable shared file is the miss `shared readings ...; this chat reads on its own this cadence`, and the chat reads for itself. Background reads no longer leave an unhandled rejection (`backgroundQuotas`).
+- Tests: `tests/shared.test.tsx` (10 cases; two accounts, held / stale / dead-pid claim, extra per account, force, unusable file, unwritable reading); all 10 fail on 0.19.0.
+Commands (through `torlio run --kind tests`): `claude plugin test plugins/session-status-line` 127 pass (117 before, none edited); `claude plugin validate` passes (the existing no-author warning); `loop.py eval session-status-line` exit 0.
+Not verified live: two real Claude Code processes racing for the claim; `ln` and `kill -0` on this Mac's shell through the mod sandbox (tests fake them); a takeover race between two chats that both find the same stale claim (rare; costs one extra read).
+
 ## 2026-12-18 - model-router 0.52.0, session-handoff 0.1.2, session-status-line 0.19.0, herdr-delegate 0.22.0
 
 Owner: act on the router and status-line lessons; the model should hear unasked when a budget it used runs out (budgets this chat used, escalating); a hand-off lost the router plan (owner screenshot: the pane said "No plan yet" while the model started s7), carry it over, and /clear starts clean (to continue, hand off); a cache warmer for helpers, measured first (owner's choice after the lead's Codex numbers).
