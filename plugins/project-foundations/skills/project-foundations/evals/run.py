@@ -524,6 +524,218 @@ def o68_decisions_name_who_decided_in_shared_repos():
         expect("Decided by" not in p.stdout, 'decided_by = "off" silences it', p)
 
 
+@case("git", "6.9.0")
+def o69_decided_by_finds_the_log_whatever_its_ids():
+    """O69: decided_by read only the index whose ids regex matched 'D1', so decision ids A<n>, M<n>, TS<n> left it silently off"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        decisions = ("# Decision log\nIntro.\n\n## A1. Old choice (2026-01-05; status: accepted)\n- **Decision:** x\n\n"
+                     "## A2. Named choice (2026-12-10; status: accepted)\n- **Decided by:** Dana (PM)\n- **Decision:** y\n\n"
+                     "## A3. Drop the tab (2026-12-12; status: accepted)\n- **Decision:** the user wants it gone\n")
+        toml = ("[[indexes]]\nfile = \"docs/DECISIONS.md\"\npattern = '^## (A\\d+)\\.\\s*(.+)$'\nids = '\\bA[1-9]\\d*\\b'\n")
+        fixture(root, {"docs/DECISIONS.md": decisions, "docmap.toml": toml})
+        sh(root, "git", "-c", "user.name=Bob", "-c", "user.email=b@b", "commit", "-q", "--allow-empty", "-m", "bob's work")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("2 decision entries have no Decided by line and 2 people commit here" in p.stdout,
+               "O69: with decision ids A<n> and two people in git log, the entries without Decided by are counted (A1, A3)", p)
+        (root / "docmap.toml").write_text('decided_by_index = "docs/ELSEWHERE.md"\n' + toml, encoding="utf-8")
+        p = docmap(root, "check")
+        expect("decided_by_index" in p.stdout and "docs/ELSEWHERE.md" in p.stdout and "docs/DECISIONS.md" in p.stdout,
+               "O69: a decided_by_index that names no configured index is reported with the files it could be, not ignored", p)
+
+
+@case("core", "6.9.0")
+def o70_two_runs_at_one_path_stay_two_rows():
+    """O70: two ledger records with one --path collapsed into one RUNS.md row, and check then said the second run was not in RUNS.md"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docmap.toml": '[runs]\nmanifests = "outputs/**/manifest.json"\ncolumns = {run = "run_id", commit = "commit", note = "note"}\n'
+                                      'results_provenance = "off"\n',
+                       "docs/RESULTS.md": "# Results\n\n## 1. Second run\n- Run: r2\n"})
+        p = docmap(root, "runs", "add", "r1", "--path", "/scratch/shared")
+        expect(p.returncode == 0 and "also the path of" not in p.stderr, "O70: the first record at a path adds quietly", p)
+        p = docmap(root, "runs", "add", "r2", "--path", "/scratch/shared")
+        expect(p.returncode == 0 and "also the path of r1" in p.stderr, "O70: a second record at the same path warns, naming the other run, and still adds", p)
+        docmap(root, "runs")
+        rows = (root / "docs/RUNS.md").read_text(encoding="utf-8")
+        expect("| r1 |" in rows and "| r2 |" in rows, "O70: both records are rows of the run index", p)
+        docmap(root, "runs")
+        expect((root / "docs/RUNS.md").read_text(encoding="utf-8") == rows, "O70: refreshing again changes nothing (carried-over rows of one path stay two)", p)
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("references run 'r2'" not in p.stdout, "O70: check finds r2 in RUNS.md", p)
+
+
+@case("core", "6.9.0")
+def o74_runs_add_checks_that_the_path_exists():
+    """O74: `runs add` recorded wrong cluster paths twice without a word; it now looks the path up (here, or over ssh under a path_hosts prefix)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "proj"
+        root.mkdir()
+        toml = '[runs]\ncolumns = {run = "run_id"}\n'
+        fixture(root, {"docmap.toml": toml})
+        (root / "outputs/r1").mkdir(parents=True)
+        p = docmap(root, "runs", "add", "r1", "--path", "outputs/r1")
+        expect(p.returncode == 0 and "warning" not in p.stderr, "O74: an existing path relative to the repository adds quietly", p)
+        p = docmap(root, "runs", "add", "r2", "--path", "outputs/r_typo")
+        expect(p.returncode == 0 and "outputs/r_typo does not exist in this repository" in p.stderr, "O74: a missing relative path warns, and the record is still written", p)
+        p = docmap(root, "runs", "add", "r3", "--path", "/cluster/home/me/r3")
+        expect("no [runs] path_hosts prefix covers it" in p.stderr or "path_hosts" in p.stderr, "O74: an absolute path that is not here and has no host says so instead of passing", p)
+        bindir = Path(tmp) / "bin"
+        bindir.mkdir()
+        log = Path(tmp) / "ssh.log"
+        (bindir / "ssh").write_text(f'#!/bin/sh\necho "$@" >> "{log}"\ncase "$*" in *missing*) exit 1;; *down*) echo "no route" >&2; exit 255;; esac\nexit 0\n', encoding="utf-8")
+        (bindir / "ssh").chmod(0o755)
+        env = {**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"]}
+        run = lambda *a: subprocess.run([*CMD, *a], cwd=root, capture_output=True, text=True, env=env)
+        (root / "docmap.toml").write_text(toml + 'path_hosts = [{prefix = "/cluster/home/me", host = "cluster", timeout = 7}]\n', encoding="utf-8")
+        p = run("runs", "add", "r4", "--path", "/cluster/home/me/r4")
+        logged = log.read_text(encoding="utf-8") if log.exists() else ""
+        expect(p.returncode == 0 and "warning" not in p.stderr and "ConnectTimeout=7" in logged and "BatchMode=yes" in logged and "cluster" in logged,
+               "O74: a path under a path_hosts prefix is looked up with one ssh test -e on that host (batch mode, the configured timeout)", p)
+        p = run("runs", "add", "r5", "--path", "/cluster/home/me/missing_r5")
+        expect(p.returncode == 0 and "does not exist on cluster" in p.stderr, "O74: a path missing on the host warns, and the record is still written", p)
+        p = run("runs", "add", "r6", "--path", "/cluster/home/me/down")
+        expect(p.returncode == 0 and "could not be checked on cluster" in p.stderr and "no route" in p.stderr, "O74: an unreachable host is reported as unchecked, not as a missing path", p)
+        (root / "docmap.toml").write_text(toml + 'path_hosts = [{prefix = "/cluster/home/me", host = "cluster"}]\n', encoding="utf-8")
+        p = run("runs", "add", "r7", "--path", "/cluster/home/me/r7")
+        expect(p.returncode != 0 and "timeout" in (p.stdout + p.stderr), "O74: a path_hosts entry without a timeout is an error (no default: it depends on the cluster)", p)
+
+
+@case("git", "6.9.0")
+def o71_merge_fix_never_stages_a_hand_written_conflict():
+    """O71: a hand-written conflict in a file with a docmap block was regenerated, then staged with its markers, so `git commit --no-edit` succeeded"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"demo/README.md": "# demo/\n\nThe demo package.\n"})
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-q", "-m", "base")
+        for branch, prose in (("b1", "Branch line."), ("main", "Main line.")):
+            if branch != "main":
+                sh(root, "git", "checkout", "-q", "-b", branch)
+            else:
+                sh(root, "git", "checkout", "-q", "main")
+            (root / f"demo/{branch}.py").write_text(f'"""From {branch}."""\n', encoding="utf-8")
+            (root / "demo/README.md").write_text(f"# demo/\n\nThe demo package. {prose}\n", encoding="utf-8")
+            docmap(root, "update")
+            sh(root, "git", "add", "-A")
+            sh(root, "git", "commit", "-q", "-m", branch)
+        sh(root, "git", "merge", "b1")
+        p = docmap(root, "merge-fix")
+        unmerged = sh(root, "git", "diff", "--name-only", "--diff-filter=U").stdout.splitlines()
+        expect("demo/README.md" in unmerged and "<<<<<<< " in (root / "demo/README.md").read_text(encoding="utf-8") and "demo/README.md" in p.stdout,
+               "O71: a hand-written conflict in a file with a docmap block stays unmerged and is named", p)
+        c = sh(root, "git", "commit", "--no-edit")
+        expect(c.returncode != 0, "O71: so the merge commit is refused until the person resolves it", c)
+        sh(root, "git", "add", "-A")   # what a careless `git add -A` would do
+        sh(root, "git", "commit", "-q", "--no-edit")
+        p = docmap(root, "check")
+        expect("demo/README.md: unresolved merge conflict" in p.stdout and p.returncode != 0, "O71: check fails on conflict markers that were committed", p)
+
+
+@case("core", "6.9.0")
+def o75_results_add_numbers_validates_and_appends():
+    """O75: RESULTS sections were assembled by line surgery on helper drafts; `results add` numbers a draft, checks its run ids and appends it"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docmap.toml": '[runs]\ncolumns = {run = "run_id"}\n',
+                       "docs/RESULTS.md": "# Results\n\nThe log.\n\n## 1. First (2026-11-01)\n- **Run:** `run_a` | **Commit:** `abc1234` | **Config:** `c.json` | **Date:** `2026-11-01`\n"
+                                          "- **Command:** `go`\n- **Output:** `out/a`\n\n## 4b. Fourth-b (2026-11-02)\n- Run: run_a\n"})
+        docmap(root, "runs", "add", "run_a", "--path", "/scratch/a")
+        docmap(root, "runs")
+        draft = root / "draft.md"
+        full = ("## N. Lower bound on the gap (2026-12-18)\n- **Run:** `run_a` | **Commit:** `abc1234` | **Config:** `c.json` | **Date:** `2026-12-18`\n"
+                "- **Command:** `go`\n- **Output:** `out/b`\n\nThe gap is 2 points.\n")
+        draft.write_text(full, encoding="utf-8")
+        before = (root / "docs/RESULTS.md").read_text(encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        after = (root / "docs/RESULTS.md").read_text(encoding="utf-8")
+        expect(p.returncode == 0 and after.startswith(before.rstrip("\n")) and "\n\n## 5. Lower bound on the gap (2026-12-18)\n" in after
+               and after.endswith("The gap is 2 points.\n") and "warning" not in p.stderr,
+               "O75: the draft's placeholder number becomes the next number (5 after 4b) and the entry is appended at the end", p)
+        draft.write_text(full.replace("`run_a` |", "`run_zz` |").replace("## N.", "## 9."), encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode != 0 and "run_zz" in (p.stdout + p.stderr) and (root / "docs/RESULTS.md").read_text(encoding="utf-8") == after,
+               "O75: a run id that is not in the run index stops it, naming the id, and nothing is written", p)
+        draft.write_text("## Thin entry\nJust prose.\n", encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode == 0 and "## 6. Thin entry" in (root / "docs/RESULTS.md").read_text(encoding="utf-8") and "provenance" in p.stderr,
+               "O75: a heading without a number is numbered too, and missing provenance fields are warned about", p)
+        draft.write_text("## 1. One\nx\n\n## 2. Two\ny\n", encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode != 0 and "more than one" in (p.stdout + p.stderr), "O75: a draft with two numbered entries is refused", p)
+
+
+@case("git", "6.9.0")
+def o73_worktrees_new_links_the_ignored_folders():
+    """O73: every helper worktree needed its git-ignored data folders and AGENTS.local.md linked by hand; `worktrees new` does it from worktree_links"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "proj"
+        root.mkdir()
+        fixture(root, {".gitignore": "data\nAGENTS.local.md\n", "docmap.toml": 'worktree_links = ["data", "AGENTS.local.md"]\n'})
+        (root / "data").mkdir()
+        (root / "data/big.bin").write_text("x", encoding="utf-8")
+        (root / "AGENTS.local.md").write_text("machine facts\n", encoding="utf-8")
+        p = docmap(root, "worktrees", "new", "helper")
+        wt = Path(tmp) / "proj-helper"
+        branches = sh(root, "git", "branch", "--format=%(refname:short)").stdout.split()
+        expect(p.returncode == 0 and wt.is_dir() and "helper" in branches and (wt / "data/big.bin").read_text(encoding="utf-8") == "x"
+               and (wt / "AGENTS.local.md").is_symlink() and (wt / "docmap.toml").exists(),
+               "O73: worktrees new makes ../<repo>-NAME on branch NAME and links the configured ignored folder and file from the main checkout", p)
+        status = sh(wt, "git", "status", "--porcelain").stdout
+        expect("data" not in status and "AGENTS.local.md" not in status, "O73: git does not see the links as untracked files in the new worktree", p)
+        p = docmap(root, "worktrees", "new", "helper")
+        expect(p.returncode != 0 and "already exists" in (p.stdout + p.stderr), "O73: a name that is taken is refused", p)
+        (root / "docmap.toml").write_text('worktree_links = ["data", "nothing_here", "docmap.toml"]\n', encoding="utf-8")
+        p = docmap(root, "worktrees", "new", "other")
+        msg = p.stdout + p.stderr
+        expect(p.returncode != 0 and "nothing_here" in msg and "docmap.toml" in msg and "tracked" in msg and not (Path(tmp) / "proj-other").exists()
+               and "other" not in sh(root, "git", "branch", "--format=%(refname:short)").stdout.split(),
+               "O73: a link that is missing or tracked stops it before anything is created, naming each", p)
+        # a merged worktree holding only links is removable: a link holds none of the worktree's own data
+        (root / "docmap.toml").write_text('worktree_links = ["data", "AGENTS.local.md"]\n', encoding="utf-8")
+        sh(wt, "git", "commit", "-q", "--allow-empty", "-m", "work")
+        sh(root, "git", "merge", "-q", "helper")
+        p = docmap(root, "worktrees", "--remove")
+        expect(not wt.exists() and (root / "data/big.bin").exists(), "O73: worktrees --remove deletes a merged worktree whose only ignored files are links, and leaves the linked data alone", p)
+        (root / ".gitignore").write_text("data/\nAGENTS.local.md\n", encoding="utf-8")
+        sh(root, "git", "commit", "-q", "-am", "dir-only pattern")
+        p = docmap(root, "worktrees", "new", "third")
+        expect(p.returncode == 0 and "untracked" in p.stderr and "data" in p.stderr, "O73: a dir-only .gitignore pattern (data/) does not match the link: the command says so", p)
+
+
+@case("lifecycle", "6.9.0")
+def o77_guide_path_check_sees_through_a_symlinked_ignored_folder():
+    """O77: in a worktree whose git-ignored data/models is a symlink, `git check-ignore` failed ("beyond a symbolic link") and a guide's data path was reported missing"""
+    stamp_today = today.isoformat()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "proj"
+        root.mkdir()
+        page = f"# Models\nStatus: current (verified {stamp_today})\n\nThe neuron model sits in `data/models/smith_2013/NEURON`. Gone: `demo/missing.py`.\n"
+        fixture(root, {".gitignore": "data/\n", "docs/guide/README.md": f"# Guide\nStatus: current (verified {stamp_today})\n\n- [Models](models.md)\n",
+                       "docs/guide/models.md": page})
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-q", "-m", "guide")
+        p = docmap(root, "check")
+        expect("data/models/smith_2013/NEURON" not in p.stdout, "O77: in the main checkout a git-ignored data path is not reported", p)
+        wt = Path(tmp) / "wt"
+        sh(root, "git", "worktree", "add", "-q", "-b", "helper", str(wt))
+        (wt / "data").mkdir()
+        shared = Path(tmp) / "shared_models"
+        shared.mkdir()
+        os.symlink(shared, wt / "data/models")
+        p = docmap(wt, "check")
+        expect("data/models/smith_2013/NEURON" not in p.stdout, "O77: in a worktree where data/models is a symlink to a shared folder the path is still not reported", p)
+        (wt / "data/models").unlink()
+        os.symlink(Path(tmp) / "gone", wt / "data/models")
+        p = docmap(wt, "check")
+        expect("data/models/smith_2013/NEURON" not in p.stdout, "O77: nor when the link is broken (its target is on another machine)", p)
+        expect("demo/missing.py" in p.stdout, "O77: a path that is under no ignored folder is still reported (the fix does not silence the check)", p)
+
+
 @case("git", "6.8.0")
 def o67_worktrees_remove_keeps_ignored_run_outputs():
     """O67: worktrees --remove kept nothing of a merged worktree's git-ignored outputs/; now it keeps the worktree unless --force"""

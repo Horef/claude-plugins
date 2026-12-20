@@ -72,6 +72,15 @@ def known_paths(files: list[str]) -> set[str]:
 
 
 def git_ignored(path: str) -> bool:
+    """True when git ignores the path. A path beyond a symlink (a worktree whose `data/models` links to the main checkout's,
+    O77) makes `git check-ignore` fail with "beyond a symbolic link", so the link itself is asked about: ignored link,
+    ignored folder behind it. (A dir-only pattern such as `data/models/` does not match a link: git lists it as untracked.)"""
+    parts = posixpath.normpath(path).split("/")
+    for i in range(1, len(parts)):
+        link = "/".join(parts[:i])
+        if (ctx.ROOT / link).is_symlink():
+            path = link
+            break
     r = git_run("check-ignore", "-q", path)
     return r is not None and r.returncode == 0
 
