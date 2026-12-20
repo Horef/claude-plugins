@@ -2,6 +2,8 @@
 
 Read in project-foundations SKILL.md Step 1 (the Users question) and when the users module is added or a guide page is written. Templates: `templates/users.md`. The module is for projects that others run: lab members, users of a library or CLI, people reproducing results.
 
+This module sets up the layout and its checks (`docs/guide/` or `docs/guide.md`, `guide_dir`, Status lines, the demo fixture, commands run in tests). For the words themselves, when writing or rewriting the README or guide pages for people, or testing whether a newcomer can follow them, use the docs-for-people skill after this module's interview and layout: it writes the one-screen README and the Diataxis split, and runs a fresh-reader loop with newcomer personas (O93).
+
 ## Procedure
 
 1. **Interview.** Who runs it, and where (laptop, GPU box, cluster, CI)? What is the first thing a new user does? What do they have when they are done? Is there a **demo fixture**: a tiny public input the package owns (a generator in the package or a small file under `examples/`) that runs in under a minute on a CPU, with no accounts and no downloads? If there is none, building it is the first task: the quickstart stands on it.
