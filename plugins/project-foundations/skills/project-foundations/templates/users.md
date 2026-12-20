@@ -4,49 +4,40 @@ Write for someone who has never seen the project. Internal ids (D, RESULTS, run 
 
 ## Front-door README (`README.md`)
 
+Short, for a human who decides in a minute whether this is for them: it fits one screen, the first line is under 120 characters, and the manual is a link, not a section. Detail belongs in `docs/guide/` (or one `docs/guide.md` with `guide_dir = "docs/guide.md"`).
+
 ````markdown
 # <Project name>
 Status: current (verified YYYY-MM-DD)
 
-<Two or three sentences: what it does, for whom, and what it does not do.> Where the project stands: [`docs/STATUS.md`](docs/STATUS.md).
+<One line, under 120 characters: what it does.> <One more line: for whom, and what it does not do.> Where the project stands: [`docs/STATUS.md`](docs/STATUS.md).
 
-## Use it
+## Prerequisites
 
-Install, in <the environment: interpreter version, extras>:
+<Interpreter version, extras, hardware: one or two lines.>
+
+## First three commands
 
 ```bash
 <install command>
+<the one demo command, no external files, about <time>>
+<the command that shows the result>
 ```
 
-Quickstart: <what the demo does, how long it takes, what it needs>, with no external files ([guide](docs/guide/quickstart.md)):
+## Next
 
-```bash
-<the one command>
-```
-
-How-to guides, each with the exact commands, the expected output and the common failures:
-
-| Goal | Page |
-|---|---|
-| <goal 1, as the user words it> | [<goal-1>](docs/guide/howto/<goal-1>.md) |
-| <goal 2> | [<goal-2>](docs/guide/howto/<goal-2>.md) |
-
-## Understand it
-
-- [`docs/guide/glossary.md`](docs/guide/glossary.md): the project's terms, each with the file where it lives.
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the packages and their boundaries; [`docs/MAP.md`](docs/MAP.md): every file in one line.
-- <Papers, background reading, or the design notes a user may want.>
-
-## Change it
-
-[`AGENTS.md`](AGENTS.md) holds the rules for everyone who changes the code, agents and human contributors alike: environment, tests, boundaries and how the docs are kept.
+- <Need 1, as the user words it>: [guide](docs/guide/howto/<goal-1>.md)
+- <Need 2>: [guide](docs/guide/howto/<goal-2>.md)
+- <Need 3>: [guide](docs/guide/howto/<goal-3>.md)
+- Everything else: [user guide](docs/guide/README.md), [glossary](docs/guide/glossary.md).
+- Changing the code (agents and human contributors alike): [`AGENTS.md`](AGENTS.md).
 
 ## Licence
 
 <Licence and copyright line.>
 ````
 
-Keep the fork by task (use, understand, change). Do not restate what works, what is ported or what is next: that is STATUS, and the one link stays the only place the README mentions it.
+Do not restate what works, what is ported or what is next: that is STATUS, and the one link stays the only place the README mentions it. A README that is already a long manual moves to `docs/guide.md` or `docs/guide/` only with the owner's OK (`references/users.md`, step 4).
 
 ## Guide index (`docs/guide/README.md`)
 

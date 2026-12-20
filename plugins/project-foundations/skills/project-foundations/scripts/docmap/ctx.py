@@ -89,7 +89,7 @@ DEFAULTS = {
     "workflows_dir": "docs/workflows",  # folder of workflow cards whose file paths, line ranges and churn are checked (O40)
     "workflow_churn_lines": 50,         # warn when a file cited by a workflow card changed by more lines since the card's date (O40)
     "readme_status_link": True,         # warn when the top-level README does not link the status file (it points to STATUS, never restates it)
-    "guide_dir": "docs/guide",          # user docs (users module): when the folder exists, `check` verifies its backticked paths, `python -m` targets and index
+    "guide_dir": "docs/guide",          # user docs (users module): a folder, one .md file or "README.md"; `check` verifies its backticked paths, `python -m` targets and (folder) index; a set-but-missing value warns
     "guide_path_exempt": [],            # globs of backticked paths in the guide and README that need not exist (placeholders, outputs of a run)
     "general_paths": [],                # globs of general (not task-specific) code: `check --base REF` lists new numeric defaults and constants there; empty: off
 }
