@@ -39,6 +39,8 @@ DEFAULTS = {
                             ".coverage", ".DS_Store", "node_modules", ".venv", "venv", "*.egg-info", ".tox", ".nox"],
                                         # git-ignored names `worktrees --remove` may delete with the worktree: tool caches
                                         # that rebuild themselves. Any other ignored file (run outputs) keeps it (O67)
+    "worktree_links": [],               # git-ignored folders and files (repo-relative) that `worktrees new` symlinks from the main checkout into a new worktree, e.g. ["data", "AGENTS.local.md"] (O73)
+    "worktree_path": "../{repo}-{name}",  # where `worktrees new NAME` puts the worktree, relative to the main checkout; {repo} is its folder name
     "number_prefix_check": True,        # warn when two files in one folder share a numeric prefix (O42)
     "number_prefix_exempt": [],         # folders or files (globs, e.g. "cluster" or "cluster/52_*") skipped by the numeric-prefix check
     "status_line_max_words": 80,        # warn when a bullet or paragraph line in STATUS is longer (detail belongs in the workstream's folder)
@@ -81,6 +83,7 @@ DEFAULTS = {
     "results_provenance": "warn",       # "warn" | "off": warn when a RESULTS.md entry lacks provenance fields (O25)
     "decided_by": "auto",               # "auto" | "warn" | "off": decision entries name who decided; auto: only where git
                                         # log shows more than one person, since there "the user" names nobody (O68)
+    "decided_by_index": "",             # optional: the index file holding decisions (default: the index whose file name says DECISIONS) (O69)
     "decided_by_since": "",             # optional date: skip decision entries dated earlier (upgrade sets the upgrade date)
     "results_provenance_since": "",     # optional date (ISO or "28 November 2026"): skip result entries dated earlier than this (O25, O43)
     "results_provenance_since_id": None,  # optional entry number: skip result entries with a lower numeric id (O43)
