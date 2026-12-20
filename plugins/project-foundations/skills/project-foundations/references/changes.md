@@ -9,6 +9,22 @@ Kinds:
 
 Module: the module the row belongs to (`references/modules.md`); `core` rows apply to every project. Skip the rows of modules the project does not have.
 
+## 6.9.0 (2026-12-20)
+| Kind | Module | Change | How |
+|---|---|---|---|
+| auto | core | `check`'s Decided-by warning reads the DECISIONS index whatever its id prefix (`decided_by_index` names another); `runs` keeps two runs at one path as two rows; `merge-fix` never stages a file left with a hand-written conflict; a symlinked git-ignored folder in a worktree is no longer a broken guide path | nothing |
+| auto | experiments | `runs add --path` checks the path exists (over ssh for prefixes in `path_hosts`) and writes nothing when it does not; `results add DRAFT.md` appends a helper's draft section with the next result id | set `path_hosts` for cluster paths |
+| offer | core | `worktrees new NAME` creates a helper worktree and links the git-ignored folders listed in `worktree_links` | list the folders a worktree needs in `worktree_links` |
+| auto | public | export strips its own `[tool.docmap.public]` / `[public]` table from exported config; the leak check matches the configured private docs only and flags paths to files the export leaves out; `export --dry-run --worktree` plans the working tree; the broken-link check follows `[public] rename`; the summary counts only what the public repo keeps | nothing |
+| offer | users | The default README for people is short (what it is, prerequisites, the first 3 commands, the next needs, links) with the manual in `docs/guide/` or `docs/guide.md`; `guide_dir` may be a folder, one file or `README.md` | moving an existing manual README into the guide needs the owner's OK |
+| do | core | Session start pulls with `git pull --rebase=merges` (plain `--rebase` flattens a local merge) | copy the line from `templates/agents.md` |
+| do | core | Git: run `check` after the last STATUS/WORKLOG edit (also at merge); optional per-clone pre-commit hook; `importorskip` before any import of a package CI lacks | copy both lines from `templates/agents.md` |
+| do | core | Conventions: "Two sides of one computation agree by record" (`references/testing.md` section 6) | copy the line; offer to write `docs/CONTRACTS.md` where a pair exists |
+| do | core | Maintenance row: retiring a tool, diagnostic, experiment or code path takes its tests in the same commit | copy the row |
+| do | lifecycle | Maintenance rows: a resolved review or dated record turns historical in the same commit and is archived promptly; finishing a line of work runs `archive --apply` | copy the rows |
+| offer | experiments | Consolidation checkpoint Part 3: test triage | read `references/consolidation.md` when the checkpoint comes due |
+| auto | core | Retrofit 8a / upgrade 6c: slow-test tiers are an offer when the default run is the release gate or documented to contributors | nothing |
+
 ## 6.8.0 (2026-12-13)
 | Kind | Module | Change | How |
 |---|---|---|---|

@@ -2,6 +2,15 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-20 - project-foundations 6.9.0: reflection pass on 22 lessons; agy-standard on Gemini Helium
+
+Owner: a new pass on project-foundations; a new model in the router; Kiro back in the pool to share work with Copilot (Kiro went past its monthly allowance into paid overage, $10.69 at the time; the owner let f1 finish).
+- Router models (m1, kiro-standard): notes on gemini-helium and gpt-6.3-astra; one proposal, agy-standard gemini-4-hydrogen -> gemini-helium high, applied on the owner's word (`helpers.py set agy standard model=gemini-helium effort=high`; Hydrogen is to be deprecated). No change for gpt-6.3-astra (2x Opus 5.5's price in Copilot, not clearly better).
+- project-foundations 6.9.0, three helpers in parallel, one bump at merge: f1 docmap (kiro-standard; O69 O70 O71 O73 O74 O75 O77), f2 public and users modules (copilot-standard, 231 AIC; O79-O82 O85-O89), f3 practice and template guidance (kiro-deep; O72 O76 O78 O83 O84 O90). Each group's new eval cases fail on 6.8.0. The lead wrote the `changes.md` table and committed the Kiro groups (Kiro cannot commit).
+- O90: an import-graph probe on DendroGrad (136 test files) found no test whose subjects are all unused outside tests, so no helper yet; the owner chose `Serves:` lines (3) and, if simple, run-ledger use of job scripts (2), not coverage (O92). O87: the owner wants a docs-for-people skill with a newcomer reader loop (O93).
+- The session-status-line budget reminder arrived unasked in a live chat (5h on pace to run out): the last untested live point of 0.19.0.
+Commands: `loop.py eval project-foundations` 0 failures (through torlio; the Mac's queue held helper evals for over an hour); genome checks in the merge commit.
+
 ## 2026-12-20 - the lead: shared readings and record prices (PR for both)
 
 Owner: agy's usage rises with nobody using it; the polling is not the cause by the logs (every agy run on 2026-12-18/19 was `/usage`, with `loadCodeAssist` and `fetchAvailableModels` only, no generate call; HorefPulse's history shows the quota spent in bursts at times nothing on this Mac ran agy), but one reading for the Mac was worth having (O23). Prices pulled automatically, and a Codex warmer for multi-hour jobs (O53).
