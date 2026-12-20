@@ -3,7 +3,7 @@
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
 ## 6.10.0 (2026-12-20)
-- tests-triage: a test or tool names what it serves (# Serves: D36 or a plan section) and docmap.py tests-triage lists tests whose target is superseded, historical, closed or gone (info only); job scripts as live uses left out (no run-to-script field in the runs ledger) (O92)
+- tests-triage: a test or tool names what it serves (a `# Serves:` line naming a decision or a plan section) and docmap.py tests-triage lists tests whose target is superseded, historical, closed or gone (info only); job scripts as live uses left out (no run-to-script field in the runs ledger) (O92)
 
 ## 6.9.1 (2026-12-20)
 - users module points to docs-for-people for the README and guide words (O93)
