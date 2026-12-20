@@ -1,6 +1,6 @@
 Produces the two public files of the public module: `docs/public/CONTRIBUTING.md` (for people) and `docs/public/AGENTS.md` (for agents); read when the module is added (`references/public.md`). Both live in the private repository and `[tool.docmap.public].rename` places them at the public root as `CONTRIBUTING.md` and `AGENTS.md`.
 
-Write for someone who has never seen the project. No private docs, internal ids (D, RESULTS, run ids), cluster paths or people's names: `docmap.py export` fails on them. Replace every `<placeholder>`; delete a section that does not apply.
+Write for someone who has never seen the project. No private docs, internal ids (D, RESULTS, run ids), cluster paths or people's names: `docmap.py export` fails on them, and the same holds for the README of every exported folder. Replace every `<placeholder>`; delete a section that does not apply.
 
 ## Public CONTRIBUTING.md (`docs/public/CONTRIBUTING.md`)
 

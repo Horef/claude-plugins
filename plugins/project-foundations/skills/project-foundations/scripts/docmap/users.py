@@ -97,15 +97,24 @@ def named_pages(index: str, guide: str) -> set[str]:
 
 
 def guide_warnings(files: list[str]) -> list[str]:
-    """User-doc drift in the guide folder and the top-level README: missing backticked paths (A), missing `python -m` modules (B),
-    guide pages the guide's README does not link (C). Silent when the guide folder does not exist."""
+    """User-doc drift in the guide and the top-level README: missing backticked paths (A), missing `python -m` modules (B), and, for a guide folder,
+    pages the guide's README does not link (C). guide_dir names a folder (with a README.md index), one Markdown file (a single manual), or README.md
+    itself (the README is the guide). Silent when the default folder docs/guide does not exist; a guide_dir the project set that is missing warns."""
     guide = str(ctx.CFG.get("guide_dir") or "").strip().rstrip("/")
-    if not guide or not (ctx.ROOT / guide).is_dir():
+    if not guide:
         return []
+    guide_path = ctx.ROOT / guide
+    if not guide_path.exists():
+        return [] if guide == ctx.DEFAULTS["guide_dir"] else [
+            f"guide_dir = {guide!r} does not exist: name the user guide's folder (with a README.md index), one Markdown file, or README.md when the README is the guide; "
+            f"until then the guide checks (backticked paths, `python -m` modules, index) are off"]
+    single = guide_path.is_file()
+    if single and not guide.endswith(".md"):
+        return [f"guide_dir = {guide!r} is a file but not Markdown; name a folder or a .md file"]
     pages = [f for f in files if f.endswith(".md") and under(f, guide)]
     index = f"{guide}/README.md"
     out, known = [], known_paths(files)
-    for page in pages + (["README.md"] if "README.md" in files else []):
+    for page in dict.fromkeys(pages + (["README.md"] if "README.md" in files else [])):
         raw = (ctx.ROOT / page).read_text(encoding="utf-8", errors="replace")
         text = mask_markdown(raw, comments=True)
         for n, ln in enumerate(mask_markdown(raw, fences=True, comments=True).splitlines(), 1):   # A: inline code only; commands in fences hold placeholders
@@ -116,6 +125,8 @@ def guide_warnings(files: list[str]) -> list[str]:
         for m in PY_MODULE.finditer(text):   # B: fenced blocks and inline code alike
             if problem := module_problem(m.group(1)):
                 out.append(f"{page}:{text.count(chr(10), 0, m.start()) + 1}: {problem}")
+    if single:
+        return out
     if index not in files:
         out.append(f"{guide}: no README.md index; every page under it must be linked from {index}")
     else:
