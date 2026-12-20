@@ -18,11 +18,16 @@ from .users import LINK, SCHEME
 
 __all__ = ["cmd_export", "public_check"]
 
-USAGE = "usage: export --to DIR [--ref REF] [--dry-run]   (DIR: the public repository's folder; --to may come from [tool.docmap.public].target)"
+USAGE = ("usage: export --to DIR [--ref REF] [--dry-run [--worktree]]   (DIR: the public repository's folder; --to may come from [tool.docmap.public].target; "
+         "--dry-run --worktree plans the working tree instead of a commit)")
 KEYS = {"include", "exclude", "rename", "people", "leak_patterns", "leak_allow", "target"}
 LIST_KEYS = ("include", "exclude", "people", "leak_patterns", "leak_allow")
 PRIVATE_START, PRIVATE_END = "<!-- private:start -->", "<!-- private:end -->"
 URL = re.compile(r"https?://\S+")
+TABLE_HEADER = re.compile(r"^\s*\[\[?\s*[\w\"'. -]+\s*\]\]?\s*(?:#.*)?$")   # a TOML table header line (a row of a multi-line array has commas or values)
+CONFIG_FILES = {"pyproject.toml": re.compile(r"^\s*\[\s*tool\s*\.\s*docmap\s*\.\s*public\s*(?:\.[^\]]*)?\]\s*(?:#.*)?$"),
+                "docmap.toml": re.compile(r"^\s*\[\s*public\s*(?:\.[^\]]*)?\]\s*(?:#.*)?$")}
+PATH_TOKEN = re.compile(r"(?<![\w~/-])[\w.-]+(?:/[\w.-]+)+")
 HOW_TO_CONFIGURE = ('configure it in pyproject.toml (or docmap.toml with [public]):\n\n[tool.docmap.public]\n'
                     'include = ["src/**", "tests/**", "docs/guide/**", "README.md", "LICENSE"]   # allowlist of globs\n'
                     'rename = {"docs/public/AGENTS.md" = "AGENTS.md"}                               # optional: private path = public path\n'
@@ -36,6 +41,7 @@ class Entry:
     data: bytes
     scan: str | None   # None: binary, not checked; private-block lines are blank so line numbers match the source
     mode: str = "100644"
+    note: str = ""     # what the export changed in the file besides private blocks (shown in the plan)
 
 
 # ---------------------------------------------------------------- configuration and file selection
@@ -140,6 +146,38 @@ def strip_private(text: str) -> tuple[str, str, list[tuple[int, str]]]:
     return "".join(kept), "".join(scan), errors
 
 
+def strip_public_table(src: str, kept: str, scan: str) -> tuple[str, str, str, list[str]]:
+    """(kept, scan, note, errors) for a config file that is exported: the [tool.docmap.public] table (pyproject.toml) or [public] (docmap.toml) holds the
+    people list and the leak patterns, so it never leaves. Its lines are dropped from kept and blanked in scan (line numbers still match the source).
+    A public table that is not a standalone table (inline, dotted keys) cannot be cut by lines: an error, never a quiet export of it."""
+    rx = CONFIG_FILES.get(src)
+    if rx is None:
+        return kept, scan, "", []
+    def table_lines(text: str) -> set[int]:
+        drop, inside = set(), False
+        for n, ln in enumerate(text.splitlines(), 1):
+            if TABLE_HEADER.match(ln):
+                inside = bool(rx.match(ln))
+            if inside:
+                drop.add(n)
+        return drop
+    drop_kept, drop_scan = table_lines(kept), table_lines(scan)
+    kept2 = "".join(ln for n, ln in enumerate(kept.splitlines(keepends=True), 1) if n not in drop_kept)
+    scan2 = "".join("\n" if n in drop_scan else ln for n, ln in enumerate(scan.splitlines(keepends=True), 1))
+    try:
+        import tomllib
+        data = tomllib.loads(kept2)
+    except ImportError:
+        data = None
+    except ValueError as exc:
+        return kept, scan, "", [f"{src}: cannot remove the public table from the export ({exc}); fix the file or move [public] to docmap.toml outside include"]
+    if data is not None and (data.get("tool", {}).get("docmap", {}) if src == "pyproject.toml" else data).get("public") is not None:
+        return kept, scan, "", [f"{src}: holds the public configuration (people, leak patterns) in a form that cannot be removed from the export; "
+                                f"write it as a standalone table, or put [public] in docmap.toml and keep that file out of include"]
+    name = "tool.docmap.public" if src == "pyproject.toml" else "public"
+    return kept2, scan2, (f"{src}: the [{name}] table ({len(drop_kept)} lines) is removed from the export" if drop_kept else ""), []
+
+
 def decode_text(data: bytes) -> str | None:
     """The UTF-8 text of a file, or None for a binary file (a NUL in the first 8 KB, or not UTF-8)."""
     if b"\0" in data[:8192]:
@@ -162,7 +200,9 @@ def build_entries(plan: dict[str, str], read, modes: dict[str, str] | None = Non
             continue
         kept, scan, errs = strip_private(text)
         errors += [f"{src}:{n}: {msg}" for n, msg in errs]
-        entries[pub] = Entry(src, kept.encode("utf-8"), scan, mode)
+        kept, scan, note, table_errors = strip_public_table(src, kept, scan)
+        errors += table_errors
+        entries[pub] = Entry(src, kept.encode("utf-8"), scan, mode, note)
     return entries, errors
 
 
@@ -176,7 +216,9 @@ def private_paths() -> list[str]:
 
 
 def private_doc_patterns() -> list[re.Pattern]:
-    pats = [re.compile(r"(?<![\w.-])(?:[\w.-]+/)*" + re.escape(posixpath.basename(p)) + r"(?![\w-])") for p in private_paths()]
+    """Where a private document is named: its configured path (docs/STATUS.md, also behind ./ or ../), not its bare file name, which a tool's own
+    cache file may share. Links that resolve to it are found separately, in leak_findings."""
+    pats = [re.compile(r"(?<![\w~/-])(?:\.{1,2}/)*" + re.escape(posixpath.normpath(p)) + r"(?![\w-])") for p in private_paths()]
     wl = str(ctx.CFG["worklog_dir"] or "").rstrip("/")
     if wl:
         pats.append(re.compile(r"(?<![\w.-])" + re.escape(wl) + r"(?:/[\w./-]*)?(?![\w-])"))
@@ -216,8 +258,9 @@ def parse_allow(entries: list[str]) -> list[tuple[str | None, re.Pattern]]:
     return [(g, re.compile(rx)) for g, rx in map(split_allow, entries)]
 
 
-def leak_findings(cfg: dict, entries: dict[str, Entry]) -> tuple[list[str], list[str]]:
-    """(findings, binary files not checked). A finding is `public-path:line: kind: match`; a guard, not a guarantee."""
+def leak_findings(cfg: dict, entries: dict[str, Entry], known: set[str]) -> tuple[list[str], list[str]]:
+    """(findings, binary files not checked). A finding is `public-path:line: kind: match`; a guard, not a guarantee. `known` is every file
+    of the private tree the export is taken from: a mention of one of them that the export lacks is a finding (`private path`)."""
     from .check import local_paths
     tree = set(entries)
     private = private_doc_patterns()
@@ -226,12 +269,13 @@ def leak_findings(cfg: dict, entries: dict[str, Entry]) -> tuple[list[str], list
     people = [re.compile(r"(?<!\w)" + re.escape(p) + r"(?!\w)", re.I) for p in cfg["people"] if p.strip()]
     extra = [re.compile(p) for p in cfg["leak_patterns"]]
     allow = parse_allow(cfg["leak_allow"])
-    own = set(private_paths())
+    own = {posixpath.normpath(p) for p in private_paths()}
     worklog_dir = str(ctx.CFG["worklog_dir"] or "").rstrip("/")
+    is_private = lambda path: path in own or bool(worklog_dir and path.startswith(worklog_dir + "/"))
     hits: set[tuple[str, int, str, str]] = set()
     binary = []
     for pub, e in entries.items():
-        if e.src in own or (worklog_dir and e.src.startswith(worklog_dir + "/")):
+        if is_private(posixpath.normpath(e.src)):
             hits.add((pub, 1, "private doc", f"{e.src} is in the export"))
         if e.scan is None:
             binary.append(pub)
@@ -245,6 +289,11 @@ def leak_findings(cfg: dict, entries: dict[str, Entry]) -> tuple[list[str], list
                 if m.group(0) not in ctx.CFG["portable_allow"]:
                     hits.add((pub, n, "machine path", m.group(0)))
             hits.update((pub, n, "machine path", p) for p in machine if p in bare)
+            for m in PATH_TOKEN.finditer(bare):   # a file of the private repo that the public one lacks (a folder README pointing at docs/ARCHITECTURE.md)
+                token = m.group(0).rstrip(".-")
+                cands = {posixpath.normpath(token), posixpath.normpath(posixpath.join(posixpath.dirname(pub), token))}
+                if not cands & tree and any(c in known and not is_private(c) for c in cands):
+                    hits.add((pub, n, "private path", token))
         if pub.endswith((".md", ".markdown")):
             text = mask_markdown(e.scan, fences=True, inline=True, comments=True)
             for m in LINK.finditer(text):
@@ -253,10 +302,15 @@ def leak_findings(cfg: dict, entries: dict[str, Entry]) -> tuple[list[str], list
                 if not target or SCHEME.match(target):
                     continue
                 norm = posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join(posixpath.dirname(pub), target))
+                line = text.count("\n", 0, m.start()) + 1
+                if is_private(norm):
+                    hits.add((pub, line, "private doc", raw))
                 if norm != "." and norm not in tree and not any(t.startswith(norm.rstrip("/") + "/") for t in tree):
-                    hits.add((pub, text.count("\n", 0, m.start()) + 1, "broken link", raw))
+                    hits.add((pub, line, "broken link", raw))
+    broken = {(p, n, match) for p, n, kind, match in hits if kind == "broken link"}
     found = [f"{p}:{n}: {kind}: {match}" for p, n, kind, match in sorted(hits)
-             if not any((g is None or glob_match(p, g)) and rx.fullmatch(match) for g, rx in allow)]
+             if not (kind == "private path" and any(bp == p and bn == n and match in braw for bp, bn, braw in broken))
+             and not any((g is None or glob_match(p, g)) and rx.fullmatch(match) for g, rx in allow)]
     return found, sorted(binary)
 
 
@@ -266,14 +320,33 @@ def worktree_files() -> list[str]:
     return sorted(f for f in set(out) if f and (ctx.ROOT / f).is_file() and not (ctx.ROOT / f).is_symlink())
 
 
+def public_layout_link(page: str, target: str) -> bool:
+    """True when a relative link that does not resolve in the private tree resolves in the public layout, so a doc written for the public repo
+    passes `check`: the target is where a [public] rename puts a file (or a folder above one), or the page is itself renamed and its link reads
+    from its public folder (to a rename target or to a file exported at its own path)."""
+    raw = ctx.CFG.get("public")
+    rename = raw.get("rename") if isinstance(raw, dict) else None
+    if not isinstance(rename, dict):
+        return False
+    targets = {posixpath.normpath(v) for v in rename.values() if isinstance(v, str)}
+    moved = rename.get(page)
+    bases = [posixpath.dirname(page)] + ([posixpath.dirname(posixpath.normpath(moved))] if isinstance(moved, str) else [])
+    for i, base in enumerate(bases):
+        norm = posixpath.normpath(posixpath.join(base, target))
+        if norm in targets or any(d.startswith(norm.rstrip("/") + "/") for d in targets) or (i and (ctx.ROOT / norm).exists()):
+            return True
+    return False
+
+
 def public_check() -> tuple[list[str], list[str]]:
     """(errors, warnings) for `check`: configuration and private-marker errors; leak findings as warnings. Silent when the module is off."""
     cfg, errors, warnings = public_config()
     if cfg is None:
         return errors, []
-    plan, problems = select(worktree_files(), cfg)
+    files = worktree_files()
+    plan, problems = select(files, cfg)
     entries, marker_errors = build_entries(plan, lambda src: (ctx.ROOT / src).read_bytes())
-    found, _binary = leak_findings(cfg, entries)
+    found, _binary = leak_findings(cfg, entries, set(files))
     return marker_errors, warnings + [f"public: {p}" for p in problems] + [f"public export would leak: {f}" for f in found]
 
 
@@ -307,9 +380,17 @@ def read_blobs(shas: list[str]) -> dict[str, bytes]:
 
 
 def current_files(dest: Path) -> dict[str, bytes]:
-    """The files in the public folder (never its .git), as {relative path: bytes}."""
+    """The files of the public folder, as {relative path: bytes}: never its .git, and, once it is a git repository, only the files that repository
+    keeps (tracked, or untracked and not ignored), so the __pycache__ a release's test run leaves is neither counted nor removed."""
     out = {}
-    if dest.is_dir():
+    if (dest / ".git").exists():
+        r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], capture_output=True, cwd=dest)
+        if r.returncode != 0:
+            sys.exit(f"export: git could not list the files of {dest}: {r.stderr.decode(errors='replace').strip()}")
+        for name in r.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+            if name and (dest / name).is_file():
+                out[name] = (dest / name).read_bytes()
+    elif dest.is_dir():
         for root, dirs, names in os.walk(dest):
             if root == str(dest) and ".git" in dirs:
                 dirs.remove(".git")
@@ -342,47 +423,62 @@ def cmd_export(args):
         sys.exit("export: " + "\nexport: ".join(errors))
     for w in warnings:
         print(f"warning: {w}")
-    pos, opts = parse_flags(args, USAGE, valued=("--to", "--ref"), bools=("--dry-run",))
+    pos, opts = parse_flags(args, USAGE, valued=("--to", "--ref"), bools=("--dry-run", "--worktree"))
     to = opts.get("--to") or cfg["target"]
     if pos or not to:
         sys.exit(USAGE)
-    dry, ref = bool(opts.get("--dry-run")), opts.get("--ref", "HEAD")
+    dry, ref, worktree = bool(opts.get("--dry-run")), opts.get("--ref", "HEAD"), bool(opts.get("--worktree"))
+    if worktree and (not dry or "--ref" in opts):
+        sys.exit("export: --worktree plans the working tree and goes with --dry-run only, without --ref: a real export is exactly one commit or tag")
     dest = Path(to).expanduser()
     dest = dest if dest.is_absolute() else ctx.ROOT / dest
     dest = Path(os.path.normpath(dest))
     if dest == ctx.ROOT.resolve() or ctx.ROOT.resolve() in dest.resolve().parents or dest.resolve() in ctx.ROOT.resolve().parents:
         sys.exit(f"export: {dest} overlaps this repository; the public repository is a separate folder (outside this one)")
-    r = git_run("rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
-    if r is None or r.returncode != 0:
-        sys.exit(f"export: {ref} is not a commit or tag in this repository")
-    sha = r.stdout.strip()
-    dirty = git_out("status", "--porcelain").strip()
+    sha = "working tree"
+    if not worktree:
+        r = git_run("rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
+        if r is None or r.returncode != 0:
+            sys.exit(f"export: {ref} is not a commit or tag in this repository")
+        sha = r.stdout.strip()
+    dirty = "" if worktree else git_out("status", "--porcelain").strip()
     if dirty and not dry:
         sys.exit("export: the working tree has uncommitted or untracked changes; commit or stash them first (the export is exactly the commit, "
                  "so a dirty tree means you may not be exporting what you think):\n" + dirty)
     if not dry and not (dest / ".git").exists():
         sys.exit(f"export: {dest} is not a git repository; create it first: git init {shlex.quote(str(dest))}")
-    tree = commit_tree(ref)
-    plan, problems = select(sorted(tree), cfg)
+    if worktree:   # the tracked and untracked, not ignored files as they are on disk: iterate before committing and tagging
+        files = worktree_files()
+        tree = {f: ("100755" if (ctx.ROOT / f).stat().st_mode & 0o111 else "100644", "") for f in files}
+        read = lambda src: (ctx.ROOT / src).read_bytes()
+    else:
+        tree = commit_tree(ref)
+        files = sorted(tree)
+    plan, problems = select(files, cfg)
     if problems:
         sys.exit("export: " + "\nexport: ".join(problems))
-    blobs = read_blobs([tree[src][1] for src in plan.values()])
-    entries, marker_errors = build_entries(plan, lambda src: blobs[tree[src][1]], {s: m for s, (m, _) in tree.items()})
+    if not worktree:
+        blobs = read_blobs([tree[src][1] for src in plan.values()])
+        read = lambda src: blobs[tree[src][1]]
+    entries, marker_errors = build_entries(plan, read, {s: m for s, (m, _) in tree.items()})
     if marker_errors:
         sys.exit("export: " + "\nexport: ".join(marker_errors))
-    found, binary = leak_findings(cfg, entries)
+    found, binary = leak_findings(cfg, entries, set(files))
     existing = current_files(dest)
     new = {pub: e.data for pub, e in entries.items()}
     added, changed = sorted(p for p in new if p not in existing), sorted(p for p in new if p in existing and existing[p] != new[p])
     removed = sorted(p for p in existing if p not in new)
     label = ref if ref != "HEAD" else sha[:12]
     if dry:
-        print(f"export plan: {ref} ({sha[:12]}) -> {dest}")
+        print(f"export plan: {'the working tree, uncommitted changes included' if worktree else f'{ref} ({sha[:12]})'} -> {dest}")
         print(f"{plural(len(new), 'file')} in the export: {len(added)} added, {len(changed)} changed, {len(removed)} removed, "
               f"{len(new) - len(added) - len(changed)} unchanged")
         for mark, group in (("+", added), ("~", changed), ("-", removed)):
             for p in group:
                 print(f"  {mark} {p}")
+        for e in entries.values():
+            if e.note:
+                print(f"note: {e.note}")
         if binary:
             print(f"binary files, not checked (review them by eye): {len(binary)}")
             for p in binary:
@@ -390,7 +486,7 @@ def cmd_export(args):
         if not (dest / ".git").exists():
             print(f"note: {dest} is not a git repository yet; the real export needs one (git init {shlex.quote(str(dest))})")
         if dirty:
-            print("note: the working tree has changes; the export uses the commit, not the working tree")
+            print("note: the working tree has changes; the export uses the commit, not the working tree (--worktree plans the working tree)")
     if found:
         print(f"leaks: {plural(len(found), 'finding')} (fix the source, mark the lines as a private block, or add to leak_allow):")
         for f in found:
@@ -418,6 +514,9 @@ def cmd_export(args):
     print(f"exported {plural(len(new), 'file')} of {ref} ({sha[:12]}) to {dest}: {len(added)} added, {len(changed)} changed, {len(removed)} removed")
     if binary:
         print(f"binary files, not checked (review them by eye): {', '.join(binary)}")
+    for e in entries.values():
+        if e.note:
+            print(f"note: {e.note}")
     print("Next, by you (docmap never commits, tags or pushes): run the project's tests in the public folder first, then:")
     print(f"  git -C {d} add -A")
     print(f"  git -C {d} commit -m {shlex.quote('Release ' + label)}")

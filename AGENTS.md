@@ -4,7 +4,7 @@ Sergiy Horef's Claude Code marketplace and the **genome** of his self-improving 
 Design and rationale: `plugins/strange-loop/README.md`; research behind it: `docs/RESEARCH.md`.
 
 ## Start of every session
-1. `git status` (and `git pull --rebase` if there is a remote). Do not commit, discard or overwrite changes you did not make; ask.
+1. `git status` (and `git pull --rebase=merges` if there is a remote: plain `--rebase` flattens a local merge). Do not commit, discard or overwrite changes you did not make; ask.
 2. Read `docs/STATUS.md`; skim the latest entry in `docs/WORKLOG.md`.
 3. `python plugins/strange-loop/skills/strange-loop/scripts/loop.py status`: units and the lessons waiting in them.
 4. Before changing behaviour covered by a decision: `python plugins/project-foundations/skills/project-foundations/scripts/docmap.py find <topic>`, then `... get D<n>`; never read `docs/DECISIONS.md` whole.

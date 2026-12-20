@@ -204,6 +204,18 @@ def repo_people() -> list[str]:
     return sorted(names)
 
 
+def decisions_index() -> dict | None:
+    """The configured index that holds the decision log: the one set by `decided_by_index` (a file path), else the one whose
+    file name says DECISIONS (as `get` finds it), else the first whose ids regex matches the literal `D1` (O69: decision ids
+    `A<n>`, `M<n>`, `TS<n>` made the id test miss the log, so the check was silently off)."""
+    ixs = [ix for ix in ctx.CFG["indexes"] if ix.get("pattern")]
+    want = str(ctx.CFG.get("decided_by_index") or "").strip()
+    if want:
+        return next((ix for ix in ixs if ix["file"] == want), None)
+    return (next((ix for ix in ixs if "DECISIONS" in ix["file"].upper()), None)
+            or next((ix for ix in ixs if ix.get("ids") and re.search(ix["ids"], "D1")), None))
+
+
 def decided_by_warnings() -> list[str]:
     """Warn on decision entries that do not say who decided (a `Decided by:` line, or `decided by X` in the heading).
     In a repo several people commit to, an entry that says "the user" was misread as the wrong person's decision (O68).
@@ -214,7 +226,10 @@ def decided_by_warnings() -> list[str]:
         return []
     if mode not in ("auto", "warn"):
         return [f'decided_by = "{mode}" is not a known value; use "auto", "warn" or "off"']
-    ix = next((ix for ix in ctx.CFG["indexes"] if ix.get("ids") and re.search(ix["ids"], "D1")), None)
+    ix = decisions_index()
+    if ix is None and str(ctx.CFG.get("decided_by_index") or "").strip():
+        return [f'decided_by_index = "{ctx.CFG["decided_by_index"]}" is not the file of any configured index; name one of: '
+                + ", ".join(i["file"] for i in ctx.CFG["indexes"])]
     if ix is None or not (ctx.ROOT / ix["file"]).exists():
         return []
     people = repo_people()

@@ -524,6 +524,218 @@ def o68_decisions_name_who_decided_in_shared_repos():
         expect("Decided by" not in p.stdout, 'decided_by = "off" silences it', p)
 
 
+@case("git", "6.9.0")
+def o69_decided_by_finds_the_log_whatever_its_ids():
+    """O69: decided_by read only the index whose ids regex matched 'D1', so decision ids A<n>, M<n>, TS<n> left it silently off"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        decisions = ("# Decision log\nIntro.\n\n## A1. Old choice (2026-01-05; status: accepted)\n- **Decision:** x\n\n"
+                     "## A2. Named choice (2026-12-10; status: accepted)\n- **Decided by:** Dana (PM)\n- **Decision:** y\n\n"
+                     "## A3. Drop the tab (2026-12-12; status: accepted)\n- **Decision:** the user wants it gone\n")
+        toml = ("[[indexes]]\nfile = \"docs/DECISIONS.md\"\npattern = '^## (A\\d+)\\.\\s*(.+)$'\nids = '\\bA[1-9]\\d*\\b'\n")
+        fixture(root, {"docs/DECISIONS.md": decisions, "docmap.toml": toml})
+        sh(root, "git", "-c", "user.name=Bob", "-c", "user.email=b@b", "commit", "-q", "--allow-empty", "-m", "bob's work")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("2 decision entries have no Decided by line and 2 people commit here" in p.stdout,
+               "O69: with decision ids A<n> and two people in git log, the entries without Decided by are counted (A1, A3)", p)
+        (root / "docmap.toml").write_text('decided_by_index = "docs/ELSEWHERE.md"\n' + toml, encoding="utf-8")
+        p = docmap(root, "check")
+        expect("decided_by_index" in p.stdout and "docs/ELSEWHERE.md" in p.stdout and "docs/DECISIONS.md" in p.stdout,
+               "O69: a decided_by_index that names no configured index is reported with the files it could be, not ignored", p)
+
+
+@case("core", "6.9.0")
+def o70_two_runs_at_one_path_stay_two_rows():
+    """O70: two ledger records with one --path collapsed into one RUNS.md row, and check then said the second run was not in RUNS.md"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docmap.toml": '[runs]\nmanifests = "outputs/**/manifest.json"\ncolumns = {run = "run_id", commit = "commit", note = "note"}\n'
+                                      'results_provenance = "off"\n',
+                       "docs/RESULTS.md": "# Results\n\n## 1. Second run\n- Run: r2\n"})
+        p = docmap(root, "runs", "add", "r1", "--path", "/scratch/shared")
+        expect(p.returncode == 0 and "also the path of" not in p.stderr, "O70: the first record at a path adds quietly", p)
+        p = docmap(root, "runs", "add", "r2", "--path", "/scratch/shared")
+        expect(p.returncode == 0 and "also the path of r1" in p.stderr, "O70: a second record at the same path warns, naming the other run, and still adds", p)
+        docmap(root, "runs")
+        rows = (root / "docs/RUNS.md").read_text(encoding="utf-8")
+        expect("| r1 |" in rows and "| r2 |" in rows, "O70: both records are rows of the run index", p)
+        docmap(root, "runs")
+        expect((root / "docs/RUNS.md").read_text(encoding="utf-8") == rows, "O70: refreshing again changes nothing (carried-over rows of one path stay two)", p)
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("references run 'r2'" not in p.stdout, "O70: check finds r2 in RUNS.md", p)
+
+
+@case("core", "6.9.0")
+def o74_runs_add_checks_that_the_path_exists():
+    """O74: `runs add` recorded wrong cluster paths twice without a word; it now looks the path up (here, or over ssh under a path_hosts prefix)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "proj"
+        root.mkdir()
+        toml = '[runs]\ncolumns = {run = "run_id"}\n'
+        fixture(root, {"docmap.toml": toml})
+        (root / "outputs/r1").mkdir(parents=True)
+        p = docmap(root, "runs", "add", "r1", "--path", "outputs/r1")
+        expect(p.returncode == 0 and "warning" not in p.stderr, "O74: an existing path relative to the repository adds quietly", p)
+        p = docmap(root, "runs", "add", "r2", "--path", "outputs/r_typo")
+        expect(p.returncode == 0 and "outputs/r_typo does not exist in this repository" in p.stderr, "O74: a missing relative path warns, and the record is still written", p)
+        p = docmap(root, "runs", "add", "r3", "--path", "/cluster/home/me/r3")
+        expect("no [runs] path_hosts prefix covers it" in p.stderr or "path_hosts" in p.stderr, "O74: an absolute path that is not here and has no host says so instead of passing", p)
+        bindir = Path(tmp) / "bin"
+        bindir.mkdir()
+        log = Path(tmp) / "ssh.log"
+        (bindir / "ssh").write_text(f'#!/bin/sh\necho "$@" >> "{log}"\ncase "$*" in *missing*) exit 1;; *down*) echo "no route" >&2; exit 255;; esac\nexit 0\n', encoding="utf-8")
+        (bindir / "ssh").chmod(0o755)
+        env = {**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"]}
+        run = lambda *a: subprocess.run([*CMD, *a], cwd=root, capture_output=True, text=True, env=env)
+        (root / "docmap.toml").write_text(toml + 'path_hosts = [{prefix = "/cluster/home/me", host = "cluster", timeout = 7}]\n', encoding="utf-8")
+        p = run("runs", "add", "r4", "--path", "/cluster/home/me/r4")
+        logged = log.read_text(encoding="utf-8") if log.exists() else ""
+        expect(p.returncode == 0 and "warning" not in p.stderr and "ConnectTimeout=7" in logged and "BatchMode=yes" in logged and "cluster" in logged,
+               "O74: a path under a path_hosts prefix is looked up with one ssh test -e on that host (batch mode, the configured timeout)", p)
+        p = run("runs", "add", "r5", "--path", "/cluster/home/me/missing_r5")
+        expect(p.returncode == 0 and "does not exist on cluster" in p.stderr, "O74: a path missing on the host warns, and the record is still written", p)
+        p = run("runs", "add", "r6", "--path", "/cluster/home/me/down")
+        expect(p.returncode == 0 and "could not be checked on cluster" in p.stderr and "no route" in p.stderr, "O74: an unreachable host is reported as unchecked, not as a missing path", p)
+        (root / "docmap.toml").write_text(toml + 'path_hosts = [{prefix = "/cluster/home/me", host = "cluster"}]\n', encoding="utf-8")
+        p = run("runs", "add", "r7", "--path", "/cluster/home/me/r7")
+        expect(p.returncode != 0 and "timeout" in (p.stdout + p.stderr), "O74: a path_hosts entry without a timeout is an error (no default: it depends on the cluster)", p)
+
+
+@case("git", "6.9.0")
+def o71_merge_fix_never_stages_a_hand_written_conflict():
+    """O71: a hand-written conflict in a file with a docmap block was regenerated, then staged with its markers, so `git commit --no-edit` succeeded"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"demo/README.md": "# demo/\n\nThe demo package.\n"})
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-q", "-m", "base")
+        for branch, prose in (("b1", "Branch line."), ("main", "Main line.")):
+            if branch != "main":
+                sh(root, "git", "checkout", "-q", "-b", branch)
+            else:
+                sh(root, "git", "checkout", "-q", "main")
+            (root / f"demo/{branch}.py").write_text(f'"""From {branch}."""\n', encoding="utf-8")
+            (root / "demo/README.md").write_text(f"# demo/\n\nThe demo package. {prose}\n", encoding="utf-8")
+            docmap(root, "update")
+            sh(root, "git", "add", "-A")
+            sh(root, "git", "commit", "-q", "-m", branch)
+        sh(root, "git", "merge", "b1")
+        p = docmap(root, "merge-fix")
+        unmerged = sh(root, "git", "diff", "--name-only", "--diff-filter=U").stdout.splitlines()
+        expect("demo/README.md" in unmerged and "<<<<<<< " in (root / "demo/README.md").read_text(encoding="utf-8") and "demo/README.md" in p.stdout,
+               "O71: a hand-written conflict in a file with a docmap block stays unmerged and is named", p)
+        c = sh(root, "git", "commit", "--no-edit")
+        expect(c.returncode != 0, "O71: so the merge commit is refused until the person resolves it", c)
+        sh(root, "git", "add", "-A")   # what a careless `git add -A` would do
+        sh(root, "git", "commit", "-q", "--no-edit")
+        p = docmap(root, "check")
+        expect("demo/README.md: unresolved merge conflict" in p.stdout and p.returncode != 0, "O71: check fails on conflict markers that were committed", p)
+
+
+@case("core", "6.9.0")
+def o75_results_add_numbers_validates_and_appends():
+    """O75: RESULTS sections were assembled by line surgery on helper drafts; `results add` numbers a draft, checks its run ids and appends it"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docmap.toml": '[runs]\ncolumns = {run = "run_id"}\n',
+                       "docs/RESULTS.md": "# Results\n\nThe log.\n\n## 1. First (2026-11-01)\n- **Run:** `run_a` | **Commit:** `abc1234` | **Config:** `c.json` | **Date:** `2026-11-01`\n"
+                                          "- **Command:** `go`\n- **Output:** `out/a`\n\n## 4b. Fourth-b (2026-11-02)\n- Run: run_a\n"})
+        docmap(root, "runs", "add", "run_a", "--path", "/scratch/a")
+        docmap(root, "runs")
+        draft = root / "draft.md"
+        full = ("## N. Lower bound on the gap (2026-12-18)\n- **Run:** `run_a` | **Commit:** `abc1234` | **Config:** `c.json` | **Date:** `2026-12-18`\n"
+                "- **Command:** `go`\n- **Output:** `out/b`\n\nThe gap is 2 points.\n")
+        draft.write_text(full, encoding="utf-8")
+        before = (root / "docs/RESULTS.md").read_text(encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        after = (root / "docs/RESULTS.md").read_text(encoding="utf-8")
+        expect(p.returncode == 0 and after.startswith(before.rstrip("\n")) and "\n\n## 5. Lower bound on the gap (2026-12-18)\n" in after
+               and after.endswith("The gap is 2 points.\n") and "warning" not in p.stderr,
+               "O75: the draft's placeholder number becomes the next number (5 after 4b) and the entry is appended at the end", p)
+        draft.write_text(full.replace("`run_a` |", "`run_zz` |").replace("## N.", "## 9."), encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode != 0 and "run_zz" in (p.stdout + p.stderr) and (root / "docs/RESULTS.md").read_text(encoding="utf-8") == after,
+               "O75: a run id that is not in the run index stops it, naming the id, and nothing is written", p)
+        draft.write_text("## Thin entry\nJust prose.\n", encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode == 0 and "## 6. Thin entry" in (root / "docs/RESULTS.md").read_text(encoding="utf-8") and "provenance" in p.stderr,
+               "O75: a heading without a number is numbered too, and missing provenance fields are warned about", p)
+        draft.write_text("## 1. One\nx\n\n## 2. Two\ny\n", encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode != 0 and "more than one" in (p.stdout + p.stderr), "O75: a draft with two numbered entries is refused", p)
+
+
+@case("git", "6.9.0")
+def o73_worktrees_new_links_the_ignored_folders():
+    """O73: every helper worktree needed its git-ignored data folders and AGENTS.local.md linked by hand; `worktrees new` does it from worktree_links"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "proj"
+        root.mkdir()
+        fixture(root, {".gitignore": "data\nAGENTS.local.md\n", "docmap.toml": 'worktree_links = ["data", "AGENTS.local.md"]\n'})
+        (root / "data").mkdir()
+        (root / "data/big.bin").write_text("x", encoding="utf-8")
+        (root / "AGENTS.local.md").write_text("machine facts\n", encoding="utf-8")
+        p = docmap(root, "worktrees", "new", "helper")
+        wt = Path(tmp) / "proj-helper"
+        branches = sh(root, "git", "branch", "--format=%(refname:short)").stdout.split()
+        expect(p.returncode == 0 and wt.is_dir() and "helper" in branches and (wt / "data/big.bin").read_text(encoding="utf-8") == "x"
+               and (wt / "AGENTS.local.md").is_symlink() and (wt / "docmap.toml").exists(),
+               "O73: worktrees new makes ../<repo>-NAME on branch NAME and links the configured ignored folder and file from the main checkout", p)
+        status = sh(wt, "git", "status", "--porcelain").stdout
+        expect("data" not in status and "AGENTS.local.md" not in status, "O73: git does not see the links as untracked files in the new worktree", p)
+        p = docmap(root, "worktrees", "new", "helper")
+        expect(p.returncode != 0 and "already exists" in (p.stdout + p.stderr), "O73: a name that is taken is refused", p)
+        (root / "docmap.toml").write_text('worktree_links = ["data", "nothing_here", "docmap.toml"]\n', encoding="utf-8")
+        p = docmap(root, "worktrees", "new", "other")
+        msg = p.stdout + p.stderr
+        expect(p.returncode != 0 and "nothing_here" in msg and "docmap.toml" in msg and "tracked" in msg and not (Path(tmp) / "proj-other").exists()
+               and "other" not in sh(root, "git", "branch", "--format=%(refname:short)").stdout.split(),
+               "O73: a link that is missing or tracked stops it before anything is created, naming each", p)
+        # a merged worktree holding only links is removable: a link holds none of the worktree's own data
+        (root / "docmap.toml").write_text('worktree_links = ["data", "AGENTS.local.md"]\n', encoding="utf-8")
+        sh(wt, "git", "commit", "-q", "--allow-empty", "-m", "work")
+        sh(root, "git", "merge", "-q", "helper")
+        p = docmap(root, "worktrees", "--remove")
+        expect(not wt.exists() and (root / "data/big.bin").exists(), "O73: worktrees --remove deletes a merged worktree whose only ignored files are links, and leaves the linked data alone", p)
+        (root / ".gitignore").write_text("data/\nAGENTS.local.md\n", encoding="utf-8")
+        sh(root, "git", "commit", "-q", "-am", "dir-only pattern")
+        p = docmap(root, "worktrees", "new", "third")
+        expect(p.returncode == 0 and "untracked" in p.stderr and "data" in p.stderr, "O73: a dir-only .gitignore pattern (data/) does not match the link: the command says so", p)
+
+
+@case("lifecycle", "6.9.0")
+def o77_guide_path_check_sees_through_a_symlinked_ignored_folder():
+    """O77: in a worktree whose git-ignored data/models is a symlink, `git check-ignore` failed ("beyond a symbolic link") and a guide's data path was reported missing"""
+    stamp_today = today.isoformat()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "proj"
+        root.mkdir()
+        page = f"# Models\nStatus: current (verified {stamp_today})\n\nThe neuron model sits in `data/models/smith_2013/NEURON`. Gone: `demo/missing.py`.\n"
+        fixture(root, {".gitignore": "data/\n", "docs/guide/README.md": f"# Guide\nStatus: current (verified {stamp_today})\n\n- [Models](models.md)\n",
+                       "docs/guide/models.md": page})
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-q", "-m", "guide")
+        p = docmap(root, "check")
+        expect("data/models/smith_2013/NEURON" not in p.stdout, "O77: in the main checkout a git-ignored data path is not reported", p)
+        wt = Path(tmp) / "wt"
+        sh(root, "git", "worktree", "add", "-q", "-b", "helper", str(wt))
+        (wt / "data").mkdir()
+        shared = Path(tmp) / "shared_models"
+        shared.mkdir()
+        os.symlink(shared, wt / "data/models")
+        p = docmap(wt, "check")
+        expect("data/models/smith_2013/NEURON" not in p.stdout, "O77: in a worktree where data/models is a symlink to a shared folder the path is still not reported", p)
+        (wt / "data/models").unlink()
+        os.symlink(Path(tmp) / "gone", wt / "data/models")
+        p = docmap(wt, "check")
+        expect("data/models/smith_2013/NEURON" not in p.stdout, "O77: nor when the link is broken (its target is on another machine)", p)
+        expect("demo/missing.py" in p.stdout, "O77: a path that is under no ignored folder is still reported (the fix does not silence the check)", p)
+
+
 @case("git", "6.8.0")
 def o67_worktrees_remove_keeps_ignored_run_outputs():
     """O67: worktrees --remove kept nothing of a merged worktree's git-ignored outputs/; now it keeps the worktree unless --force"""
@@ -2755,6 +2967,161 @@ def public_export_replaces_the_tree_from_the_ref_and_never_publishes():
 
 
 
+@case("git", "6.9.0")
+def o79_export_removes_the_public_table_from_an_exported_pyproject():
+    """O79: pyproject.toml is exported, and [tool.docmap.public] (people, leak_patterns) lived in it: the export dropped the table
+    and its leak check no longer flagged the configuration; a table it cannot drop cleanly stops the export"""
+    pyproject = ('[project]\nname = "demo"\nversion = "0.1.0"\n\n[tool.docmap.public]\ninclude = ["demo/**", "pyproject.toml"]\n'
+                 'people = ["Zoltan Quux"]\nleak_patterns = ["TODO-private"]\n\n[[tool.docmap.forbid]]\nsource = "demo.core"\nimports = ["json"]\nreason = "core stays pure"\n')
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, "", {"pyproject.toml": pyproject})
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect(p.returncode == 0 and "leaks: none found" in p.stdout and "tool.docmap.public" in p.stdout,
+               "O79: a dry run is clean (the config is not a leak) and says the table is removed from the export", p)
+        p = docmap(root, "check")
+        expect("would leak" not in p.stdout, "O79: check does not warn about the configuration in pyproject.toml", p)
+        public_repo(pub, {"keep.txt": b"k\n"})
+        p = docmap(root, "export", "--to", str(pub))
+        text = (pub / "pyproject.toml").read_text(encoding="utf-8") if (pub / "pyproject.toml").exists() else ""
+        expect(p.returncode == 0 and "Zoltan" not in text and "TODO-private" not in text and "tool.docmap.public" not in text,
+               f"O79: the exported pyproject.toml has no public table ({text!r})", p)
+        expect('name = "demo"' in text and "[[tool.docmap.forbid]]" in text and 'reason = "core stays pure"' in text,
+               "O79: the rest of pyproject.toml, tables after the public one included, is exported unchanged", p)
+        (root / "pyproject.toml").write_text(pyproject.replace("[tool.docmap.public]\n", "[tool.docmap]\npublic.include = [\"demo/**\", \"pyproject.toml\"]\n"), encoding="utf-8")
+        sh(root, "git", "commit", "-qam", "dotted")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect(p.returncode == 1 and "pyproject.toml" in p.stdout + p.stderr and "docmap.toml" in p.stdout + p.stderr,
+               "O79: a public table that cannot be removed cleanly is an error that points to docmap.toml", p)
+
+
+@case("git", "6.9.0")
+def o80_private_doc_names_match_paths_and_links_not_bare_names():
+    """O80: a tool's own cache file named STATUS.md gave 6 findings; now the status file's configured path (docs/STATUS.md) and links that
+    resolve to it are findings, a bare name in code or prose is not"""
+    files = {"demo/cache.py": '"""Cache."""\nCACHE = "~/.cache/tool/STATUS.md"   # not the project status\nOTHER = "/var/tool/docs/STATUS.md"\n',
+             "docs/guide.md": "# Guide\n\nSee [the status](STATUS.md) and [the log](../docs/WORKLOG.md). The file STATUS.md in prose is fine.\n"}
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, '[public]\ninclude = ["demo/**", "docs/guide.md", "README.md"]\n', {**files, "README.md": "# Demo\n\nSee docs/STATUS.md and ./docs/DECISIONS.md.\n"})
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        out = p.stdout
+        expect("demo/cache.py:" not in out, "O80: a STATUS.md name in code strings (a cache path, an absolute path) is not a private doc", p)
+        expect("docs/guide.md:3: private doc: STATUS.md" in out and "docs/guide.md:3: private doc: ../docs/WORKLOG.md" in out,
+               "O80: a Markdown link that resolves to the status or worklog file is a finding, in the form the link was written", p)
+        expect("docs/guide.md:3: private doc: STATUS.md" in out and out.count("docs/guide.md:3: private doc") == 2,
+               "O80: the bare name in prose adds no finding", p)
+        expect("README.md:3: private doc: docs/STATUS.md" in out and "README.md:3: private doc: ./docs/DECISIONS.md" in out,
+               "O80: the configured path itself (also behind ./) is still a finding", p)
+
+
+@case("git", "6.9.0")
+def o81_dry_run_worktree_plans_the_working_tree():
+    """O81: every fix during the first dry runs needed a commit and a re-tag; --dry-run --worktree plans the working tree (tracked and
+    untracked files), and a real export still takes exactly one commit"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, PUBLIC_TOML)
+        (root / "demo/core.py").write_text('"""Core, edited."""\n\nTODO = "see docs/STATUS.md"\n', encoding="utf-8")
+        (root / "demo/new.py").write_text('"""New, untracked."""\n', encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect(p.returncode == 0 and "demo/new.py" not in p.stdout, "O81: a plain dry run plans the committed tree: no leak, no untracked file", p)
+        p = docmap(root, "export", "--to", str(pub), "--dry-run", "--worktree")
+        expect(p.returncode == 1 and "demo/core.py:3: private doc: docs/STATUS.md" in p.stdout and "  + demo/new.py" in p.stdout and "working tree" in p.stdout,
+               "O81: --worktree plans the working tree: the edited file's leak and the untracked file show", p)
+        (root / "demo/core.py").write_text('"""Core, fixed."""\n', encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run", "--worktree")
+        expect(p.returncode == 0 and "leaks: none found" in p.stdout and "nothing was written" in p.stdout and not pub.exists(),
+               "O81: after the fix in the working tree the plan is clean, with nothing committed and nothing written", p)
+        p = docmap(root, "export", "--to", str(pub), "--worktree")
+        expect(p.returncode == 1 and "--dry-run" in p.stdout + p.stderr and not pub.exists(), "O81: --worktree without --dry-run is refused (a release is one commit)", p)
+        p = docmap(root, "export", "--to", str(pub), "--dry-run", "--worktree", "--ref", "HEAD")
+        expect(p.returncode == 1 and "--ref" in p.stdout + p.stderr, "O81: --worktree and --ref together are refused", p)
+
+
+@case("lifecycle", "6.9.0")
+def o82_check_resolves_links_to_a_public_rename():
+    """O82: a doc written for the public layout links the rename target (docs/design_0.1.md); check failed it in the private repo,
+    while linking the private path fails the export"""
+    toml = ('[public]\ninclude = ["demo/**", "README.md"]\n'
+            'rename = {"docs/public/design.md" = "docs/design_0.1.md", "docs/public/index.md" = "docs/index.md"}\n')
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, toml, {
+            "README.md": f"# Demo\nStatus: current (verified {today.isoformat()})\n\nState: [STATUS](docs/STATUS.md). Design: [design](docs/design_0.1.md), [folder](docs/).\nGone: [x](docs/gone.md).\n",
+            "docs/public/design.md": "# Design\n\nThe design.\n",
+            "docs/public/index.md": "# Index\n\nSee [guide](guide.md) and [design](design_0.1.md); not [there](nothing.md).\n",
+            "docs/guide.md": "# Guide\n\nThe guide.\n"})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        broken = sorted(re.findall(r"^error: (\S+): broken link -> (\S+)", p.stdout, re.M))
+        expect(broken == [("README.md", "docs/gone.md"), ("docs/public/index.md", "nothing.md")],
+               f"O82: only the links that exist in neither layout are broken: a rename target resolves as its source, and a renamed page's links read from its public folder ({broken})", p)
+
+
+@case("git", "6.9.0")
+def o85_leak_check_flags_mentions_of_files_the_export_lacks():
+    """O85: a folder README under an exported folder pointed at docs/ARCHITECTURE.md and tools/docmap.py, which the public repo lacks,
+    and the leak check passed; it now flags a mention of a tracked file that is not in the export"""
+    files = {"demo/README.md": "# demo/\n\nThe demo package; design in docs/ARCHITECTURE.md and docs/notes/design.md, code in demo/core.py.\nNot a file: docs/nothing.md. Bare ARCHITECTURE.md.\n",
+             "docs/ARCHITECTURE.md": "# Architecture\n\nThe packages.\n", "docs/notes/design.md": "# Design\n\nNotes.\n"}
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, '[public]\ninclude = ["demo/**", "README.md", "docs/notes/**"]\n', files)
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        out = p.stdout
+        expect("demo/README.md:3: private path: docs/ARCHITECTURE.md" in out, "O85: a mention of a tracked file the export lacks is a finding", p)
+        expect(out.count("private path: ") == 1 and "leaks: 1 finding" in out,
+               "O85: exported files, files the repo does not have and bare names are not", p)
+        (root / "docmap.toml").write_text('[public]\ninclude = ["demo/**", "README.md", "docs/notes/**"]\nleak_allow = ["demo/README.md:docs/ARCHITECTURE.md"]\n', encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect(p.returncode == 0 and "private path" not in p.stdout, "O85: leak_allow accepts it", p)
+
+
+@case("git", "6.9.0")
+def o89_export_counts_and_removes_only_files_the_public_repo_keeps():
+    """O89: '20 removed' when one file was removed in git: 19 were git-ignored __pycache__ files left by the release's test run;
+    the summary and the removal skip what the public repository ignores"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pub = public_fixture(tmp, '[public]\ninclude = ["demo/**", "README.md"]\nrename = {"docs/public/gitignore.txt" = ".gitignore"}\n', {"docs/public/gitignore.txt": "__pycache__/\n"})
+        public_repo(pub, {"keep.txt": b"k\n"})
+        p = docmap(root, "export", "--to", str(pub))
+        expect(p.returncode == 0, "O89: the first export succeeds", p)
+        sh(pub, "git", "add", "-A")
+        sh(pub, "git", "commit", "-qm", "release")
+        (pub / "demo/__pycache__").mkdir()
+        (pub / "demo/__pycache__/core.cpython-312.pyc").write_bytes(b"\0pyc")
+        (pub / "stale.txt").write_text("old\n", encoding="utf-8")
+        p = docmap(root, "export", "--to", str(pub), "--dry-run")
+        expect("1 removed" in p.stdout and "__pycache__" not in p.stdout and "  - stale.txt" in p.stdout,
+               "O89: the plan counts only the file the public repo would lose, not its ignored files", p)
+        p = docmap(root, "export", "--to", str(pub))
+        expect(p.returncode == 0 and "1 removed" in p.stdout and not (pub / "stale.txt").exists() and (pub / "demo/__pycache__/core.cpython-312.pyc").exists(),
+               "O89: a real export removes the stale file and leaves the ignored one alone", p)
+
+
+@case("lifecycle", "6.9.0")
+def o86_o88_guide_may_be_one_markdown_file_and_the_readme_can_be_the_guide():
+    """O86, O88: guide_dir took only a folder with its README, so a project whose manual is one file (docs/guide.md), or is its README,
+    could not switch the users checks on; guide_dir now names a folder or one Markdown file, and a configured one that is missing says so"""
+    stamp_today = today.isoformat()
+    guide = [f"# Manual", f"Status: current (verified {stamp_today})", "", "Real: `demo/core.py`. Gone: `demo/missing.py`.", "```bash", "python -m demo.nothing", "```"]
+    readme = f"# Demo\nStatus: current (verified {stamp_today})\n\nState: [STATUS](docs/STATUS.md).\n\nGone: `demo/gone.py`.\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"README.md": readme, "docs/guide.md": "\n".join(guide) + "\n", "docmap.toml": 'guide_dir = "docs/guide.md"\n'})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        ws = "\n".join(ln for ln in p.stdout.splitlines() if ln.startswith("warning:"))
+        expect("docs/guide.md:4: names `demo/missing.py`" in ws and "docs/guide.md:6: `python -m demo.nothing`" in ws and "README.md:6: names `demo/gone.py`" in ws,
+               "O88: a one-file guide and the README are checked for backticked paths and python -m modules", p)
+        expect("no README.md index" not in p.stdout and "does not link" not in ws, "O88: a one-file guide needs no index", p)
+        (root / "docmap.toml").write_text('guide_dir = "README.md"\n', encoding="utf-8")
+        p = docmap(root, "check")
+        ws = "\n".join(ln for ln in p.stdout.splitlines() if ln.startswith("warning:"))
+        expect("README.md:6: names `demo/gone.py`" in ws and "docs/guide.md" not in ws and "no README.md index" not in p.stdout,
+               "O86: guide_dir = README.md turns the checks on for a README that is the guide, with no docs/guide folder", p)
+        (root / "docmap.toml").write_text('guide_dir = "docs/manual"\n', encoding="utf-8")
+        p = docmap(root, "check")
+        expect("guide_dir" in p.stdout and "docs/manual" in p.stdout and "does not exist" in p.stdout,
+               "O86: a configured guide_dir that does not exist warns instead of switching the checks off silently", p)
+
+
 @case("core", "6.6.0")
 def o59_an_upgraded_package_keeps_its_readme():
     """O59: replacing tools/docmap/ on an upgrade (rm -rf, cp -r) left no purpose paragraph, so update wrote a TODO stub
@@ -2949,6 +3316,88 @@ def changes_catalogue_covers_every_release():
     expect("## Waiting for the owner" in st and "carried forward" in st, "the STATUS template has Waiting for the owner, carried forward")
     expect("**Fail loudly; no silent fallbacks.**" in tpl and "belong to the project, not to whoever caused them" in tpl
            and "never re-date a doc or a Works row you did not verify" in tpl, "the AGENTS template has fail-loudly and warning ownership")
+
+
+@case("core", "6.9.0")
+def o76_template_git_and_ci_rules_learned_the_hard_way():
+    """O76: pull with --rebase=merges (plain --rebase flattens a local --no-ff merge); run check after the last STATUS/WORKLOG
+    edit (a per-clone pre-commit hook); pytest.importorskip before any import that pulls the blocked package in"""
+    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    start = tpl.split("## Start of every session", 1)[1].split("\n## ", 1)[0]
+    expect("git pull --rebase=merges" in start and "git pull --rebase=merges" in skill and "`git pull --rebase`" not in start + skill,
+           "O76(1): the session start and SKILL.md's Defaults pull with --rebase=merges")
+    git = tpl.split("\n## Git", 1)[1]
+    expect("pre-commit" in git and "working tree" in git and "STATUS" in git, "O76(2): the Git section runs check after the last STATUS edit, hook optional")
+    expect("importorskip` before any import" in git, "O76(3): the pre-push line puts importorskip before the imports")
+    testing = (SKILL_DIR / "references/testing.md").read_text(encoding="utf-8").split("## 5.", 1)[1]
+    expect("before any import that pulls the package in" in testing, "O76(3): testing.md section 5 says where importorskip goes")
+
+
+@case("core", "6.9.0")
+def o72_paired_components_agree_by_record():
+    """O72: two components that must compute the same object drifted for days through a flag on one side and an exclusion list;
+    the template carries the rule and testing.md section 6 the safeguards (contract record, justified exclusions, D entry
+    for an option with an effect, paired agreement with a direction test, legacy key values)"""
+    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    conv = tpl.split("## Conventions", 1)[1].split("\n## ", 1)[0]
+    expect("**Two sides of one computation agree by record.**" in conv and "section 6" in conv, "O72: the Conventions rule, pointing at testing.md")
+    text = (SKILL_DIR / "references/testing.md").read_text(encoding="utf-8")
+    sec = text.split("## 6.", 1)[1] if "## 6." in text else ""
+    expect(all(k in sec for k in ("field by field", "not classified", "Exclusion lists are claims", "D entry", "sign test", "legacy value")),
+           "O72: testing.md section 6 holds the contract, exclusion, decision, paired-agreement and legacy-value safeguards")
+    cons = (SKILL_DIR / "references/consolidation.md").read_text(encoding="utf-8")
+    expect("**Exclusion lists.**" in cons, "O72: the consolidation checkpoint re-reads the exclusion lists")
+
+
+@case("lifecycle", "6.9.0")
+def o78_resolved_reviews_and_dated_records_retire_at_once():
+    """O78: resolved reviews, dated one-off records and done plans stayed in docs/ for weeks because archive ran only at
+    milestones; the template retires them in the commit that finishes them, and the plan of a merged branch is archived at merge"""
+    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    row = next((l for l in tpl.splitlines() if l.startswith("| resolve the last open finding of a review")), "")
+    expect("historical (resolved" in row and "historical (record of" in row and "not at the next milestone" in row,
+           "O78: a maintenance row retires a resolved review or a dated record in the same commit and archives it that session")
+    done = next((l for l in tpl.splitlines() if l.startswith("| finish a line of work")), "")
+    expect("archive --apply" in done and "merge" in done, "O78: finishing a line of work archives its plan (the lead, at a branch's merge)")
+    other = (SKILL_DIR / "templates/other-docs.md").read_text(encoding="utf-8")
+    expect("historical (record of <date>)" in other and "in the commit that resolves the last one" in other,
+           "O78: other-docs.md gives reviews and dated records their retiring Status lines")
+    # the Status forms the template asks for are read as retired by docmap
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docs/reviews/2026-12-01-audit.md": "# Audit\n\nStatus: historical (resolved 2026-12-19)\n",
+                       "docs/smoke_2026-12-02.md": "# Smoke\n\nStatus: historical (record of 2026-12-02)\n"})
+        p = docmap(root, "archive")
+        expect("2026-12-01-audit.md" in p.stdout and "smoke_2026-12-02.md" in p.stdout, "O78: archive lists both as retired", p)
+
+
+@case("core", "6.9.0")
+def o83_test_tiers_are_an_offer_when_the_suite_is_a_gate():
+    """O83: retrofit 8a made the slow tier a do; on a project whose default run is the release gate and documented to outside
+    contributors the owner declined. Retrofit 8a, upgrade 6c and testing.md section 1 make it an offer there"""
+    retro = (SKILL_DIR / "references/retrofit.md").read_text(encoding="utf-8")
+    up = (SKILL_DIR / "references/upgrade.md").read_text(encoding="utf-8")
+    testing = (SKILL_DIR / "references/testing.md").read_text(encoding="utf-8").split("## 2.", 1)[0]
+    step = next((l for l in retro.splitlines() if l.startswith("8a.")), "")
+    expect("release gate" in step and "offer, not a do" in step, "O83: retrofit 8a is an offer when the default run is the release gate")
+    expect("an offer instead when the default run is the release gate" in up, "O83: upgrade 6c says the same")
+    expect("Offer, do not impose" in testing and "outside contributors" in testing, "O83: testing.md section 1 explains when and why")
+
+
+@case("core", "6.9.0")
+def o90_tests_retire_with_their_subject_and_get_triaged():
+    """O90 (owner, 2026-12-20): tests accumulate and many outlive the tool, diagnostic or experiment they guarded; retiring a
+    subject retires its tests, and the consolidation checkpoint triages the backlog into contract/regression/scaffolding/duplicate"""
+    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    row = next((l for l in tpl.splitlines() if l.startswith("| retire a tool, diagnostic")), "")
+    expect("tests-for" in row and "regression test" in row and "Part 3" in row, "O90: a maintenance row takes the tests with their subject")
+    cons = (SKILL_DIR / "references/consolidation.md").read_text(encoding="utf-8")
+    part = cons.split("## Part 3", 1)[1].split("\n## ", 1)[0] if "## Part 3" in cons else ""
+    expect(all(k in part for k in ("*contract*", "*regression*", "*scaffolding*", "*duplicate*", "coverage", "never drop a regression test")),
+           "O90: consolidation Part 3 has the four classes, the coverage evidence and the deletion rule")
+    other = (SKILL_DIR / "templates/other-docs.md").read_text(encoding="utf-8")
+    expect("## Tests" in other.split("Consolidation review", 1)[1], "O90: the consolidation review template has a Tests table")
 
 
 def version_key(v: str) -> tuple[int, ...]:

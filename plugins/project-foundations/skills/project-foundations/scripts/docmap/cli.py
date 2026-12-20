@@ -54,12 +54,18 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
   python tools/docmap.py runs import DIR [--path-prefix PREFIX]
                                        add or update ledger records from every manifest.json under DIR (copied back from
                                        a cluster); a note already in the ledger is kept
+  python tools/docmap.py results add DRAFT.md|-
+                                       append a drafted `## <title>` entry to the RESULTS log under the next number; every
+                                       `Run:` id must be in the run index, else nothing is written; warns on missing provenance
   python tools/docmap.py export --to DIR [--ref REF] [--dry-run]
                                        public module ([tool.docmap.public]): write the public tree of REF (default HEAD;
                                        allowlist, renames, private blocks) into the git repository DIR after a leak check;
                                        --dry-run: print the plan (added, changed, removed, binary files, leaks), write
                                        nothing. Never commits, tags or pushes: it prints the commands for you
   python tools/docmap.py local         print what can be detected about this machine, for AGENTS.local.md
+  python tools/docmap.py worktrees new NAME [--branch B] [--base REF] [--path DIR]
+                                       create a worktree (default ../<repo>-NAME, branch NAME) and symlink the git-ignored
+                                       folders and files in worktree_links (data, AGENTS.local.md) from the main checkout
   python tools/docmap.py worktrees [--remove [--force]]
                                        linked worktrees whose branch is merged; --remove removes the clean ones
                                        and deletes their branches (git branch -d). One that holds git-ignored files
@@ -98,10 +104,10 @@ from .ids import cmd_ids
 from .lifecycle import cmd_docs
 from .pack import cmd_pack
 from .public import cmd_export
-from .runs import cmd_runs
+from .runs import cmd_results, cmd_runs
 
 
-COMMANDS = {"export": cmd_export, "pack": cmd_pack, "field": cmd_field, "why": cmd_why, "key": cmd_field, "tests-for": cmd_tests_for, "update": cmd_update, "check": cmd_check, "where": cmd_where, "show": cmd_show, "uses": cmd_uses, "rotate": cmd_rotate, "runs": cmd_runs,
+COMMANDS = {"export": cmd_export, "pack": cmd_pack, "field": cmd_field, "why": cmd_why, "key": cmd_field, "tests-for": cmd_tests_for, "update": cmd_update, "check": cmd_check, "where": cmd_where, "show": cmd_show, "uses": cmd_uses, "rotate": cmd_rotate, "runs": cmd_runs, "results": cmd_results,
             "calls": cmd_calls, "deps": cmd_deps, "map": cmd_map,
             "get": cmd_get, "find": cmd_find, "depends": cmd_depends, "stats": cmd_stats, "worklog": cmd_worklog,
             "local": cmd_local, "docs": cmd_docs, "ids": cmd_ids, "worktrees": cmd_worktrees, "archive": cmd_archive,

@@ -1,18 +1,24 @@
-"""The run index: `runs` merges local run manifests and the remote ledger into docs/RUNS.md; `runs add` and `runs import` write the ledger (docs/runs/remote.jsonl)."""
+"""The run index: `runs` merges local run manifests and the remote ledger into docs/RUNS.md; `runs add` and `runs import` write the ledger (docs/runs/remote.jsonl); `results add` appends a drafted RESULTS entry whose run ids are in that index."""
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 
 from . import ctx
 from .ctx import git_run, self_cmd
 from .docs import dig
+from .lifecycle import PROVENANCE_FIELDS, result_run_warnings, results_entries, results_index
 
 USAGE = """usage: runs                      merge local manifests and the remote ledger into the run index
        runs add ID --path WHERE [--commit SHA] [--config PATH] [--note TEXT] [--set key=value ...]
-                                 add or update a ledger record (a run that has no local manifest, e.g. on a cluster)
+                                 add or update a ledger record (a run that has no local manifest, e.g. on a cluster);
+                                 warns when the path is missing (checked on the host of a matching `path_hosts` prefix, else here)
+                                 or already belongs to another record
        runs import DIR [--path-prefix PREFIX]
                                  add or update ledger records from every manifest.json under DIR"""
 
@@ -87,6 +93,35 @@ def commit_exists(sha: str) -> bool:
     return r is not None and r.returncode == 0
 
 
+def path_problem(rc: dict, path: str) -> str | None:
+    """Why `path` cannot be found, or None when it exists. A path under a `path_hosts` prefix ({prefix, host, timeout}: the
+    machine that holds it, and the seconds one `ssh host test -e` may take, which only the cluster's latency tells) is asked
+    for on that host; any other path is looked up here, relative paths from the repository root (O74)."""
+    hosts = rc.get("path_hosts") or []
+    for h in hosts:
+        if not (isinstance(h, dict) and h.get("prefix") and h.get("host") and isinstance(h.get("timeout"), (int, float)) and h["timeout"] > 0):
+            sys.exit('[tool.docmap.runs] path_hosts: each entry needs prefix, host and timeout (seconds, > 0), '
+                     'e.g. {prefix = "/cluster/home/me", host = "cluster", timeout = 20}')
+    under_prefix = [h for h in hosts if path == h["prefix"].rstrip("/") or path.startswith(h["prefix"].rstrip("/") + "/")]
+    if under_prefix:
+        h = max(under_prefix, key=lambda h: len(h["prefix"]))
+        cmd = ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={max(1, int(h['timeout']))}", h["host"], "test", "-e", shlex.quote(path)]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=h["timeout"] * 2)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            return f"could not be checked on {h['host']} ({type(e).__name__}: {e}); the record is written unverified"
+        if r.returncode == 0:
+            return None
+        if r.returncode == 1:
+            return f"does not exist on {h['host']}"
+        return f"could not be checked on {h['host']} (ssh exit {r.returncode}: {r.stderr.strip()[-200:]}); the record is written unverified"
+    p = Path(path).expanduser()
+    if (p if p.is_absolute() else ctx.ROOT / p).exists():
+        return None
+    return ("does not exist here, and no `path_hosts` prefix of the runs config covers it, so it was not looked up on another machine"
+            if p.is_absolute() else "does not exist in this repository")
+
+
 def runs_add(rc: dict, args: list[str]) -> None:
     ident, fields, sets, i = None, {}, [], 0
     flags = {"--path": "path", "--commit": "commit", "--config": "config", "--note": "note"}
@@ -117,6 +152,13 @@ def runs_add(rc: dict, args: list[str]) -> None:
         sys.exit(f"runs add {ident}: --commit {fields['commit']} is not a commit in this repository (fetch it, or give the full SHA)")
     if "config" in fields and not (ctx.ROOT / fields["config"]).exists():
         print(f"warning: --config {fields['config']} does not exist in this repository", file=sys.stderr)
+    if "path" in fields:
+        if problem := path_problem(rc, fields["path"]):
+            print(f"warning: --path {fields['path']} {problem}", file=sys.stderr)
+        for other, orec in recs.items():
+            if other != ident and str(orec.get("path") or "") == fields["path"]:
+                print(f"warning: --path {fields['path']} is also the path of {other}; both rows are kept in the run index "
+                      f"(a folder that holds several runs is fine, a pasted path is not)", file=sys.stderr)
     new: dict = {}
     set_dotted(new, key_for(rc, next(iter(rc["columns"]))), ident)
     for name, value in fields.items():
@@ -194,13 +236,13 @@ def cmd_runs(args):
         sys.exit(USAGE)
     cols, out = rc["columns"], ctx.ROOT / rc.get("out", "docs/RUNS.md")
     names = list(cols)
-    row_key = lambda path, ident: path or "#" + ident   # a run without a path is keyed by its id
+    row_key = lambda path, ident: (path, ident)   # a row is one run at one path: two runs recorded for one folder stay two rows (O70)
     rows = {}
     if out.exists():
         for ln in out.read_text(encoding="utf-8").splitlines():
             cells = [c.strip() for c in ln.strip().strip("|").split("|")]
             if ln.startswith("|") and len(cells) == len(names) + 1 and cells[0] not in (names[0], "---"):
-                rows[row_key(cells[-1], cells[0])] = cells  # keyed by path: run ids repeat across experiments
+                rows[row_key(cells[-1], cells[0])] = cells  # keyed by path and id: run ids repeat across experiments
     ledger = read_ledger(rc)
     rows = {k: r for k, r in rows.items() if r[0] not in ledger}   # the ledger is canonical for its runs: its rows replace the carried-over ones
     ledger_vals = {i: [cell(dig(rec, cols[n])) for n in names] for i, rec in ledger.items()}
@@ -214,6 +256,8 @@ def cmd_runs(args):
             continue
         vals = [cell(dig(data, cols[n])) for n in names]
         path = mf.parent.relative_to(ctx.ROOT).as_posix()
+        for k in [k for k in rows if k[0] == path and k[1] not in ledger]:
+            del rows[k]   # the manifest is what the folder holds now: a carried-over row of another run at this path is stale
         if (ident := vals[0]) in ledger:   # the local manifest wins for its columns; the ledger fills the rest and keeps its note
             rows.pop(row_key(ledger_path[ident], ident), None)
             vals = [v or ledger_vals[ident][k] for k, v in enumerate(vals)]
@@ -229,3 +273,51 @@ def cmd_runs(args):
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(text) + "\n", encoding="utf-8")
     print(f"{out.relative_to(ctx.ROOT)}: {len(order)} run(s)")
+
+
+RESULTS_USAGE = """usage: results add DRAFT.md|-    append the drafted entry to the RESULTS log (the index file whose name says RESULTS)
+                                 under the next free number; the draft is one `## <title>` section (a leading number,
+                                 `N.` or `<n>.` is replaced), and every `Run:` id it names must be in the run index,
+                                 else nothing is written"""
+RESULTS_HEADING = re.compile(r"^(#{2,3})[ \t]+(?:(?:\d+[a-z]?|[Nn]|<[Nn]>|\?|#)\.[ \t]+)?(\S.*)$")   # "## 12. Title", "## N. Title", "## Title"
+
+
+def cmd_results(args):
+    if len(args) != 2 or args[0] != "add":
+        sys.exit(RESULTS_USAGE)
+    src = args[1]
+    draft = (sys.stdin.read() if src == "-" else Path(src).read_text(encoding="utf-8")).strip("\n")
+    lines = draft.splitlines()
+    if not lines or not (m := RESULTS_HEADING.match(lines[0])):
+        sys.exit("results add: the draft must start with a `## <title>` heading (a number before the title is replaced)")
+    path, pattern = results_index()
+    p = ctx.ROOT / path
+    if not p.exists():
+        sys.exit(f"results add: {path} does not exist; create it first (templates/other-docs.md shows the entry form)")
+    before = p.read_text(encoding="utf-8")
+    entries = results_entries(path, pattern)
+    nums = [int(n.group()) for _l, i, _h, _b in entries if (n := re.match(r"\d+", i))]
+    number = max(nums, default=0) + 1
+    heading = f"{m.group(1)} {number}. {m.group(2).strip()}"
+    if not re.match(pattern, heading):
+        sys.exit(f"results add: the heading `{heading}` does not match this project's RESULTS index pattern {pattern}")
+    entry = "\n".join([heading] + lines[1:]).rstrip() + "\n"
+    if any(re.match(pattern, ln) for ln in lines[1:]):
+        sys.exit("results add: the draft holds more than one numbered entry; add them one at a time")
+    start = before.rstrip("\n").count("\n") + 3   # the entry's heading line once appended after one blank line
+    after = before.rstrip("\n") + "\n\n" + entry
+    # validate on the real file with the real checks, and put the old text back if a run id is unknown
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(after, encoding="utf-8")
+    os.replace(tmp, p)
+    problems = [w for w in result_run_warnings() if int(w.split(":")[1]) >= start]
+    if problems:
+        tmp.write_text(before, encoding="utf-8")
+        os.replace(tmp, p)
+        sys.exit("results add: nothing written.\n" + "\n".join(f"  {w.split(': ', 1)[1]}" for w in problems)
+                 + f"\n  register the run first (`python {self_cmd()} runs add ID --path WHERE`, then `runs`), or fix the id in the draft")
+    clean = entry.replace("**", "")
+    lacking = [name for name, rx in PROVENANCE_FIELDS if not rx.search(clean)]
+    print(f"{path}: added '{heading}' (line {start}); `python {self_cmd()} update` refreshes the index")
+    if lacking:
+        print(f"warning: entry {number} lacks provenance field(s): {', '.join(lacking)} (check will warn)", file=sys.stderr)

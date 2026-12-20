@@ -1,12 +1,13 @@
-"""Git-facing commands: update, merge-fix, merge-driver, worklog, rotate, worktrees, next, why."""
+"""Git-facing commands: update, merge-fix, merge-driver, worklog, rotate, worktrees (list, remove, new), next, why."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
 import time
 from collections import defaultdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import ctx
 from .archive import relink
@@ -90,14 +91,16 @@ def cmd_merge_fix(_args):
     healed, left = heal_generated_conflicts(tracked_files())
     written = _regenerate()
     unmerged = set(git_out("diff", "--name-only", "--diff-filter=U").splitlines())
-    to_add = sorted(set(healed) | (written & unmerged))
+    # a hand-written conflict stays unmerged, even when its docmap block was just regenerated: staging it would let
+    # `git commit` succeed with the markers inside (O71)
+    to_add = sorted((set(healed) | (written & unmerged)) - set(left))
     if to_add:
         subprocess.run(["git", "add", "--", *to_add], cwd=ctx.ROOT, check=False)
         print("resolved, regenerated and staged: " + ", ".join(to_add))
     else:
         print("no generated-file conflicts to resolve")
     if left:
-        print("merge conflicts in hand-written text, left untouched: " + ", ".join(left))
+        print("merge conflicts in hand-written text, left untouched and unstaged (resolve, then `git add`): " + ", ".join(left))
 
 
 def cmd_merge_driver(args):
@@ -328,6 +331,8 @@ def ignored_outputs(path: str) -> list[tuple[str, int]]:
         if any(fnmatch(part, g) for part in Path(rel).parts for g in keep_globs):
             continue
         full = Path(path) / rel
+        if full.is_symlink():
+            continue   # a link (worktrees new, or hand-made) holds nothing of its own: removing the worktree deletes the link only
         if full.is_dir():
             size = 0
             for f in full.rglob("*"):
@@ -348,10 +353,89 @@ def human_size(n: int) -> str:
     return f"{n:.1f} GB"
 
 
+WORKTREE_NEW_USAGE = "usage: docmap.py worktrees new NAME [--branch BRANCH] [--base REF] [--path DIR]"
+
+
+def wt_git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+
+
+def wt_main_checkout() -> Path:
+    """The main worktree: the first entry of `git worktree list`, wherever this command runs."""
+    out = wt_git(ctx.ROOT, "worktree", "list", "--porcelain")
+    first = out.stdout.split("\n\n")[0].splitlines()[0] if out.returncode == 0 and out.stdout.strip() else ""
+    if not first.startswith("worktree "):
+        sys.exit(f"worktrees new: git worktree list failed ({out.stderr.strip() or 'no output'})")
+    return Path(first.removeprefix("worktree "))
+
+
+def wt_link_problems(main: Path, links: list) -> list[str]:
+    """Why each configured link cannot be made from the main checkout (missing, tracked, not git-ignored, unsafe path)."""
+    problems = []
+    for link in links:
+        p = PurePosixPath(str(link))
+        if not str(link) or p.is_absolute() or ".." in p.parts:
+            problems.append(f"{link!r}: must be a path inside the repository")
+        elif not ((main / str(link)).exists() or (main / str(link)).is_symlink()):
+            problems.append(f"{link}: does not exist in the main checkout {main} (create it, or remove it from worktree_links)")
+        elif wt_git(main, "ls-files", "--", str(link)).stdout.strip():
+            problems.append(f"{link}: is tracked by git; worktree_links is for git-ignored folders and files, a checkout already has tracked ones")
+        elif wt_git(main, "check-ignore", "-q", "--", str(link)).returncode != 0:
+            problems.append(f"{link}: is not git-ignored, so its link would show up as untracked (add it to .gitignore)")
+    return problems
+
+
+def worktree_new(args: list[str]) -> None:
+    pos, opts = parse_flags(args, WORKTREE_NEW_USAGE, valued=("--branch", "--base", "--path"))
+    if len(pos) != 1:
+        sys.exit(WORKTREE_NEW_USAGE)
+    name = pos[0]
+    main = wt_main_checkout()
+    links = ctx.CFG.get("worktree_links") or []
+    if not isinstance(links, list):
+        sys.exit("worktree_links must be a list of repo-relative paths, e.g. [\"data\", \"AGENTS.local.md\"]")
+    if "--path" in opts:
+        dest = Path(opts["--path"]).expanduser().resolve()   # relative to where the command runs
+    else:
+        dest = (main / str(ctx.CFG["worktree_path"]).format(repo=main.name, name=name)).resolve()   # relative to the main checkout
+    if dest.exists():
+        sys.exit(f"worktrees new: {dest} already exists")
+    problems = wt_link_problems(main, links)
+    if problems:
+        sys.exit("worktrees new: nothing created; fix worktree_links first:\n  " + "\n  ".join(problems))
+    branch = opts.get("--branch", name)
+    exists = wt_git(ctx.ROOT, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
+    if exists and "--base" in opts:
+        sys.exit(f"worktrees new: branch {branch} already exists, so --base {opts['--base']} has no effect; drop --base or pick another --branch")
+    add = wt_git(ctx.ROOT, "worktree", "add", *([str(dest), branch] if exists else ["-b", branch, str(dest), *([opts["--base"]] if "--base" in opts else [])]))
+    if add.returncode != 0:
+        sys.exit(f"worktrees new: git worktree add failed: {add.stderr.strip()}")
+    linked = []
+    for link in links:
+        target, source = dest / str(link), main / str(link)
+        if target.exists() or target.is_symlink():
+            print(f"warning: {link} already exists in the new worktree; not linked", file=sys.stderr)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(source, target, target_is_directory=source.is_dir())
+        linked.append(str(link))
+    print(f"{dest}  [branch {branch}{'' if exists else ', new'}]")
+    if linked:
+        print(f"linked from {main}: {', '.join(linked)}")
+        shown = wt_git(dest, "status", "--porcelain", "--", *linked).stdout.strip()
+        if shown:   # a dir-only pattern (`data/`) does not match a symlink: git lists the link as untracked
+            print("warning: git sees these links as untracked (a `.gitignore` pattern ending in `/` does not match a link; "
+                  "use `data` instead of `data/`):\n" + shown, file=sys.stderr)
+    elif not links:
+        print('no worktree_links configured: nothing linked (list the git-ignored folders and files to share, e.g. worktree_links = ["data", "AGENTS.local.md"])')
+
+
 def cmd_worktrees(args):
     """List linked worktrees whose branch is merged; --remove removes the clean ones and deletes their merged branches.
     A worktree that holds git-ignored files other than tool caches (run outputs, data) is kept unless --force (O67)."""
-    usage = "usage: docmap.py worktrees [--remove [--force]]"
+    if args[:1] == ["new"]:
+        return worktree_new(args[1:])
+    usage = "usage: docmap.py worktrees [--remove [--force]]  |  worktrees new NAME [--branch B] [--base REF] [--path DIR]"
     _pos, opts = parse_flags(args, usage, bools=("--remove", "--force"))
     if opts.get("--force") and not opts.get("--remove"):
         sys.exit("--force only goes with --remove: " + usage)
