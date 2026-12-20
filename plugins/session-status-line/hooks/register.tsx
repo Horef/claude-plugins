@@ -1,7 +1,8 @@
 // session-status-line: one compact row above the prompt showing activity,
 // model + effort, context fill, rate limits (with reset and pace), cost,
 // last turn time and a few cheap extras; outside budgets (Kiro, Copilot, Codex,
-// Antigravity, Claude extra usage) read every few minutes where their logins exist,
+// Antigravity, Claude extra usage) read every few minutes where their logins exist (Kiro, Copilot, Codex and agy once for
+// the whole machine, shared by all chats of all accounts through ${XDG_CONFIG_HOME:-~/.config}/session-status-line/),
 // and the 5h / 7d limits of other Claude accounts on this machine (each account's
 // sessions write their own readings to ${XDG_CONFIG_HOME:-~/.config}/claude-accounts/<key>.json).
 // Rows: groups (Claude's own state; helper budgets; the session), each wrapping onto as many rows as it needs.
@@ -108,9 +109,10 @@ const CONFIG = {
   compactWarnAt: 3,
   // Turns the switched-model highlight stays on after a model change.
   switchHighlightTurns: 3,
-  // Outside budgets: how often to read them (shared across chats through $.store),
-  // and after how long a reading is shown dimmed as old.
-  quotas: { everyMs: 5 * 60_000, oldMs: 30 * 60_000 },
+  // Outside budgets: how often to read them (one machine-wide reading shared by every chat of every account),
+  // after how long a reading is shown dimmed as old, and the longest a reader may take (agy's timeout): a claim
+  // on the shared reading is stale after 1.5 times that, and a waiting chat looks again 30 times in that span.
+  quotas: { everyMs: 5 * 60_000, oldMs: 30 * 60_000, readerTimeoutMs: 60_000 },
   // Other Claude accounts: a reading older than `oldMs` is shown dimmed; the live read
   // runs only when the file's reading is older than `liveAfterMs`, at most every `liveEveryMs` per account.
   accounts: { oldMs: 6 * 3_600_000, liveAfterMs: 10 * 60_000, liveEveryMs: 5 * 60_000, labelMax: 24 },
@@ -872,7 +874,7 @@ async function readAgy($: EngineInterface, now: number): Promise<Quota | null> {
   const home = await $.env.get('HOME')
   const run = await noBrowserRun($, 'agy', home ? [`${home}/.local/bin`] : [])
   if (!run) return miss('agy', 'agy not installed')
-  const r = await $.process.run([...run, '-p', '/usage', '--output-format', 'json'], { timeoutMs: 60_000 }).catch(() => null)
+  const r = await $.process.run([...run, '-p', '/usage', '--output-format', 'json'], { timeoutMs: CONFIG.quotas.readerTimeoutMs }).catch(() => null)
   if (!r || r.exitCode !== 0) return miss('agy', `agy exit ${r?.exitCode ?? 'none'}`)
   const groups = ((JSON.parse(r.stdout) as Json).command?.data?.groups ?? []) as Json[]
   if (!groups.length) return miss('agy', 'no usage groups')
@@ -1043,11 +1045,16 @@ async function ownAccount($: EngineInterface): Promise<Own | null> {
   return own
 }
 
-const accountsDir = async ($: EngineInterface) => {
+const configBase = async ($: EngineInterface) => {
   const xdg = (await $.env.get('XDG_CONFIG_HOME')) || ''
   const home = await homeOf($)
   const base = xdg || (home ? `${home}/.config` : '')
-  return base ? `${base.replace(/[\\/]+$/, '')}/claude-accounts` : undefined
+  return base ? base.replace(/[\\/]+$/, '') : undefined
+}
+
+const accountsDir = async ($: EngineInterface) => {
+  const base = await configBase($)
+  return base ? `${base}/claude-accounts` : undefined
 }
 
 const isoSec = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
@@ -1172,8 +1179,8 @@ async function refreshAccounts($: EngineInterface): Promise<void> {
 
 /**
  * Reads all budgets in the background, at most every `CONFIG.quotas.everyMs`
- * across all chats (the readings are shared through $.store). A reader that
- * fails keeps its previous reading.
+ * across all chats of all accounts on the machine (Kiro, Copilot, Codex and agy through the shared file,
+ * Claude extra usage per account through $.store). A reader that fails keeps its previous reading.
  */
 async function refreshQuotas($: EngineInterface, force = false): Promise<void> {
   if (reading) {
@@ -1188,38 +1195,216 @@ async function refreshQuotas($: EngineInterface, force = false): Promise<void> {
   return reading
 }
 
-/** What `$.store` keeps of the outside budgets, shared by all chats: the time of the last read attempt, the readings, and why a reader gave nothing in it. */
+/** A read nobody waits for: a failure is recorded as a miss, never an unhandled rejection. */
+const backgroundQuotas = ($: EngineInterface) => void refreshQuotas($).catch(err => miss('quotas', `threw: ${String(err).slice(0, 120)}`))
+
+/** The time of a read attempt, the readings it gave and why a reader gave nothing in it: what `$.store` keeps per account, and what the machine-wide file holds. */
 type SavedReadings = { at: number; items: Quota[]; errors?: Record<string, string> }
 
-async function readQuotas($: EngineInterface, force: boolean) {
-  {
-    const now = await $.clock.now()
-    const saved = (await $.store.get('quotaReadings')) as SavedReadings | undefined
-    if (!force && saved && now - saved.at < CONFIG.quotas.everyMs) {
-      await update($, quotas, q => ({ ...q, at: saved.at, items: saved.items }))
-      await nudge($)
-      return
-    }
-    const prev = saved?.items ?? (await read($, quotas)).items
-    for (const id of ['kiro', 'copilot', 'codex', 'agy', 'extra']) delete misses[id] // what a reader says now, not an old failure
-    const caught = (id: string) => (err: unknown) => miss(id, `threw: ${String(err).slice(0, 120)}`)
-    // Side by side: a slow reader (agy waits up to 60 s) does not hold up the others; each keeps its own error handling.
-    const readers = {
-      kiro: readKiro($, now), copilot: readCopilot($, now), codex: readCodex($, now), agy: readAgy($, now), extra: readExtra($, now),
-    }
-    const got = Object.fromEntries(await Promise.all(Object.entries(readers).map(async ([id, p]) => [id, await p.catch(caught(id))]))) as Record<string, Quota | null>
-    const items: Quota[] = []
-    // Why a reader gave nothing this time (the usage tool tells the model about a reading it could not renew).
-    const errors: Record<string, string> = {}
-    for (const [id, fresh] of Object.entries(got)) {
-      if (!fresh) errors[id] = misses[id] ?? 'no reading'
-      const keep = fresh ?? prev.find(p => p.id === id)
-      if (keep) items.push(keep)
-    }
-    await $.store.set('quotaReadings', { at: now, items, errors })
-    await update($, quotas, q => ({ ...q, at: now, items }))
-    await nudge($)
+// The budgets that belong to the Mac's user, not to a Claude account: one reading for all chats of all accounts.
+const MACHINE_READERS = ['kiro', 'copilot', 'codex', 'agy'] as const
+const SHARED_DIR = 'session-status-line'
+
+type SharedPaths = { dir: string; file: string; lock: string }
+/** A claim on the shared reading: when it was taken, by which process (null when it could not be told), and a token that names this claim. */
+type Claim = { version: 1; at: number; pid: number | null; token: string }
+
+const sharedPaths = async ($: EngineInterface): Promise<SharedPaths | undefined> => {
+  const base = await configBase($)
+  if (!base) return undefined
+  const dir = `${base}/${SHARED_DIR}`
+  return { dir, file: `${dir}/quota-readings.json`, lock: `${dir}/quota-readings.lock` }
+}
+
+// A claim is stale after the longest a reader may take plus half of it as a margin; a waiter looks again 30 times in that.
+const claimStaleMs = () => CONFIG.quotas.readerTimeoutMs * 1.5
+const claimPollMs = () => CONFIG.quotas.readerTimeoutMs / 30
+
+let ownPidCache: number | null | undefined
+/** The process this chat runs in (the shell's parent), found once; null when it cannot be told (a claim then goes stale by age alone). */
+async function ownPid($: EngineInterface): Promise<number | null> {
+  if (ownPidCache !== undefined) return ownPidCache
+  const r = await $.process.run(['sh', '-c', 'echo "$PPID"'], { timeoutMs: 5000 }).catch(() => null)
+  const n = r && r.exitCode === 0 ? Number.parseInt(r.stdout.trim(), 10) : NaN
+  if (Number.isNaN(n)) miss('shared readings', 'own pid unknown: a claim held by this chat goes stale by age alone')
+  return (ownPidCache = Number.isNaN(n) ? null : n)
+}
+
+async function pidAlive($: EngineInterface, pid: number): Promise<boolean> {
+  const r = await $.process.run(['kill', '-0', String(pid)], { timeoutMs: 5000 }).catch(() => null)
+  if (!r) return true // cannot tell: the claim's age still ends it
+  return r.exitCode === 0 || /not permitted/i.test(r.stderr) // another user's process is alive
+}
+
+/** The machine-wide reading; undefined when there is none yet; throws when the file is there but unreadable. */
+async function loadShared($: EngineInterface, p: SharedPaths): Promise<SavedReadings | undefined> {
+  if (!(await $.fs.exists(p.file))) return undefined
+  const j = JSON.parse(String(await $.fs.read(p.file))) as Json
+  if (j.version !== 1 || num(j.at) === undefined || !Array.isArray(j.items)) throw new Error(`${p.file} is not a readings file`)
+  return { at: j.at, items: j.items, errors: j.errors }
+}
+
+async function loadClaim($: EngineInterface, p: SharedPaths): Promise<Claim | undefined> {
+  if (!(await $.fs.exists(p.lock))) return undefined
+  try {
+    const j = JSON.parse(String(await $.fs.read(p.lock))) as Json
+    return { version: 1, at: num(j.at) ?? 0, pid: num(j.pid) ?? null, token: String(j.token) }
+  } catch {
+    return { version: 1, at: 0, pid: null, token: '' } // a foreign or damaged lock: stale by age
   }
+}
+
+const sh = async ($: EngineInterface, what: string, argv: string[]) => {
+  const r = await $.process.run(argv, { timeoutMs: 5000 })
+  if (r.exitCode !== 0) throw new Error(`${what} exit ${r.exitCode}${r.stderr ? `: ${r.stderr.trim().slice(0, 80)}` : ''}`)
+}
+
+/** Drops the claim when it is still this chat's own. */
+async function releaseClaim($: EngineInterface, p: SharedPaths, token: string): Promise<void> {
+  const c = await loadClaim($, p).catch(() => undefined)
+  if (c?.token === token) await $.process.run(['rm', '-f', p.lock], { timeoutMs: 5000 }).catch(() => null)
+}
+
+type Acquired = { mine: false; shared: SavedReadings } | { mine: true; token: string; prior?: SavedReadings }
+
+/**
+ * Claims the read of the machine-wide reading, or returns the reading another chat made meanwhile. A reading younger than
+ * `since` is taken as is; one made by the claim this chat waited on counts too (a forced read joins a read already
+ * under way). The claim is a file made whole and then linked into place (`ln` fails when it exists), so two chats
+ * never both take it; a stale one (older than the readers' longest timeout plus margin, or its process gone) is
+ * removed and taken over. Throws when the shared files cannot be used: the caller reads for itself and says so.
+ */
+async function acquireShared($: EngineInterface, p: SharedPaths, since: number): Promise<Acquired> {
+  let made = false
+  let prior: SavedReadings | undefined
+  let waitedOn: number | undefined
+  const pid = await ownPid($)
+  for (;;) {
+    const shared = await loadShared($, p)
+    if (shared) {
+      prior = shared
+      if (shared.at > since || (waitedOn !== undefined && shared.at >= waitedOn)) return { mine: false, shared }
+    }
+    if (!made) {
+      await sh($, 'mkdir', ['mkdir', '-p', p.dir])
+      made = true
+    }
+    const now = await $.clock.now()
+    const token = `${pid ?? 'x'}-${now}-${Math.random().toString(36).slice(2, 8)}`
+    const claim: Claim = { version: 1, at: now, pid, token }
+    const tmp = `${p.lock}.${token}.tmp`
+    await $.fs.write(tmp, `${JSON.stringify(claim)}\n`)
+    const ln = await $.process.run(['ln', tmp, p.lock], { timeoutMs: 5000 }).catch(() => null)
+    await $.process.run(['rm', '-f', tmp], { timeoutMs: 5000 }).catch(() => null)
+    if (ln && ln.exitCode === 0) {
+      // Someone may have finished between the look at the file and the claim.
+      const again = await loadShared($, p).catch(() => undefined)
+      if (again && (again.at > since || (waitedOn !== undefined && again.at >= waitedOn))) {
+        await releaseClaim($, p, token)
+        return { mine: false, shared: again }
+      }
+      return { mine: true, token, prior: again ?? prior }
+    }
+    const held = await loadClaim($, p)
+    if (!held) throw new Error(`cannot claim the read: ln exit ${ln?.exitCode ?? 'none'}${ln?.stderr ? `: ${ln.stderr.trim().slice(0, 80)}` : ''}`)
+    const stale = now - held.at > claimStaleMs() || (held.pid !== null && !(await pidAlive($, held.pid)))
+    if (stale) {
+      const rm = await $.process.run(['rm', '-f', p.lock], { timeoutMs: 5000 })
+      if (rm.exitCode !== 0) throw new Error(`cannot remove a stale claim: rm exit ${rm.exitCode}`)
+      continue
+    }
+    waitedOn = held.at
+    await $.clock.sleep(claimPollMs())
+  }
+}
+
+/** Writes the machine-wide reading atomically (temp file + rename). */
+async function publishShared($: EngineInterface, p: SharedPaths, body: SavedReadings): Promise<void> {
+  const tmp = `${p.file}.${body.at}.tmp`
+  await $.fs.write(tmp, `${JSON.stringify({ version: 1, ...body })}\n`)
+  const mv = await $.process.run(['mv', '-f', tmp, p.file], { timeoutMs: 5000 })
+  if (mv.exitCode !== 0) {
+    await $.process.run(['rm', '-f', tmp], { timeoutMs: 5000 }).catch(() => null)
+    throw new Error(`mv exit ${mv.exitCode}`)
+  }
+}
+
+const caught = (id: string) => (err: unknown) => miss(id, `threw: ${String(err).slice(0, 120)}`)
+
+/** Kiro, Copilot, Codex and agy, side by side: a slow reader (agy waits up to its timeout) does not hold up the others; a reader that fails keeps its previous reading. */
+async function readMachine($: EngineInterface, now: number, prior: Quota[]): Promise<SavedReadings> {
+  const readers = { kiro: readKiro($, now), copilot: readCopilot($, now), codex: readCodex($, now), agy: readAgy($, now) }
+  const got = Object.fromEntries(await Promise.all(Object.entries(readers).map(async ([id, p]) => [id, await p.catch(caught(id))]))) as Record<string, Quota | null>
+  const items: Quota[] = []
+  // Why a reader gave nothing this time (the usage tool tells the model about a reading it could not renew).
+  const errors: Record<string, string> = {}
+  for (const [id, fresh] of Object.entries(got)) {
+    if (!fresh) errors[id] = misses[id] ?? 'no reading'
+    const keep = fresh ?? prior.find(p => p.id === id)
+    if (keep) items.push(keep)
+  }
+  return { at: now, items, errors }
+}
+
+/** Claude extra usage belongs to the account, so it is read per account and kept in `$.store`. */
+async function readAccountExtra($: EngineInterface, now: number, since: number, force: boolean): Promise<{ item?: Quota; error?: string }> {
+  const kept = (await $.store.get('extraReading')) as { at: number; item?: Quota; error?: string } | undefined
+  if (!force && kept && kept.at > since) return { item: kept.item, error: kept.error }
+  delete misses.extra
+  const fresh = await readExtra($, now).catch(caught('extra'))
+  // A chat from before 0.20.0 kept it with the other readings.
+  const old = ((await $.store.get('quotaReadings')) as SavedReadings | undefined)?.items.find(i => i.id === 'extra')
+  const item = fresh ?? kept?.item ?? old
+  const error = fresh ? undefined : misses.extra ?? 'no reading'
+  await $.store.set('extraReading', { at: now, item, error })
+  return { item, error }
+}
+
+async function readQuotas($: EngineInterface, force: boolean) {
+  const now = await $.clock.now()
+  const saved = (await $.store.get('quotaReadings')) as SavedReadings | undefined
+  const since = force ? now : now - CONFIG.quotas.everyMs
+  if (!force && saved && saved.at > since) {
+    await update($, quotas, q => ({ ...q, at: saved.at, items: saved.items }))
+    await nudge($)
+    return
+  }
+  for (const id of [...MACHINE_READERS, 'shared readings']) delete misses[id] // what a reader says now, not an old failure
+  const extra = readAccountExtra($, now, since, force).catch(err => ({ item: undefined, error: `threw: ${String(err).slice(0, 120)}` }))
+  const p = await sharedPaths($)
+  let got: Acquired | undefined
+  if (!p) miss('shared readings', 'no HOME or XDG_CONFIG_HOME: this chat reads on its own this cadence')
+  else {
+    try {
+      got = await acquireShared($, p, since)
+    } catch (err) {
+      miss('shared readings', `${String(err).replace(/^Error: /, '').slice(0, 140)}; this chat reads on its own this cadence`)
+    }
+  }
+  let machine: SavedReadings
+  if (got && !got.mine) {
+    machine = got.shared
+    for (const [id, why] of Object.entries(machine.errors ?? {})) misses[id] = why
+  } else {
+    try {
+      machine = await readMachine($, now, got?.prior?.items ?? saved?.items ?? (await read($, quotas)).items)
+      if (got?.mine && p) {
+        try {
+          await publishShared($, p, machine)
+        } catch (err) {
+          miss('shared readings', `cannot write ${p.file} (${String(err).replace(/^Error: /, '').slice(0, 100)}): other chats read for themselves`)
+        }
+      }
+    } finally {
+      if (got?.mine && p) await releaseClaim($, p, got.token)
+    }
+  }
+  const x = await extra
+  const items = [...machine.items, ...(x.item ? [x.item] : [])]
+  const errors = { ...machine.errors, ...(x.error ? { extra: x.error } : {}) }
+  await $.store.set('quotaReadings', { at: machine.at, items, errors })
+  await update($, quotas, q => ({ ...q, at: machine.at, items }))
+  await nudge($)
 }
 
 // ─── Cache warmer ────────────────────────────────────────────────────────
@@ -2198,7 +2383,7 @@ export const register: Register = on => {
     // Only an explicit `false` is headless; an event that does not say is treated as interactive.
     const interactive = e.isInteractive !== false
     if (interactive) {
-      void refreshQuotas($) // network and CLI calls: never hold up the session
+      backgroundQuotas($) // network and CLI calls: never hold up the session
       void refreshAccounts($)
     }
     if (fresh) {
@@ -2211,7 +2396,7 @@ export const register: Register = on => {
     if (interactive) $.clock.every(60_000, () => {
       void update($, tick, n => n + 1)
       void refreshModel($)
-      void refreshQuotas($)
+      backgroundQuotas($)
       void refreshAccounts($)
       // The options first (another chat may have changed them), then a warm or compaction they allow.
       void $.store.get('nudge').then(v => { nudgeOn = v !== false }, () => {}) // another chat may have changed it
