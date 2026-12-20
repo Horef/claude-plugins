@@ -2,6 +2,14 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-20 (evening) - project-foundations 6.10.0 (tests-triage) and a new skill, docs-for-people 0.1.0
+
+Owner: build O92 (test triage from `Serves:` lines; job scripts as live uses if simple; not coverage) and O93 (a docs-for-people skill with a newcomer reader loop) on Kiro, overage accepted, before leaving at 16:45; finish after.
+- g1 (kiro-standard, stopped 16:22): `# Serves: D36` / `# Serves: docs/plans/x.md#section` in a test's first 40 lines; `docmap.py tests-triage` lists tests whose target is superseded, historical, closed or gone (info only). Job scripts left out: the runs ledger has no standard run-to-script field (spec in the helper's report). The lead bumped 6.10.0 (O92) and wrote the changes.md tables for 6.10.0 and 6.9.1; the 2 new cases fail on 6.9.0 (12 failures, run against a `git archive` of origin/main).
+- g2 (kiro-deep, stopped 16:30): new skill docs-for-people 0.1.0 (`loop.py new`, category general): a one-screen README for people and a guide split by Diataxis, real first commands run where possible, `scripts/readme_check.py`, a newcomer reader loop adapted from research-writing; project-foundations 6.9.1 points its users module to it (O93). The lead read SKILL.md before merge.
+- Both helpers were given a hard stop at 16:35 with a written report, so closing the Mac lost nothing; the Mac's queue was full most of the afternoon (DendroGrad suites), so g2's evals ran only at merge.
+Commands: `loop.py eval project-foundations` 0 failures; `loop.py eval docs-for-people` all passed; o92 cases against 6.9.0: 12 failures (as they should).
+
 ## 2026-12-20 - project-foundations 6.9.0: reflection pass on 22 lessons; agy-standard on Gemini Helium
 
 Owner: a new pass on project-foundations; a new model in the router; Kiro back in the pool to share work with Copilot (Kiro went past its monthly allowance into paid overage, $10.69 at the time; the owner let f1 finish).
