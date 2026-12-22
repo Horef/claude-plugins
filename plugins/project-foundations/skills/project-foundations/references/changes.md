@@ -5,7 +5,7 @@ Status: current (verified 2026-12-22). Read it in an upgrade (`references/upgrad
 Kinds:
 - **auto**: arrives with the new `tools/docmap/` copy; nothing to do. Goes in the report's "Done automatically".
 - **do**: the upgrade applies it (template lines, config, a moved file) when the row's module is in the project. Goes in "Changed in your files". Where the project has its own version of a template line, show the person both and keep theirs unless they choose the template's.
-- **offer**: optional. Put every offer of the upgrade to the person in one question, with its pitch; record a yes as done and a no in `[tool.docmap.foundations]` `declined`; never offer a declined row again unless the person brings it up.
+- **offer**: optional. One the project already has is neither done nor declined: skip it. Put every offer of the upgrade to the person in one question, with its pitch; record a yes as done and a no in `[tool.docmap.foundations]` `declined`; never offer a declined row again unless the person brings it up.
 
 Module: the module the row belongs to (`references/modules.md`); `core` rows apply to every project. Skip the rows of modules the project does not have.
 

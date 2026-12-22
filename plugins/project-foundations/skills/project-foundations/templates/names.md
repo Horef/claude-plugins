@@ -13,6 +13,8 @@ Status: current (verified <YYYY-MM-DD>)
 | <short name> | <plain words: what it is, how it differs from its parent, what was carried over, "chosen from N" if it was selected> | <parent, parent> | <result, decision, config or file> |
 ```
 
+One row may hold several names for one thing, separated by commas; so a name itself has no comma. A parent from outside the table stands in quotes: `"public model, v2"`.
+
 What goes into "What it is", by kind (examples, not a schema):
 - trained model or checkpoint: data seen, settings that differ from the parent, state carried over or dropped, score and the set it was scored on, chosen from how many;
 - dataset or sample: source, filter, size, version, who may use it;

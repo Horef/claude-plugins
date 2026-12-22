@@ -16,7 +16,7 @@ Copy to `AGENTS.local.md` (git-ignored) and fill it in for this machine; agents 
 - notes: <quirks agents must respect here, e.g. the SSH key asks for a passphrase, so push unpiped>
 
 ## Standing permissions
-What a person allowed for longer than one task, on this machine. `docmap.py start` shows it; an expired row, or no row, means ask.
+What a person allowed for longer than one task, on this machine. `docmap.py start` shows it; an expired row, or no row, means ask. A row an agent inferred from notes says "inferred, unconfirmed" under Given by until the person confirms it.
 
 | What | Limit | Until | Given by |
 |---|---|---|---|

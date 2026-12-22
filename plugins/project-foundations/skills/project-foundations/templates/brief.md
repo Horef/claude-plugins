@@ -29,4 +29,6 @@ Later, not now: <directions that must not be started yet, and what they wait for
 - Ask <TAG>-Q1 (<who>, <YYYY-MM-DD>): <question; what it blocks>
 ```
 
+`docmap.py start` shows the first paragraph of Purpose, up to `start_purpose_max` (600) characters. If the owner said more, open with the sentences that carry it, in their words, and quote the rest below. If `G1` already means something else in the project, set `goal_prefix` in the docmap config.
+
 When the owner changes direction, add the new words with their date above the old ones (keep at most the last two; older ones stay in git) and re-order the goals; then fix the `Serves` lines `check` lists.

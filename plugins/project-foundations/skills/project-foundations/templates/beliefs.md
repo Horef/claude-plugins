@@ -19,12 +19,14 @@ Best first by how much depends on it. `python tools/docmap.py get B1` prints an 
 
 ## B2. <Something we used to think>
 - **Label:** overturned
+- **For:** R3 (<extent; what made us think so>)
 - **Overturned by:** R20 (<extent>)
 - **So we:** <what not to repeat, and what new evidence would reopen it>
 - **Checked:** <YYYY-MM-DD>
 ```
 
 - **Established** means: supported by evidence that would convince a sceptic *for the stated scope* (a test that runs on every commit; a result repeated on independent cases). One run, one customer, one machine is *plausible* at most, or established for that one case, and `Holds for` says so.
+- Evidence that was corrected stays, read with its correction inside the same parentheses: `R12 (read with R15; 8 runs, one start)`. Commas and semicolons outside parentheses start a new item.
 - Evidence is anything with an address: a result or decision id, a test, a file, a dashboard or paper URL. The extent in parentheses is required: it is what stops a finding on one case from being read as a finding on all.
 - A new result or decision says which belief it bears on, `- **Bears on:** B1 (weakens)`, or `none (<why>)`; `check` then lists the beliefs that have not weighed it.
 - By field: an application records what users really do and what the system can take ("checkout fails above 40 requests a second, one load test"); a library what callers rely on; research its answers and what limits them; a data pipeline which sources can be trusted, and for what.
