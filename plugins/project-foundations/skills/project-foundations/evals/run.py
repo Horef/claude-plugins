@@ -3189,11 +3189,10 @@ def o63_o64_general_designs_and_pipelines_in_the_template():
     """O63, O64: the owner asked that every project's AGENTS.md carry the general-designs default and the pipeline rule"""
     tpl = rules_text()
     conv = rules_section("Conventions")
-    expect("**General designs that take their numbers from the data.**" in conv
-           and "General code takes its numbers from outside" not in conv,
-           "O64: Conventions has the general-designs rule in place of the old numbers-from-outside line")
-    expect("measured quantities" in conv and "only when the person asks" in conv and "task's own code" in conv,
-           "O64: data-derived numbers, task knowledge in the task's code, a fitted design only on request")
+    expect("**Simplest first, general at the second case.**" in conv and "General designs that take their numbers from the data" not in conv,
+           "O98 (owner, 2026-12-22): the simplest version first, general when the second real case arrives; it replaces O64's general by default")
+    expect("measured quantities" in conv and "Variant of:" in conv and "own code" in conv,
+           "O64, O98: numbers from measured quantities from the start, what is specific to a case in its own code, a second version declared")
     line = next((l for l in conv.splitlines() if "is a pipeline.**" in l), "")
     expect(all(k in line for k in ("one entry command", "previous stage's outputs", "health check", "friction log", "second time")),
            "O63: the pipeline rule names entry command, chained stages, per-stage health check, trigger and friction log")
