@@ -12,5 +12,13 @@ Copy to `AGENTS.local.md` (git-ignored) and fill it in for this machine; agents 
 - [compute] memory_budget: <peak RAM that local runs may use, e.g. "6 GB, never above 10 GB">
 - [compute] compute: <where heavy jobs run and how to reach them, or "none">
 - <one key per location outside the repo, e.g. upstream_checkout: <path to the read-only checkout>>
+- [siblings] sibling_<name>: <path of that project's checkout, one key per `siblings` entry of the docmap config>
 - notes: <quirks agents must respect here, e.g. the SSH key asks for a passphrase, so push unpiped>
+
+## Standing permissions
+What a person allowed for longer than one task, on this machine. `docmap.py start` shows it; an expired row, or no row, means ask.
+
+| What | Limit | Until | Given by |
+|---|---|---|---|
+| <e.g. test runs on the shared machine> | <per run and in total> | <YYYY-MM-DD, or "until withdrawn"> | <who, date> |
 ```

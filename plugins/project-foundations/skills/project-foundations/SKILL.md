@@ -1,11 +1,13 @@
 ---
 name: "project-foundations"
-description: "Set up, retrofit, upgrade or audit a repo so agents and humans can maintain and share it: AGENTS.md, a git-ignored AGENTS.local.md for machine facts, status, decisions, layered docs, generated map, docmap checks, dated doc Status lines and a generated facts table. Use when bootstrapping or upgrading repo scaffolding (AGENTS.md, WORKLOG/STATUS/DECISIONS, tools/docmap.py), auditing project docs for staleness or bloat, or configuring docmap checks. Not for ordinary feature/bug code edits, drawing figures, or auditing skill definitions themselves."
+description: "Set up, retrofit, upgrade or audit a repo so agents and humans can maintain and share it: purpose and ranked goals, a STATUS generated from plan headers, decisions, beliefs with their evidence, a short AGENTS.md, a git-ignored AGENTS.local.md for machine facts, a generated map, and docmap checks. Use when bootstrapping or upgrading repo scaffolding (AGENTS.md, WORKLOG/STATUS/DECISIONS, tools/docmap.py), auditing project docs for staleness or bloat, or configuring docmap checks. Not for ordinary feature/bug code edits, drawing figures, or auditing skill definitions themselves."
 ---
 
 # Project foundations
 
-Give a repository the scaffolding that lets any agent (Claude Code, Copilot, Kiro, Codex, Cursor) or human pick it up cold, find the right code without reading everything, do one coherent piece of work, and leave the project in a state the next session can trust. Everything here is plain Markdown plus one standard-library Python script (`tools/docmap.py`, shipped next to this file as `scripts/docmap.py`) - no plugins, MCP servers or tool-specific hooks - so the project works for other people and other agents too. Tracked files hold only project facts; each machine's interpreter, paths, limits and quirks live in a git-ignored `AGENTS.local.md`, so the repository can be shared without losing its specificity.
+Make a repository the shared mind of everyone who works in it: any agent (Claude Code, Copilot, Kiro, Codex, Cursor) or person can start cold and know what is being done, why, what is believed, what was tried, where it goes next and what already exists; then do one coherent piece of work and leave the project in a state the next one can trust. Everything is plain Markdown plus one standard-library Python script (`tools/docmap.py`, shipped next to this file as `scripts/docmap.py`), with no plugins, MCP servers or tool-specific hooks. Tracked files hold only project facts; each machine's interpreter, paths, limits and quirks live in a git-ignored `AGENTS.local.md`.
+
+The one principle behind the rest: **a person or agent writes a judgment once, in the place it belongs, in a form the script can read; the script derives everything else and says what does not fit together.** Whatever would be a second hand-written copy of a fact is generated, cited by id, or left out.
 
 Modes - pick one in Step 0:
 
@@ -16,37 +18,30 @@ Modes - pick one in Step 0:
 
 Files this skill names (`templates/`, `references/`, `scripts/`) sit next to this file; if this harness shows only SKILL.md, fetch them from `https://raw.githubusercontent.com/Horef/claude-plugins/main/plugins/project-foundations/skills/project-foundations/<path>`.
 
-## How the documentation is layered
+## What the repository remembers
 
-An agent should be able to go from "nothing loaded" to "the right lines of the right file" by reading a few short things in order, each pointing to the next - the same progressive disclosure that makes skills cheap. Each file and folder describes itself, like a small skill: a one-line description that is read first, and the body only when needed.
+| Question | Home | Written by | Changes |
+| --- | --- | --- | --- |
+| Why, for whom, where to? | `docs/BRIEF.md`: Purpose in the owner's words, ranked Goals with ids, non-goals | the owner, through an agent that asks | when direction changes |
+| What is being done, and for which goal? | one plan per line of work, `docs/plans/<slug>.md`; its header (`Serves`, `Question`, `State`, `Next`) is the source | whoever does the work | as it moves |
+| Where do we stand? | `docs/STATUS.md`: a **generated** block from the plan headers, open questions and declared variants; by hand: jobs in flight, next actions of no plan, blockers, what works | `docmap.py update` + the lead | each session |
+| What was chosen, and why? | `docs/DECISIONS.md`: append-only, ids, alternatives, what was tried | whoever decides | per choice |
+| What happened? | `docs/WORKLOG.md` (append-only, newest first; old months in `docs/worklog/`); research: `docs/RESULTS.md`, `docs/RUNS.md` | whoever did it | per unit of work |
+| What do we think now, how sure, for which cases? | `docs/BELIEFS.md` (module): each belief with its evidence, extent, and what would change it | whoever weighs new evidence | per finding |
+| What is this thing called, and what does it come from? | `docs/NAMES.md` (module) | whoever names it | per name |
+| What exists, and where? | **generated**: `docs/MAP.md`, folder README tables, `docs/FACTS.md`; on demand: `docmap.py find`, `where`, `show`, `calls`, `why`, `pack` | the script, from docstrings and code | every commit |
+| How must I work here? | `AGENTS.md`, under 8 KB: only what must be known before acting; `docs/MAINTENANCE.md`: reasons, details, what to do at an event | agents, sparingly | rarely; pruned |
+| What is true on this machine only? | `AGENTS.local.md` (git-ignored; keys in `AGENTS.local.example.md`), with standing permissions | the agent on that machine | with the machine |
 
-1. `AGENTS.md` - rules and commands, loaded automatically every session (short).
-2. `docs/MAP.md` - **generated**: every folder and code file with its one-line summary (above `map_files_max` the largest folders collapse to one line; `map_depth` collapses deep folders into counts), the most-imported modules, the enforced boundaries.
-3. `<folder>/README.md` - **hand-written** purpose paragraph and folder-specific rules, plus a **generated** table of its files and subfolders with their summaries and who imports them.
-4. The file's header docstring/comment - **hand-written**: what it is for, how to use it, its contracts.
-5. `python tools/docmap.py show PATH | where NAME | uses PATH | find WORDS | get D12 | depends WORDS` - **computed on demand**: symbols with signatures and line numbers, definitions, importers and every reference.
-6. `python tools/docmap.py calls NAME | deps [PATH] | map [--budget N]` - **the code graph, computed on demand** (Python): callers and callees with file:line, module dependencies with import cycles, and a ranked, token-budgeted repo map. How calls are resolved and what is not: `references/code-graph.md`. Also `field NAME` (reads and writes of an attribute or key), `why TARGET` (commits and decisions behind it) `tests-for PATH...|--base REF [--paths]` (tests that reach a file, or the files changed since REF), `tests-triage` (tests whose `Serves:` target is retired) and `pack QUERY...` (a budgeted orientation brief on a topic): same file.
+Three commands carry a session: **`docmap.py start`** (purpose, goals, work, questions, jobs, what others are working on, permissions), **`docmap.py find <what it should do>`** before building or running anything, and **`docmap.py finish`** before the commit (does the mechanical updates, lists what the change still owes, asks what a diff cannot show).
 
-**Write what lasts, generate what changes.** People and agents write purpose, usage and reasons, which change rarely. The script generates lists of files, symbols and "who uses this", which change with every commit and go stale the moment anyone maintains them by hand. CI fails when a generated block is out of date or a description is missing, so forgetting becomes visible instead of silent. The same holds for prose that can go stale: every doc carries a dated Status line, key values live once in a generated `docs/FACTS.md`, and `check` points at docs that are overdue for verification or still cite superseded decisions. "Imported by" also lists the tests that import a module, which tells an agent which tests to run after changing it.
+Why it is split this way:
+- **Events, understanding and direction change at different rates.** Logs only grow, so nobody can read them; what they add up to is kept apart, short, and revised one entry at a time. An entry that a later one corrects says so wherever it is read (`Corrects: D4 (...)`).
+- **Write what lasts, generate what changes.** People write purpose, reasons and states; lists of files, users, rows and values come from the source. CI fails when a generated block is stale.
+- **Each file describes itself**: a first line that stands alone, the body only when needed (`references/code-graph.md` says how calls are resolved).
+- **The test is a stranger.** A fresh agent answering the questions of `references/cold-start.md` shows what is missing; `check` shows what is broken.
 
-The project-level documents, each with one job and one change rate (mixing change rates is what makes docs rot):
-
-| File | Job | Changes |
-| --- | --- | --- |
-| `AGENTS.md` | Rules and commands an agent can't infer from the code | Rarely; pruned |
-| `AGENTS.local.md` | Git-ignored: this machine's interpreter, absolute paths, limits, quirks (template: tracked `AGENTS.local.example.md`) | When the machine changes; one per checkout |
-| `docs/BRIEF.md` | Goal, non-goals, success criteria, open questions for the owner | When scope changes |
-| `docs/STATUS.md` | Snapshot: a Workstreams table (one line per line of work, pointing to its folder), jobs in flight (compute), what works (and how it was verified), open problems, next actions, blockers | Overwritten each session |
-| `docs/WORKLOG.md` | Append-only, newest first: what was done, exact commands and results (current month; older months in `docs/worklog/YYYY-MM.md`) | Every session |
-| `docs/DECISIONS.md` | Append-only decisions with IDs, alternatives, failed attempts (Tried), what they depend on (`depends` lists them), reasons, evidence; generated index at the top | When a choice is made |
-| `docs/ARCHITECTURE.md` | Short: data flow, boundaries, invariants ("core never imports X"), with the checkable ones enforced by docmap | A few times a year |
-| `docs/MAP.md` | Generated project map | `docmap.py update` |
-| `README.md` | Front door: what it is, how to start, where to read more; links STATUS and never restates project state | Per release; has a Status line (an HTML comment is fine) |
-| `docs/RESULTS.md`, `docs/RUNS.md` | Research: append-only results with generated index; generated run index | Per experiment / run |
-| `docs/FACTS.md` | Generated table of the project's key values (defaults, presets, counts), read from configs and code (one file's key or pattern, or a glob over many parameter files); docs cite it instead of copying values | `docmap.py update` |
-| `CHANGELOG.md` | User-visible changes (Keep a Changelog), if others use the project | Per release |
-
-Guiding principles: one source of truth for rules; short always-loaded files; write what lasts, generate what changes; evidence over claims; enforce mechanically; append, don't rewrite history; leave things committable; agents maintain it; shareable without losing specificity; every document says whether it is still true. Read `references/principles.md` when the user asks why, or when a choice is not covered by a step.
+Read `references/principles.md` when the user asks why, or when a choice is not covered by a step.
 
 ## Defaults
 
@@ -92,7 +87,7 @@ Mode: no meaningful code → Bootstrap. Code but no core docs → Retrofit. Core
 
 Ask only what Step 0 didn't answer; offer the owner defaults as the pre-selected option; use a multiple-choice question tool if available:
 
-1. **Goal and non-goals** (non-goals prevent the most expensive mistakes, e.g. "not a local-learning-rule project").
+1. **Purpose, goals and non-goals.** Why does this exist, what should it lead to, for whom; what comes first now, what later; what is it not? Keep the answer word for word with its date (BRIEF, Purpose): this is what no agent can find out and every one needs. Rank the goals back to the person and let them correct the order.
 2. **Project type** - application, library/CLI, research/experiments, data/ML pipeline, scripts. Types combine (a lab analysis package is library + research).
 3. **Agents used** - which shims to create.
 4. **Git** - remote, branch model, push policy.
@@ -124,7 +119,7 @@ Write a workflow card (`docs/workflows/`, `templates/workflow-card.md`) when a m
 
 ## Step 4 - Install the map and the checks
 
-1. Copy `scripts/docmap.py` (a short launcher) and the `scripts/docmap/` folder (the package it runs) from this skill's folder to `tools/docmap.py` and `tools/docmap/`, unchanged: `cp scripts/docmap.py <project>/tools/ && cp -r scripts/docmap <project>/tools/` (never `__pycache__`; ignore it), or read and write each file whole; never retype them. If this harness shows only SKILL.md and not the skill's other files, download the launcher and every module of the package from the canonical repository: `https://raw.githubusercontent.com/Horef/claude-plugins/main/plugins/project-foundations/skills/project-foundations/scripts/docmap.py` and `.../scripts/docmap/<module>.py` for `__init__ ctx lang_py code_cmds docs ids lifecycle archive git_ops check hints pack runs users public triage cli`. The launcher carries `DOCMAP_VERSION` near the top: when a project's copy is older than the skill's, replace the launcher and the folder (Upgrade procedure); when a project changed its copy, carry the change back to the skill (Learning loop below) instead of letting copies diverge. Add a `tools/README.md` purpose paragraph if the folder is new.
+1. Copy `scripts/docmap.py` (a short launcher) and the `scripts/docmap/` folder (the package it runs) from this skill's folder to `tools/docmap.py` and `tools/docmap/`, unchanged: `cp scripts/docmap.py <project>/tools/ && cp -r scripts/docmap <project>/tools/` (never `__pycache__`; ignore it), or read and write each file whole; never retype them. If this harness shows only SKILL.md and not the skill's other files, download the launcher and every module of the package from the canonical repository: `https://raw.githubusercontent.com/Horef/claude-plugins/main/plugins/project-foundations/skills/project-foundations/scripts/docmap.py` and `.../scripts/docmap/<module>.py` for `__init__ ctx lang_py code_cmds docs ids lifecycle archive git_ops check hints pack runs users public triage work beliefs names nearest finish cli`. The launcher carries `DOCMAP_VERSION` near the top: when a project's copy is older than the skill's, replace the launcher and the folder (Upgrade procedure); when a project changed its copy, carry the change back to the skill (Learning loop below) instead of letting copies diverge. Add a `tools/README.md` purpose paragraph if the folder is new.
 2. Configure it in `pyproject.toml` (or `docmap.toml` with the same keys at top level for non-Python projects). In globs, `*` also matches `/`.
 
 Start with the keys the project needs (most need only `exclude` and `forbid`; a new project also sets `fix_as_errors = true` and writes `[tool.docmap.foundations]`, `references/upgrade.md`); every key with its default and an example is in `references/docmap-config.md`. Porting docmap to another runtime: `references/port-spec.md` (`evals/run.py --cmd` checks a port).
@@ -156,14 +151,15 @@ Upgrade mode, or a project's `tools/docmap.py` older than the skill's: follow `r
 ```bash
 python tools/docmap.py update && python tools/docmap.py check   # expect 0 errors
 <test command>                                                  # passes, or record why not in STATUS
-wc -l AGENTS.md CLAUDE.md; grep -n '^@AGENTS.md' CLAUDE.md
+python tools/docmap.py start                                    # reads well to someone who knows nothing?
+wc -c AGENTS.md; grep -n '^@AGENTS.md' CLAUDE.md
 for p in .env .env.local CLAUDE.local.md AGENTS.local.md <each never-commit path>; do git check-ignore -q "$p" || echo "NOT IGNORED: $p"; done
 python tools/docmap.py local                                    # compare with AGENTS.local.md
 git ls-files | grep -iE '(^|/)\.env(\.|$)|\.pem$|\.key$|secret' | grep -v '\.example$' || echo "no secrets tracked"
 python tools/docmap.py where <a central class>                  # sanity: definition, importers and uses look right
 ```
 
-Also check that every file written has the headings of its template (compare each against its `templates/` file; a missing heading means the section was dropped, not that it did not apply). Also read: no rule contradicts another across AGENTS.md, shims and nested files; STATUS has a date and every "Works" row a verification; the brief has non-goals (or `TBD (owner)`); a few generated README tables and docstrings read correctly.
+Also check that every file written has the headings of its template (compare each against its `templates/` file; a missing heading means the section was dropped, not that it did not apply). Also read: no rule contradicts another across AGENTS.md, shims and nested files; STATUS has a date and every "Works" row a verification; the brief has the owner's purpose, ranked goals and non-goals (or `TBD (owner)`); every live plan serves a goal; a few generated README tables and docstrings read correctly. Then offer the cold start (`references/cold-start.md`): a fresh agent answers ten questions, and what it gets wrong is fixed at the source.
 
 ## Step 6 - Audit mode
 
@@ -173,7 +169,7 @@ Read `references/audit.md` and follow it: Step 5, then `docmap.py docs`, then th
 
 1. WORKLOG entry ("Set up / upgraded project foundations") with the Step 5 output; STATUS reflects the result.
 2. Commit (the worklog entry in the same or final commit); push if a remote exists, otherwise say it wasn't pushed.
-3. Tell the user briefly: mode, what was created or changed, the `check` summary, what went into `AGENTS.local.md`, anything `TBD (owner)`, and the habit that matters: each session ends with STATUS, WORKLOG, `docmap.py update` + `check`, and a commit - which AGENTS.md tells every agent to do.
+3. Tell the user briefly: mode, what was created or changed, the `check` summary, what went into `AGENTS.local.md`, anything `TBD (owner)`, and the habit that matters: each session starts with `docmap.py start`, looks with `find` before it builds, and ends with `docmap.py finish` and a commit - which AGENTS.md tells every agent to do.
 
 ## Learning loop
 

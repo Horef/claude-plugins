@@ -1,0 +1,79 @@
+Produces `docs/MAINTENANCE.md` - how the project is maintained, in full; read when AGENTS.md is written or restructured, and in Upgrade 6b.
+
+`AGENTS.md` holds what must be known before acting; this page holds the reasons, the details and the rules that apply at an event. `docmap.py finish` points here. A line or row tagged `[module]` belongs to that module: include it only when the project has chosen the module, and drop the tag.
+
+```markdown
+# How this project is maintained
+Status: current (verified <YYYY-MM-DD>)
+
+Read the part you need; `python tools/docmap.py finish` says which one that is.
+
+## Conventions
+- **Simplest first, general at the second case.**
+  - *First case:* the simplest version that answers the question. It stays cheap to widen: numbers that are bars or sizes come from measured quantities (noise, load, latency, sizes) or are arguments and config values with a stated reason, never constants tuned on today's case; and what is specific to the case (its rules, its data, what counts as success) lives in its own code, apart from the mechanism.
+  - *Second real case:* now you know what varies. Make one version that serves both, tested on both. If that must wait, the copy says so in its header, `Variant of: <path> (<what differs>; until <date or event>)`, and STATUS lists it as owed.
+  - *Third:* `check` fails on a second variant of the same thing until they are one, or an accepted decision says `Accepts variants of: <path>`.
+  - What will clearly be widened (a file format, a config schema, a screen over many items) reads its cases from the data from the start, and shows what it does not know instead of dropping it.
+- **Fail loudly; no silent fallbacks.** A missing input, unsupported case or failed step raises an actionable error (what, where, how to fix); never a quiet default, mock, substitution or skipped item.
+- **Say no more than the evidence.** A summary (STATUS, a belief, a plan's state, a report, a README) carries the label of what it summarises, its extent (how many cases, how they were chosen, "best of 3") and its caveats; "plausible" never becomes "holds" on the way up. When the extent does not fit, cite the entry and claim less.
+- **Write a fact once.** What happened goes to the WORKLOG or RESULTS, a choice to DECISIONS, the state of a line of work to its plan's header, what we think now to BELIEFS, a value to its config. Everything else cites the id. STATUS's work table is generated from the plan headers.
+- **A process that will run again is a pipeline.** A repeating mechanical sequence (a release, a data import, a report, a migration, an experiment batch) gets one entry command; one that needs judgment at each step gets a workflow card instead. Stages chain automatically, each taking its inputs from the previous stage's outputs and the run's own config, never from a hand-written list; a stage can be rerun safely (it skips finished outputs and writes atomically), and outputs record the code revision and resolved config. One health check counts per stage what succeeded, failed or is missing against what was expected (never files written or jobs submitted), and a how-to lets any person or agent run it. Build it the second time the sequence is done by hand, or the first time when it clearly recurs. Until it exists, keep a friction log beside the work (date, what failed, cost, what the pipeline should do instead): it becomes the pipeline's spec.
+- **Two sides of one computation agree by record.** When two components must compute the same thing (a trainer and its judge, an engine and its reference simulator, a writer and its reader), each writes the values it actually used, from the objects it built, and a check compares them field by field; an unclassified or one-sided field fails. Anything left out of the comparison (an exclusion list entry) carries its reason and, where it claims "cannot change the result", a test; an option that changes the result gets a D entry when it is added (the project-foundations skill's `references/testing.md`, section 6).
+- **Surprising result: check the claims first.** Docstrings and comments are claims: before theorising, check the few on the critical path in a short run, and leave the check behind as a test or an early assert. Code that carries state across steps (training loops, simulations) gets a two-step repeatability test and always-on asserts for the first steps.
+- **One id, one meaning.** A bare id such as `H1` or `A3` must mean one thing across the repo. Project-wide families (D decisions, R results) are numbered once; ids local to one folder (a plan's steps, a ledger's rows, a question's hypotheses) carry that folder's short tag when cited from outside it (`NB-H1`, not `H1`). `docmap.py check` warns when a file cites an id bare that is defined in several places; `docmap.py ids` lists the families and where each is defined.
+
+## What to do when
+In the same commit as the change that requires it. `finish` finds much of this by itself; the rest it cannot see.
+
+| When… | Do |
+|---|---|
+| **Work and direction** | |
+| you start a line of work that outlives this session | [workstreams] one plan, `docs/plans/<slug>.md`, with the header lines `Serves`, `Question`, `State`, `Next` (`templates/other-docs.md` of the skill shows it); `update` puts it into STATUS. Before that, `find` whether it was done or tried |
+| finish a line of work | [workstreams] its plan's Status becomes `historical (done <today>; results <ids>)`; it leaves STATUS by itself; move its open questions first, with their ids; [lifecycle] then `python tools/docmap.py archive --apply` (at a branch's merge, the lead does it for the plan the branch finished) |
+| the goal, its order or its reason changes | `docs/BRIEF.md`, in the person's own words with the date; then the `Serves` lines of the plans it touches |
+| you need an answer from a person | `Ask <TAG>-Q1 (<who>, <date>): <question>` in the plan (or the brief), with what you will do meanwhile; the decision that settles it says `Answers: <TAG>-Q1` |
+| choose between alternatives, or fill a gap | the next D entry in `docs/DECISIONS.md`, with **Decided by** naming who made the call (in a repo several people work in, "the user" names nobody: write the person's name or role); to reverse one, a new entry that supersedes it; an attempt that failed goes in the **Tried** line of the decision it served |
+| supersede a decision | fully: the old entry's status (heading `status:` field or `Status:` line) says `superseded by D<n>`; partly: keep it accepted and add `partly superseded by D<n>: <which part>` (`check` reads that as partial and does not list its citations). Fix the live docs that `check` then lists |
+| a result, review or bug overturns an earlier entry | a new entry with `Corrects: <id> (<what changed>)`; then the live docs `check` lists |
+| what you think about an open question changes | [beliefs] the entry in `docs/BELIEFS.md`: edit that one entry, never rewrite the page; its evidence with its extent, and the date |
+| people start using a short name for a thing | [names] a row in `docs/NAMES.md`: what it is in plain words, what it comes from, where it is recorded |
+| switch a model, platform or key library | `python tools/docmap.py depends WORDS` lists the decisions that depend on it: re-check each |
+| **Code** | |
+| add a code file | [code-map] its header docstring/comment: first line = what it is for (shown in the map), then how to use it |
+| add a folder with code | [code-map] its `README.md`: a purpose paragraph whose first sentence stands alone |
+| add a test or tool that exists for one decision or plan | [python-graph] a header line `# Serves: D36` or `# Serves: docs/plans/x.md#section`; `python tools/docmap.py tests-triage` later lists those whose target is retired |
+| change what a file or folder is for | [code-map] that first line / paragraph |
+| add or change a module boundary | [architecture] `docs/ARCHITECTURE.md` and `[tool.docmap.forbid]` |
+| retire a tool, diagnostic, experiment script or code path (delete it, or move it to `backlog/` or the archive) | its tests in the same commit: `python tools/docmap.py tests-for <path>` lists those that import it; a test that exists only for it goes with it, a regression test for code that stays is kept or moved onto that code (`references/consolidation.md` in the project-foundations skill, Part 3) |
+| repeat a multi-file task | add or update a workflow card in `docs/workflows/<task>.md` (files + line ranges, commands, outputs, failure signs; `docmap.py check` checks paths and ranges) |
+| **Running things** | |
+| start a long job (cluster, overnight) | [compute] a row in STATUS's In-flight table (hand-written, it outlives the plan): what, started (date, job id), a health-check command whose output counts successes and failures, expected end (YYYY-MM-DD); remove the row when the job is read |
+| a person allows something for longer than one task | [compute] a row in the Standing permissions table of `AGENTS.local.md`: what, limit, until, given by. Expired or missing means ask. It holds for this machine and this person only |
+| run an experiment | [experiments] `python tools/docmap.py runs`; a numbered section in `docs/RESULTS.md` citing the run id (`results add` numbers it) |
+| a method stabilises, or before a paper or release | [experiments] a consolidation checkpoint (research audit, flags and variants, test triage): the project-foundations skill's `references/consolidation.md`; outcome in `docs/reviews/` and STATUS |
+| learn a fact about this machine (path, interpreter, limit, quirk) | `AGENTS.local.md` only; if every machine needs that key, add it to `AGENTS.local.example.md` |
+| **Users and releases** | |
+| change user-visible behavior, CLI or config | [releases] `README.md` and `CHANGELOG.md` |
+| change a command, flag or output that a guide page shows | [users] that page in `docs/guide/`, in the same change; `docmap.py check` warns about backticked paths and `python -m` modules that no longer exist |
+| add a command or workflow users run | [users] an example in `examples/` (or a test) that the test suite runs, then its guide page; a command that cannot run in tests is marked "Not run" in prose |
+| cut a release of the public repository | [public] tag, then `python tools/docmap.py export --to <dir> --ref <tag> --dry-run`, review the plan, the binary list and any leaks, run `export`, test in `<dir>`; the person publishes (never commit, tag or push the public repository yourself). User docs stay free of private references: no internal ids, machine paths or people's names, and maintainer-only lines in exported files sit in a `<!-- private:start -->` ... `<!-- private:end -->` block |
+| change a default, preset or key number | [facts] its source (config/code); `docmap.py update` regenerates `docs/FACTS.md`. Docs cite FACTS.md rather than copying the value |
+| **Docs** | |
+| write or substantially revise a doc in `docs/` | its Status line: `current (verified <today>)`, `proposal (<today>)`, `superseded by <id>` or `historical`; a decided proposal is superseded by its D entry |
+| resolve the last open finding of a review, or write a dated one-off record (a test log, a smoke check, a one-time measurement) | [lifecycle] in the same commit its Status becomes `historical (resolved <today>)` or `historical (record of <date>)`; `check` then lists it as retired: archive it promptly (`archive --apply`; under `lifecycle_strict`, `check` fails `archive_grace_days` after it retired), not at the next milestone |
+| reach a milestone (a result merged, a phase closed) | a cold start: a fresh agent answers the questions of the project-foundations skill's `references/cold-start.md`; what it gets wrong is the repair list. [lifecycle] Then a docs audit: `python tools/docmap.py docs` (live docs, oldest first), re-read the oldest or affected docs against code, DECISIONS and RESULTS, fix them and re-date their Status lines; then `python tools/docmap.py archive` (dry run) and `archive --apply` move retired docs to `docs/archive/` (it rewrites links and exact paths, code included: run the tests; decide the bare names it lists) |
+
+- `check`'s warnings belong to the project, not to whoever caused them. Fix the "fix now" group whatever its origin (a separate commit when it is not from your change). Re-check a "review" item before touching it: never re-date a doc or a Works row you did not verify. Add each "for the owner" item you cannot settle to STATUS's Waiting for the owner, once. An `info:` line about a newer project-foundations: tell the person once; upgrade only when they ask.
+- Prefer a test or a check over a new rule, and add a rule to `AGENTS.md` only when an agent got something wrong for lack of it.
+
+## Git
+- Before committing: tests and docs check green, `git diff --check` clean, staged diff reviewed for never-commit files. `check` reads the working tree, so run it after the last edit to STATUS or WORKLOG too (also when the lead writes them at a merge); a per-clone `.git/hooks/pre-commit` that runs `python tools/docmap.py check` (with the interpreter from AGENTS.local.md) makes this automatic.
+- Before pushing code, run the tests under CI's conditions: `<command, e.g. CI_BLOCK_IMPORTS=<packages CI lacks> CI_UNSET_ENV=<variables CI lacks> python -m pytest -q -m ''>` (the project-foundations skill's `references/testing.md`, section 5). A green run on this machine alone does not predict CI. A test that needs one of those packages calls `pytest.importorskip` before any import that pulls the package in.
+- Several branches waiting to merge: each runs the tests it reaches; then merge them together and run the full suite and CI's conditions **once** on the merged result, not once per branch. If that run fails, look for the branch by its reached tests.
+- After committing: `git push origin <branch>` (run unpiped if the SSH key prompts; never ask for or store the passphrase). If you can't push, say so.
+- A separate worktree (`git worktree add ../<repo>_<topic> -b <branch>`) is for parallel work only. Removing it is part of the merge: right after merging, run `python tools/docmap.py worktrees --remove` (removes clean merged worktrees and their branches; keeps any with uncommitted changes, and any holding git-ignored files other than tool caches unless `--force`). A worktree made with plain `git worktree add` lacks the git-ignored data, so tests there skip silently: `docmap.py worktrees new` links it, `worktrees link` adds the links afterwards. Outputs of long runs (results, logs, checkpoints) go to the main checkout or a path outside the worktree, never only into a helper's worktree. `docmap.py check` warns about a merged worktree and fails once it has sat idle a day.
+- Helpers on a branch: reserve a numbered script prefix with `python tools/docmap.py next <dir>` and report it (`check` warns on duplicate numeric prefixes in a folder). Never edit `docs/WORKLOG.md` or the hand-written part of `docs/STATUS.md` on a branch; put your entry in your report and the lead writes it at merge. STATUS's generated table may change on a branch: it comes from the plan headers. If a merge conflicts in generated files, run `python tools/docmap.py merge-fix`.
+
+## Reporting a scaffolding problem
+When a template rule, the docs layout, or a `docmap.py` check or command misleads you, is missing something or costs too much, change nothing here: send it to the skill that installed it, `python3 "$(cat ~/.config/strange-loop/genome)/plugins/strange-loop/skills/strange-loop/scripts/loop.py" note project-foundations <kind> "<what happened, what would have helped>" --context <this project>` (if that fails and the person takes part in improving their skills, an `Observations for project-foundations` block in your reply); lessons about other skills go to that skill the same way
+```

@@ -9,6 +9,23 @@ Kinds:
 
 Module: the module the row belongs to (`references/modules.md`); `core` rows apply to every project. Skip the rows of modules the project does not have.
 
+## 7.0.0 (2026-12-22)
+| Kind | Module | Change | How |
+|---|---|---|---|
+| do | core | The brief holds the owner's Purpose in their words and ranked Goals with ids; plans name the goal they serve | `references/upgrade.md`, 6d.1: ask the owner; never guess |
+| do | workstreams | STATUS's work table is generated from plan headers (`Serves`, `Question`, `State`, `Next`, `Who`), with open questions and declared variants | 6d.2 and 6d.3; a project that keeps a hand-written STATUS leaves the markers out |
+| do | core | `AGENTS.md` holds only what must be known before acting (8 KB); reasons, details and event rows live in `docs/MAINTENANCE.md` | 6d.4; keep the project's own wording |
+| do | core | Three commands carry a session: `docmap.py start`, `find <what it should do>` before building, `finish` before the commit | new lines of `templates/agents.md` |
+| do | core | Questions for a person have ids: `Ask BILL-Q1 (who, date): ...`, closed by an accepted decision that says `Answers: BILL-Q1` | turn STATUS's open questions into `Ask` lines |
+| do | core | The rule on generality: the simplest version first, general at the second real case; a copy is declared (`Variant of:`) and `check` stops a third. It replaces "general by default" | replace the two old convention lines, unless the owner prefers the old rule: ask |
+| do | core | A summary carries the label, extent and caveats of what it summarises | convention line |
+| do | compute | Standing permissions are rows with a limit and an end date in `AGENTS.local.md` | collect them from notes; ask the owner to confirm |
+| do | core | Several branches to merge: reached tests per branch, one full run for the merged result | Git section of MAINTENANCE |
+| offer | beliefs | `docs/BELIEFS.md`: what we think now, how sure, for which cases, and what would change it | 6d.5 |
+| offer | names | `docs/NAMES.md`: what the short names mean and what comes from what | 6d.5 |
+| offer | siblings | `find` also searches neighbour projects | `siblings` in the config, paths in `AGENTS.local.md` |
+| offer | core | A cold start: a fresh agent answers ten questions; what it gets wrong is the repair list | `references/cold-start.md` |
+
 ## 6.11.0 (2026-12-22)
 | Kind | Module | Change | How |
 |---|---|---|---|
