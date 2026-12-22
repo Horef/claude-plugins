@@ -1,6 +1,6 @@
 # Changes by version: what an upgrade does, offers, or leaves alone
 
-Status: current (verified 2026-12-13). Read it in an upgrade (`references/upgrade.md`, step 6b) from the project's foundations version (`[tool.docmap.foundations]` `version`, else `DOCMAP_VERSION` in its `tools/docmap.py`) to the skill's, and when the person asks what is new or what they could ask for. Newest first; one table per version from 6.7.0, prose before it.
+Status: current (verified 2026-12-22). Read it in an upgrade (`references/upgrade.md`, step 6b) from the project's foundations version (`[tool.docmap.foundations]` `version`, else `DOCMAP_VERSION` in its `tools/docmap.py`) to the skill's, and when the person asks what is new or what they could ask for. Newest first; one table per version from 6.7.0, prose before it.
 
 Kinds:
 - **auto**: arrives with the new `tools/docmap/` copy; nothing to do. Goes in the report's "Done automatically".
@@ -8,6 +8,16 @@ Kinds:
 - **offer**: optional. Put every offer of the upgrade to the person in one question, with its pitch; record a yes as done and a no in `[tool.docmap.foundations]` `declined`; never offer a declined row again unless the person brings it up.
 
 Module: the module the row belongs to (`references/modules.md`); `core` rows apply to every project. Skip the rows of modules the project does not have.
+
+## 6.11.0 (2026-12-22)
+| Kind | Module | Change | How |
+|---|---|---|---|
+| auto | core | A corrected entry says so: `get`, `find`, `pack`, `why` and the generated index mark an entry that a later one corrects (`- **Corrects:** R54 (...)`, or a title or item that starts "Correction to RESULTS 54"); `check` counts live docs that cite it without the correction | nothing; work through `check --all` when the docs are next audited |
+| auto | experiments | `results add` refuses a title over `results_title_max` (120 characters) and starts every refusal with `REFUSED, nothing written`; the index cuts long old titles; `check` reports citations of results that do not exist, also in unpushed commit messages | nothing |
+| offer | experiments | `check` warns for each long title in entries from a date on | set `results_title_since` to the upgrade date |
+| auto | core | `worktrees link [DIR]` adds the `worktree_links` to an existing worktree and `check` names worktrees that lack them; `rotate --dry-run` shows what would move and the tokens saved; `check --all` lists every item of a summed-up warning | nothing |
+| do | code-map | `check` warns about folder descriptions over `readme_description_max` (300 characters), because MAP.md shows the whole first sentence | shorten the first sentence, move the rest below it |
+| offer | python-graph | A pytest guard lists unmarked slow tests and fails very slow ones | copy `scripts/slow_guard.py`, set its two bounds from a measured run (`references/testing.md`, section 1) |
 
 ## 6.10.0 (2026-12-20)
 | Kind | Module | Change | How |

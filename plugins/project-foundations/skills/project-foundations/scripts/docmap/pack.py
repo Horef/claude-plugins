@@ -112,13 +112,13 @@ def cmd_pack(args):
 
     ledger = ledger_entries()
     items = []   # (distinct, tf, live, text)
-    for lab, f, ln, title, body, by in ledger:
+    for lab, f, ln, title, body, by, fixed_by in ledger:
         d, tf = term_score(f"{title} {title} {body}", terms)
         if not d and seeds and any(sd in body for sd in seeds):
             d, tf = 1, 1
         if d:
             best = max((x for x in body.splitlines()[1:] if x.strip()), key=lambda x: term_score(x, terms)[0], default="").strip()
-            badge = f" [SUPERSEDED by {by}]" if by else ""
+            badge = (f" [SUPERSEDED by {by}]" if by else "") + (f" [corrected by {fixed_by}]" if fixed_by else "")
             items.append((d, tf, 0 if by else 1, f"  {lab}{badge}: {title[:80]}  [{f}:{ln}]" + (f"\n      {best[:110]}" if best else "")))
     ledger_files = {e[1] for e in ledger}
     skip = {ctx.CFG["worklog"], ctx.CFG["map"], ctx.CFG["status"], ctx.CFG["facts_out"], *ledger_files}

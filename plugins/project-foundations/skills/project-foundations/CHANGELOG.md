@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 6.11.0 (2026-12-22)
+- corrected entries say so everywhere; the slow-test guard; worktree links, title and description limits, dry-run rotate (O91, O94, O95, O96, O97, O103, O106, O108)
+
 ## 6.10.0 (2026-12-20)
 - tests-triage: a test or tool names what it serves (a `# Serves:` line naming a decision or a plan section) and docmap.py tests-triage lists tests whose target is superseded, historical, closed or gone (info only); job scripts as live uses left out (no run-to-script field in the runs ledger) (O92)
 

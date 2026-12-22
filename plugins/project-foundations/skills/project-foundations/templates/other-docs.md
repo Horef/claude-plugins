@@ -1,7 +1,7 @@
 Produces `CHANGELOG.md`, `docs/RESULTS.md`, `docs/plans/<slug>.md` and `docs/reviews/…`; read when one of these modules is chosen in Step 2.
 
 - `CHANGELOG.md`: Keep a Changelog - `## [Unreleased]` with `### Added / Changed / Fixed / Removed`.
-- `docs/RESULTS.md`: numbered sections `## N. <short title> (<YYYY-MM-DD>)` — each opens with a short provenance block (run/commit, config or its hash, command, date, output path), then setup, numbers with units, interpretation labelled established/plausible/unresolved, open problems. Corrections are new sections. The generated index lists them. `docmap.py check` warns when an entry lacks provenance fields (configurable via `results_provenance` / `results_provenance_since`).
+- `docs/RESULTS.md`: numbered sections `## N. <short title> (<YYYY-MM-DD>)` — each opens with a short provenance block (run/commit, config or its hash, command, date, output path), then setup, numbers with units, interpretation labelled established/plausible/unresolved, open problems. Titles stay within `results_title_max` (120 characters; `results add` refuses longer ones): what was tested and the outcome, the numbers in a first `**Finding:**` line. A correction is a new entry with the line `- **Corrects:** R54 (what changed), R50 (what changed)` (or Weakens, Supersedes): `get`, `find` and the index then mark the old entry, which is never edited, and `check` lists live docs that still cite it bare. The generated index lists all entries. `docmap.py check` warns when an entry lacks provenance fields (configurable via `results_provenance` / `results_provenance_since`).
   ```markdown
   ## 1. <short title> (2026-11-15)
   - **Run:** `<run id>` | **Commit:** `<git sha>` | **Config:** `<path or hash>` | **Date:** `2026-11-15`

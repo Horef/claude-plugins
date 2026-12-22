@@ -11,16 +11,16 @@ from pathlib import Path
 from . import ctx
 from .ctx import (
     CODE_EXT, DOCMAP_VERSION, HOME_PATH, LAUNCHER, MONTHS, git_out, git_run, mask_markdown, matches, self_cmd,
-    tracked_files, under,
+    listed, tracked_files, under,
 )
-from .docs import code_dirs, generated, read_total_limit, read_whole_costs
-from .git_ops import conflicted, merged_worktrees, numbered_prefix, old_worklog_entries
+from .docs import code_dirs, generated, read_total_limit, read_whole_costs, readme_description, shorter_map_hint
+from .git_ops import conflicted, merged_worktrees, numbered_prefix, old_worklog_entries, worktrees_lacking_links
 from .hints import diff_hints
-from .ids import id_warnings, typed_id_warnings
+from .ids import corrections, id_warnings, missing_result_citations, typed_id_warnings, uncorrected_citations
 from .lang_py import file_summary
 from .lifecycle import (
     decided_by_warnings, lifecycle_findings, max_retired_age, result_run_warnings, results_provenance_warnings, retired_docs,
-    workflow_card_warnings,
+    results_title_warnings, workflow_card_warnings,
 )
 from .public import public_check
 from .users import guide_warnings, readme_status_warnings
@@ -100,11 +100,13 @@ def newer_docmap() -> str | None:
 #   owner:  needs the person's decision; list it under STATUS's "Waiting for the owner"
 REVIEW = re.compile(r"no Status line in its first lines|Status current without a verified date|last verified \d+ days ago"
                     r"|, superseded by .+; update the claim|Works row\(s\) last verified|was expected to end"
-                    r"|last changed \d+ commits ago|changed by \d+ lines since|has entries from earlier months")
+                    r"|last changed \d+ commits ago|changed by \d+ lines since|has entries from earlier months"
+                    r"|without naming the correction|not in the RESULTS log|naming no earlier entry")
 OWNER = re.compile(r"proposal open for \d+ days|agents read it whole every time|files agents read whole at session start"
                    r"|AGENTS\.md is over \d+ lines|public export would leak|provenance; set results_provenance_since"
-                   r"|has no Decided by line|no Decided by line and \d+ people")
-NOT_PROMOTED = re.compile(r" is missing; create it from | lacks .+ \(see |retired docs in live folders|which is merged into")
+                   r"|has no Decided by line|no Decided by line and \d+ people|set results_title_since")
+NOT_PROMOTED = re.compile(r" is missing; create it from | lacks .+ \(see |retired docs in live folders|which is merged into"
+                          r"|lacking configured worktree_links|over readme_description_max|longer than results_title_max")   # an upgrade must not turn CI red over old text
 
 
 def warning_class(msg: str) -> str:
@@ -201,8 +203,37 @@ def row_dates(text: str, today) -> list:
     return out
 
 
+def ledger_warnings(files: list[str], every: bool) -> list[str]:
+    """One line per kind over the ledgers: `Corrects:` fields that name no earlier entry, live docs citing a corrected
+    entry without its correction (O103), and citations of RESULTS entries that do not exist (O108)."""
+    found, problems = corrections()
+    out = []
+    if problems:
+        out.append(f"{len(problems)} Corrects/Weakens/Supersedes reference(s) naming no earlier entry (fix the id in a new "
+                   f"entry, or the draft before committing): {listed(problems, every)}")
+    if bare := uncorrected_citations(files, found):
+        out.append(f"{len(bare)} citation(s) of a corrected entry without naming the correction in the same paragraph, row "
+                   f"or item (`get` the entry, then say what still holds): {listed(bare, every)}")
+    if gone := missing_result_citations(files):
+        out.append(f"{len(gone)} citation(s) of an entry that is not in the RESULTS log (never added, or another repository's: "
+                   f"name it): {listed(gone, every)}")
+    return out
+
+
+def long_description_warnings(files: list[str], every: bool) -> list[str]:
+    """One line for the folder README first sentences (what MAP.md shows) over readme_description_max (O96)."""
+    limit = ctx.CFG["readme_description_max"]
+    long = [(len(readme_description(d)), d) for d in code_dirs(files)]
+    long = [f"`{d}/README.md` {n} characters" for n, d in sorted(long, key=lambda x: (-x[0], x[1])) if n > limit]
+    if not long:
+        return []
+    return [f"{len(long)} folder description(s) over readme_description_max = {limit} characters (MAP.md and the parent "
+            f"folder's table show the whole first sentence: make it short, move the rest below it): {listed(long, every)}"]
+
+
 def cmd_check(args):
     base = args[args.index("--base") + 1] if "--base" in args[:-1] else None
+    every = "--all" in args
     cmd = self_cmd()
     files = tracked_files()
     gen, mods = generated(files)
@@ -269,10 +300,14 @@ def cmd_check(args):
                 by_dir_num[(d, parsed[0])].append(Path(f).name)
         for (d, num), names in sorted(by_dir_num.items()):
             if len({Path(n).stem for n in names}) > 1:
-                listed = ", ".join(names[:-1]) + f" and {names[-1]}" if len(names) > 2 else f"{names[0]} and {names[1]}"
-                warn(4, f"{d}: {listed} share the number {num} (rename one, or set number_prefix_exempt / number_prefix_check = false)")
+                both = ", ".join(names[:-1]) + f" and {names[-1]}" if len(names) > 2 else f"{names[0]} and {names[1]}"
+                warn(4, f"{d}: {both} share the number {num} (rename one, or set number_prefix_exempt / number_prefix_check = false)")
     for w in typed_id_warnings(files) + result_run_warnings():  # O26: typed ids resolve + result run refs
         warn(4, w)
+    for w in ledger_warnings(files, every):
+        warn(4, w)
+    for w in results_title_warnings(every) + long_description_warnings(files, every):
+        warn(3, w)
     for w in results_provenance_warnings() + decided_by_warnings() + workflow_card_warnings(files) + readme_status_warnings(files) + guide_warnings(files):  # O25, O40, O56, O57
         warn(3, w)
     public_errors, public_warnings = public_check()   # the public module: silent unless [tool.docmap.public] exists
@@ -395,10 +430,12 @@ def cmd_check(args):
     if total > limit:
         since = (f"grew more than read_growth_max = {ctx.CFG['read_growth_max']} past the accepted {acc}" if acc
                  else f"read_total_max_tokens = {ctx.CFG['read_total_max_tokens']}, all files together")
+        short = shorter_map_hint()
         warn(1, f"files agents read whole at session start total about {total} tokens ({since}); "
                         f"`python {cmd} stats` shows each: trim AGENTS.md, {ctx.CFG['local']}, STATUS and the WORKLOG "
-                        f"(`rotate --keep N`) first; when they are lean, accept the size with `python {cmd} stats --accept` "
-                        f"rather than collapsing the map below about half the files listed")
+                        f"(`rotate --keep N`) first; " + (f"then: {short}" if short else
+                        f"when they are lean, accept the size with `python {cmd} stats --accept` "
+                        f"rather than collapsing the map below about half the files listed"))
     agents = ctx.ROOT / "AGENTS.md"
     if agents.exists() and len(agents.read_text(encoding="utf-8").splitlines()) > ctx.CFG["agents_max_lines"]:
         warn(1, f"AGENTS.md is over {ctx.CFG['agents_max_lines']} lines; move detail into folder READMEs or docs/")
@@ -413,6 +450,9 @@ def cmd_check(args):
                     warn(3, f"{ctx.CFG['status']} last changed {n} commits ago; is the snapshot current?")
     except ValueError:
         pass
+    if lacking := worktrees_lacking_links():
+        warn(2, f"{len(lacking)} worktree(s) lacking configured worktree_links, so tests there skip what needs them; run "
+                f"`python {cmd} worktrees link DIR`: " + listed([f"{path} ({', '.join(x)})" for path, x in lacking], every))
     for path, br, base, idle in merged_worktrees():  # O28: warnings alone let 21 merged worktrees pile up for days
         msg = (f"worktree {path} is on branch {br}, which is merged into {base}; remove it with `git worktree remove {path}`, "
                f"or every clean merged one with `python {cmd} worktrees --remove`")

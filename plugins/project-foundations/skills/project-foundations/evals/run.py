@@ -75,6 +75,7 @@ def docmap(cwd: Path, *args: str, input: str | None = None) -> subprocess.Comple
 
 
 FAILURES: list[str] = []
+SKIPPED: list[str] = []   # checks not run for a missing tool, by reason: the summary names them (O94)
 CASES: list[tuple[str, str, str, object]] = []   # (tier, since, name, function), in run order
 
 
@@ -92,6 +93,12 @@ def expect(cond: bool, what: str, proc: subprocess.CompletedProcess | None = Non
         FAILURES.append(what)
         if proc is not None:
             print((proc.stdout + proc.stderr)[-1500:])
+
+
+def skip(reason: str) -> None:
+    """A check that cannot run on this machine: said where it happens and again in the summary line."""
+    print(f"    ({reason}: skipped)")
+    SKIPPED.append(reason)
 
 
 today = datetime.date.today()
@@ -2567,7 +2574,7 @@ def package_passes_pyflakes_rules():
     """Projects lint their tools/ folder (ruff, pyflakes rules): the copied docmap package must pass `ruff check --select F` (skipped when ruff is missing)"""
     probe = subprocess.run([sys.executable, "-m", "ruff", "--version"], capture_output=True, text=True)
     if probe.returncode != 0:
-        print("    (ruff not installed: skipped)")
+        skip("ruff not installed")
         return
     p = subprocess.run([sys.executable, "-m", "ruff", "check", "--no-cache", "--select", "F", str(DOCMAP.parent / "docmap"), str(DOCMAP)], capture_output=True, text=True)
     expect(p.returncode == 0, "the docmap package passes ruff's pyflakes rules", p)
@@ -3477,6 +3484,270 @@ def o92_tests_triage_reads_the_grammar_and_stays_quiet_when_all_is_live():
         expect(p.returncode != 0 and "usage" in (p.stdout + p.stderr), "arguments are refused loudly, not ignored", p)
 
 
+@case("python-impl", "6.11")
+def o94_the_summary_names_checks_skipped_for_a_missing_tool():
+    """O94: "(ruff not installed: skipped)" scrolled past under "0 failure(s)" and an unused import reached CI"""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "ruff").mkdir()
+        (Path(tmp) / "ruff/__init__.py").write_text("", encoding="utf-8")   # a regular package, so it shadows an installed ruff
+        (Path(tmp) / "ruff/__main__.py").write_text("raise SystemExit(1)\n", encoding="utf-8")   # a ruff that cannot run
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--only", "package_passes_pyflakes_rules"],
+                           capture_output=True, text=True, env={**os.environ, "PYTHONPATH": tmp})
+        expect(p.returncode == 0 and "0 failure(s), 1 skipped: ruff not installed" in p.stdout,
+               "O94: the summary line counts and names the skipped check, and an optional skip still exits 0", p)
+
+
+@case("python-impl", "6.11")
+def o91_slow_guard_lists_and_fails_unmarked_slow_tests():
+    """O91: 117 tests broke "over ~2 s gets @pytest.mark.slow" because nothing checked it; the shipped guard does (needs pytest)"""
+    if subprocess.run([sys.executable, "-m", "pytest", "--version"], capture_output=True).returncode != 0:
+        skip("pytest not installed")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "tests").mkdir()
+        shutil.copyfile(SKILL_DIR / "scripts/slow_guard.py", root / "tests/slow_guard.py")
+        (root / "tests/conftest.py").write_text("from slow_guard import (pytest_addoption, pytest_configure, pytest_runtest_logreport,  # noqa: F401\n"
+                                                "                        pytest_runtest_makereport, pytest_terminal_summary)\n", encoding="utf-8")
+        (root / "tests/test_t.py").write_text("import time\n\nimport pytest\n\n\ndef test_quick():\n    pass\n\n\ndef test_listed():\n    time.sleep(0.4)\n\n\n"
+                                              "def test_fails():\n    time.sleep(1.6)\n\n\n@pytest.mark.slow\ndef test_marked():\n    time.sleep(1.6)\n", encoding="utf-8")
+        ini = '[tool.pytest.ini_options]\nmarkers = ["slow: s"]\ntestpaths = ["tests"]\n'
+        run = lambda: subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=root, capture_output=True, text=True)
+        (root / "pyproject.toml").write_text(ini, encoding="utf-8")
+        p = run()
+        expect(p.returncode == 4 and "slow_soft_s" in p.stdout + p.stderr, "O91: without the two bounds the run stops and names the key (no default)", p)
+        (root / "pyproject.toml").write_text(ini + 'slow_soft_s = "0.2"\nslow_hard_s = "1"\n', encoding="utf-8")
+        p = run()
+        tail = p.stdout.split("unmarked slow tests")[-1]
+        expect(p.returncode == 1 and "1 failed, 3 passed" in p.stdout, "O91: only the unmarked test over the hard bound fails", p)
+        expect("test_listed" in tail and "test_fails" in tail and "test_marked" not in tail and "test_quick" not in tail,
+               "O91: unmarked tests over the soft bound are listed, marked and quick ones are not", p)
+
+
+@case("core", "6.11")
+def long_descriptions_never_turn_an_upgrade_red():
+    """A project with fix_as_errors upgrades to 6.11 with old long folder descriptions: a warning, not a failed CI run"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"demo/README.md": "# demo/\n\nThe demo package " + "and more of it " * 30 + ".\n",
+                       "pyproject.toml": FILES["pyproject.toml"] + "\n[tool.docmap]\nfix_as_errors = true\n"})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 0 and "warning: 1 folder description(s) over readme_description_max" in p.stdout,
+               "a long description stays a warning under fix_as_errors", p)
+
+
+@case("git", "6.11")
+def o95_worktrees_link_adds_the_links_an_existing_worktree_lacks():
+    """O95: a worktree made with plain `git worktree add` had no data/ link, so the suite passed with twice the skips"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, wt = Path(tmp) / "proj", Path(tmp) / "proj_plain"
+        root.mkdir()
+        fixture(root, {".gitignore": "data\nAGENTS.local.md\ncache\n", "docmap.toml": 'worktree_links = ["data", "AGENTS.local.md", "cache"]\n'})
+        (root / "data").mkdir()
+        (root / "data/big.bin").write_text("x", encoding="utf-8")
+        (root / "AGENTS.local.md").write_text("machine facts\n", encoding="utf-8")
+        sh(root, "git", "worktree", "add", "-q", str(wt), "-b", "plain")
+        for where, name in ((root, "the main checkout"), (wt, "the worktree itself")):
+            p = docmap(where, "check")
+            line = next((ln for ln in p.stdout.splitlines() if "worktree_links" in ln), "")
+            expect("worktrees link" in line and "data" in line and "AGENTS.local.md" in line and "cache" not in line,
+                   f"O95: check run in {name} warns about the links the worktree lacks (not one the main checkout lacks too), naming the command", p)
+        (wt / "AGENTS.local.md").write_text("its own\n", encoding="utf-8")
+        p = docmap(wt, "worktrees", "link")
+        expect((wt / "data").is_symlink() and (wt / "data/big.bin").exists() and (wt / "AGENTS.local.md").read_text(encoding="utf-8") == "its own\n"
+               and "linked from" in p.stdout and "already there: AGENTS.local.md" in p.stdout,
+               "O95: worktrees link adds the missing link to the current worktree and never overwrites a file", p)
+        expect(p.returncode == 1 and "cache" in p.stderr and "does not exist in the main checkout" in p.stderr,
+               "O95: a configured link missing in the main checkout is named and the command fails", p)
+        (root / "cache").mkdir()
+        p = docmap(root, "worktrees", "link", str(wt))
+        expect(p.returncode == 0 and (wt / "cache").is_symlink() and "already there: data" in p.stdout,
+               "O95: from the main checkout, worktrees link DIR adds what is still missing and reports the rest as there", p)
+        p = docmap(root, "check")
+        expect("worktree_links" not in p.stdout, "O95: a linked worktree is quiet", p)
+        p = docmap(root, "worktrees", "link")
+        expect(p.returncode != 0 and "not a linked worktree" in p.stderr, "O95: the main checkout is refused", p)
+
+
+@case("core", "6.11")
+def o96_long_folder_descriptions_and_a_map_hint_that_can_be_followed():
+    """O96: a 1,900-character first sentence went into the map unflagged, and the budget hint said not to collapse below half a map that listed 18%"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        long = "# demo/\n\n" + "It holds one thing and another, " * 12 + "and that is all.\n"
+        fixture(root, {"demo/README.md": long, "docmap.toml": "read_max_tokens = 20\nread_total_max_tokens = 40\n"})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        line = next((ln for ln in p.stdout.splitlines() if "readme_description_max" in ln), "")
+        expect("= 300" in line and "demo/README.md" in line, "O96: check warns about a folder description over 300 characters, naming it", p)
+        expect("most files stay listed" in p.stdout and "below about half" in p.stdout,
+               "O96: while the map lists most files, the budget hints still say when not to collapse it", p)
+        (root / "docmap.toml").write_text("read_max_tokens = 20\nread_total_max_tokens = 40\nmap_files_max = 0\nreadme_description_max = 1000\n", encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("readme_description_max" not in p.stdout, "O96: the limit is configurable", p)
+        expect("most files stay listed" not in p.stdout and "below about half" not in p.stdout,
+               "O96: a map that already lists fewer than half of the code files is never told not to go below half", p)
+        expect("collapsing more is no option" in p.stdout and "`demo/` " in p.stdout and "stats --accept" in p.stdout,
+               "O96: it says what still helps: shorten the longest folder descriptions, named, or accept the size", p)
+
+
+@case("core", "6.11")
+def o97_rotate_dry_run_says_what_would_move_and_writes_nothing():
+    """O97: the saving of `rotate --keep N` had to be computed by hand"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = today.isoformat()
+        old = f"# Work log\n\n## {d} - third\n- c\n\n## {d} - second\n- b\n\n## 2020-01-05 - first\n- a\n"
+        fixture(root, {"docs/WORKLOG.md": old})
+        p = docmap(root, "rotate", "--keep", "1", "--dry-run")
+        expect(p.returncode == 0 and "would move 1 entry to docs/worklog/2020-01.md" in p.stdout and f"## {d} - second" in p.stdout
+               and f"docs/worklog/{stamp}.md" in p.stdout and re.search(r"about \d+ tokens now, \d+ after \(saves \d+\)", p.stdout) is not None,
+               "O97: --keep N --dry-run lists the entries, their month files and the tokens before and after", p)
+        expect((root / "docs/WORKLOG.md").read_text(encoding="utf-8") == old and not (root / "docs/worklog").exists(), "O97: a dry run writes nothing", p)
+        p = docmap(root, "rotate", "--dry-run")
+        expect(p.returncode == 0 and "2020-01-05 - first" in p.stdout and "second" not in p.stdout
+               and (root / "docs/WORKLOG.md").read_text(encoding="utf-8") == old, "O97: rotate --dry-run lists only earlier months", p)
+
+
+CORRECTED_FILES = {
+    "docs/RESULTS.md": "# Results\n\nThe log; see R1.\n"
+        "\n## 1. The plateau is a local optimum (2026-11-01)\ntext\n"
+        "\n## 2. Gradient is small (2026-11-02)\ntext\n"
+        "\n## 3. Sign is positive (2026-11-03)\ntext\n"
+        "\n## 4. Ten seeds pass (2026-11-04)\ntext\n"
+        "\n## 5. Corrections to RESULTS 1 and 2 (review; 2026-11-05)\n\n- *Correction of RESULTS 1:* its \"local optimum\" is plausible,\n  not established.\n"
+        "- RESULTS 2: the norm is 39x smaller, not 1500x.\n"
+        "\n## 6. Follow-up (2026-11-06)\n- **Corrects:** R3 (the sign was flipped), RESULTS 4 (n was 8, not 10)\n"
+        "\n## 7. Correction to RESULTS 5: the plateau claim holds after all (2026-11-07)\ntext\n"
+        "\n## 8. Correction to the script used since RESULTS 4; we correct for drift in RESULTS 3 (2026-11-08)\n"
+        "The corrected read of RESULTS 4 is prose, not a correction. Correction to RESULTS 6 in mid-paragraph is prose too.\n"
+        "\n## 9. Correction to RESULTS 9 and to RESULTS 10 (2026-11-09)\nSelf and later.\n"
+        "\n## 10. Corrections from a reviewer's reading of RESULTS 6-8: the labels (2026-11-10)\ntext\n",
+    "docs/DECISIONS.md": "# Decision log\nDecisions.\n\n## D1. Use stdlib (2026-10-30; status: accepted)\n- **Decision:** stdlib only.\n\n"
+        "## D2. Pure core (2026-10-31; status: accepted)\n- **Supersedes:** D1 (json is allowed in adapters)\n",
+    "docs/note.md": "# Note\nStatus: current (verified " + today.isoformat() + ")\n\nThe plateau is a local optimum (R1).\n\n"
+        "- R1 said so, weakened by RESULTS 5.\n- RESULTS 3 is positive.\n\n| claim | source |\n|---|---|\n| small | R2 |\n| small | R2, R5 |\n",
+    "docs/old.md": "# Old\nStatus: historical\n\nR1 stands.\n",
+}
+
+
+@case("core", "6.11")
+def o103_a_correction_shows_on_the_corrected_entry():
+    """O103: `get R54` showed "a local optimum" without a word that R59 had weakened it to plausible"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, CORRECTED_FILES)
+        docmap(root, "update")
+        p = docmap(root, "get", "R1")
+        lines = p.stdout.splitlines()
+        expect(len(lines) > 2 and lines[0].startswith("--- docs/RESULTS.md:") and lines[1].startswith("CORRECTED by R5: ")
+               and "is plausible, not established" in lines[1] and lines[2].startswith("## 1."),
+               "O103: get prints the later entry's own words about this one between the --- line and the entry", p)
+        expect("R5 is itself corrected by R7" in lines[1], "O103: a correction that was corrected in turn says so", p)
+        p = docmap(root, "get", "R2", "R3", "R4")
+        expect("CORRECTED by R5: the norm is 39x smaller" in p.stdout and "CORRECTED by R6: the sign was flipped" in p.stdout
+               and "CORRECTED by R6: n was 8, not 10" in p.stdout,
+               "O103: a list item naming the entry and a `Corrects:` field (R ids or RESULTS n) are read", p)
+        p = docmap(root, "get", "R6", "R7", "R8", "R9", "R10")
+        expect(p.stdout.count("CORRECTED by R10") == 3 and "CORRECTED by R9" not in p.stdout and "R8\n" not in p.stdout,
+               "O103: a range corrects each entry in it; an entry never corrects itself or a later one", p)
+        p = docmap(root, "get", "R3", "R4")
+        expect("CORRECTED by R8" not in p.stdout and "CORRECTED by R10" not in p.stdout,
+               "O103: \"correct\" in prose or after \"since\" corrects nothing", p)
+        p = docmap(root, "get", "D1")
+        expect("CORRECTED by D2: json is allowed in adapters" in p.stdout, "O103: the decision log is a ledger too", p)
+        idx = (root / "docs/RESULTS.md").read_text(encoding="utf-8")
+        expect("| 1 | The plateau is a local optimum (2026-11-01) [corrected by R5] |" in idx and "| 10 |" in idx
+               and "| 2 | Gradient is small (2026-11-02) [corrected by R5] |" in idx and idx.count("[corrected by") == 8,
+               "O103: the generated index marks the corrected rows", p)
+        p = docmap(root, "find", "local", "optimum")
+        expect("[corrected by R5]" in p.stdout, "O103: find marks a corrected hit", p)
+        p = docmap(root, "pack", "plateau", "optimum")
+        expect("[corrected by R5]" in p.stdout, "O103: pack marks a corrected hit", p)
+        p = docmap(root, "check", "--all")
+        line = next((ln for ln in p.stdout.splitlines() if "without naming the correction" in ln), "")
+        expect("docs/note.md:4 R1 without R5" in line and "docs/note.md:7 R3 without R6" in line and "docs/note.md:11 R2 without R5" in line,
+               "O103: check warns about a live doc citing a corrected entry without its correction (paragraph, item, table row)", p)
+        expect("note.md:6 R5 without R7" in line, "O103: a correction cited as such is itself held to its own correction", p)
+        expect("note.md:6 R1 " not in line and "note.md:12 R2 " not in line and "old.md" not in line and "RESULTS.md" not in line,
+               "O103: naming the correction in the same block is enough; retired docs and the logs are left alone", p)
+        expect(bool(line) and "-- review" in p.stdout.split(line)[0] and p.returncode == 0, "O103: it is a review warning", p)
+
+
+@case("core", "6.11")
+def o106_result_titles_are_short_enough_to_scan():
+    """O106: RESULTS titles ran past 400 characters with every number in them, so the index could not be scanned"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        long = "The wiring keeps its lead " * 10      # 260 characters
+        fits = "x" * 118                              # under 120 once the date is left out
+        fixture(root, {"docs/RESULTS.md": f"# Results\n\nThe log.\n\n## 1. {long.strip()} (L5; 2026-11-01)\ntext\n\n"
+                                          "## 2. Correction to RESULTS 1: the lead is smaller (2026-11-02)\ntext\n"})
+        docmap(root, "update")
+        idx = (root / "docs/RESULTS.md").read_text(encoding="utf-8")
+        row = next(ln for ln in idx.splitlines() if ln.startswith("| 1 |"))
+        expect(len(row) < 260 and "... (2026-11-01) [corrected by R2] |" in row,
+               "O106: the index cuts a long title, keeping its date and the correction mark", None)
+        p = docmap(root, "check")
+        expect("1 result title longer than results_title_max = 120" in p.stdout and "results_title_since" in p.stdout,
+               "O106: without results_title_since one summary, not one warning per old entry", p)
+        (root / "docmap.toml").write_text('results_title_since = "2026-12-01"\n', encoding="utf-8")
+        p = docmap(root, "check")
+        expect("results_title_max" not in p.stdout, "O106: entries older than results_title_since are left alone", p)
+        (root / "docmap.toml").write_text('results_title_since = "2026-10-01"\n', encoding="utf-8")
+        p = docmap(root, "check")
+        expect("line " in p.stdout and "entry 1, " in p.stdout, "O106: a newer long title is named", p)
+        before = (root / "docs/RESULTS.md").read_text(encoding="utf-8")
+        draft = root / "draft.md"
+        draft.write_text(f"## {fits}xxx (2026-12-18)\ntext\n", encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode != 0 and p.stderr.startswith("REFUSED, nothing written:") and "121 characters" in p.stderr
+               and "**Finding:**" in p.stderr and (root / "docs/RESULTS.md").read_text(encoding="utf-8") == before,
+               "O106, O108: results add refuses a long title, starting with REFUSED, and writes nothing", p)
+        draft.write_text("## 1. One\nx\n\n## 2. Two\ny\n", encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode != 0 and p.stderr.startswith("REFUSED, nothing written:"), "O108: every refusal starts the same way", p)
+        draft.write_text(f"## {fits} (2026-12-18)\ntext\n", encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode == 0, "O106: the date in parentheses does not count towards the limit", p)
+
+
+@case("git", "6.11")
+def o108_citations_of_results_that_do_not_exist():
+    """O108: twice "RESULTS n: ..." was committed after `results add` had refused the entry"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, remote = Path(tmp) / "proj", Path(tmp) / "remote.git"
+        root.mkdir()
+        live = "Status: current (verified " + today.isoformat() + ")\n\n"
+        fixture(root, {"docs/RESULTS.md": "# Results\n\nThe log.\n\n## 1. One (2026-11-01)\ntext\n\n## 2. Two (2026-11-02)\nAs R1 found.\n",
+                       "docs/note.md": "# Note\n" + live + "See RESULTS 140 (and R141), but R1, R2 and RESULTS 2a exist.\n\n"
+                                       "Frozen as in `other_v1` RESULTS 222.\n\nStarts follow RESULTS 223 of other_v1.\n\n"
+                                       "| f1 | v9 (R222) |\n\nPorted from other_v1: see RESULTS 224.\n\nThe example `get R150` is code.\n",
+                       "docs/review.md": "# Review\n" + live + "### R1 - first\n\n### R5 - a finding\n\nR5 is this review's own.\n\n"
+                                         "- R160: a bullet citing a result, not a new numbering.\n"})
+        sh(root, "git", "commit", "-q", "--allow-empty", "-m", "RESULTS 77: already pushed")
+        sh(root, "git", "init", "-q", "--bare", str(remote))
+        sh(root, "git", "remote", "add", "origin", str(remote))
+        sh(root, "git", "push", "-q", "-u", "origin", "main")
+        sh(root, "git", "commit", "-q", "--allow-empty", "-m", "RESULTS 135: the learner\n\nAs RESULTS 2 said.")
+        docmap(root, "update")
+        p = docmap(root, "check", "--all")
+        line = next((ln for ln in p.stdout.splitlines() if "not in the RESULTS log" in ln), "")
+        expect("docs/note.md:4 RESULTS 140" in line and "docs/note.md:4 R141" in line, "O108: a live doc citing an entry that does not exist is named", p)
+        expect("R150" not in line, "O108: inline code is an example, not a citation", p)
+        expect("commit " in line and "RESULTS 135" in line and "RESULTS 77" not in line,
+               "O108: so is a commit not yet on the upstream branch, and not a pushed one", p)
+        expect(all(x not in line for x in ("222", "223", "224", "R5", "2a")),
+               "O108: another repository's numbers, a doc's own R numbering and part letters are not reported", p)
+        (root / "docs/RESULTS.md").write_text("# Results\n\nThe log.\n\n## 1. One (2026-11-01)\ntext\n", encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check", "--all")
+        line = next((ln for ln in p.stdout.splitlines() if "not in the RESULTS log" in ln), "")
+        expect("R141" not in line and "RESULTS 140" in line, "O108: R<n> counts only when the log itself cites entries that way", p)
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 
@@ -3532,7 +3803,8 @@ def main(argv: list[str] | None = None) -> int:
     if not ran:
         print("project-foundations evals: no case selected")
         return 2
-    print(f"project-foundations evals: {len(FAILURES)} failure(s)" + (f" ({ran} case(s) run)" if len(chosen) != len(CASES) else ""))
+    missed = f", {len(SKIPPED)} skipped: {'; '.join(dict.fromkeys(SKIPPED))}" if SKIPPED else ""
+    print(f"project-foundations evals: {len(FAILURES)} failure(s){missed}" + (f" ({ran} case(s) run)" if len(chosen) != len(CASES) else ""))
     return 1 if FAILURES else 0
 
 

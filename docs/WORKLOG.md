@@ -2,6 +2,16 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-22 (afternoon) - project-foundations 6.11.0, and a proposal for 7.0.0
+
+Owner: go over the new lessons, look at the whole skill again with Opus 5.6, and make a project an external mind that any agent can join; research included; automate what can be exact.
+- Evidence: a cold-start probe (a fresh agent, twelve questions on DendroGrad), 84 cases from the owner's own messages where he acted as the project's memory, a source review by a Copilot helper (114 AIC; its three key papers re-checked at the source), and a trial of a purpose-similarity ranking (it can remind, not judge).
+- `docs/plans/foundations-7.md`: the proposal, each open lesson mapped; waits for the owner.
+- 6.11.0 (O91, O94, O95, O96, O97, O103, O106, O108): corrected entries marked wherever they are read, title and description limits, citations of missing results, `worktrees link`, `rotate --dry-run`, `check --all`, the slow-test guard `scripts/slow_guard.py`. Built by a subagent in a worktree, reviewed by the lead, who kept the two new length warnings from turning CI red on upgrade.
+- DendroGrad was not changed; a list of its stale docs is in its git-ignored `.helper_briefs/2026-12-22/stale_docs_todo.md`.
+Commands: `evals/run.py` 0 failures (new cases fail on 6.10.0: 31 assertions), `loop.py check --base origin/main`, `docmap.py check`.
+Next: the owner's answers in STATUS.
+
 ## 2026-12-22 - model-router 0.52.1: opus and sonnet mean 5.6
 
 Owner: research the two models Anthropic released on 2026-12-21 and make Opus 5.6 high the deep default and Sonnet 5.6 high the standard one everywhere.
