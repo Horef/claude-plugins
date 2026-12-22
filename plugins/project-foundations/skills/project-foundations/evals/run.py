@@ -3880,8 +3880,8 @@ def find_looks_for_code_first_and_in_sibling_repositories():
         p = docmap(root, "find", "voltage", "trace")
         expect("web/view.js:1 view" in p.stdout or "web/view.js:2 drawTrace" in p.stdout, "find: other languages by header and exported names", p)
         p = docmap(root, "find", "calcium", "zebra")
-        expect("no doc entry has all of: calcium, zebra; showing those with 1 of 2" in p.stdout and "docs/note.md:4" in p.stdout,
-               "find: without a doc holding every word, those with the most, said so", p)
+        expect("no doc entry has all of: calcium, zebra; showing the closest" in p.stdout and "docs/note.md:4" in p.stdout,
+               "find: without a doc holding every word, the closest, said so", p)
         p1, p2 = docmap(root, "find", "plateau", "--code"), docmap(root, "find", "plateau", "--docs")
         expect("docs/note.md" not in p1.stdout and "sim/replay.py:4" not in p2.stdout and "docs/note.md" in p2.stdout,
                "find --code and --docs each show their part", p1)
