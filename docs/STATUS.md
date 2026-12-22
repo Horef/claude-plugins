@@ -27,7 +27,7 @@ Only what belongs to no plan.
 
 ## Waiting for the owner
 Questions with an id are in the block above; here only what came from elsewhere.
-- Nothing.
+- `docmap.py check` says that no live plan serves G3, G4 and G5: true, they are kept up through observations and releases. Do any of them deserve a plan now? (2026-12-22)
 
 ## Blockers
 - None.
@@ -39,7 +39,7 @@ Questions with an id are in the block above; here only what came from elsewhere.
 ## Genome-wide
 | What | State |
 |---|---|
-| Checks | `loop.py check --base origin/main` and `docmap.py check`: CHECKRESULT |
+| Checks | `loop.py check --base origin/main` and `docmap.py check`: 0 errors on 2026-12-22 (docmap: one warning, below) |
 | CI | steps in `.github/ci.sh` (check.yml calls its stages); `bash .github/ci.sh --container` reproduces them in a Linux container: all stages passed on 2026-12-08, as on GitHub (model-router not run in both) |
 | Marketplace | 17 plugins, all adopted; installed in the personal, uni and home accounts |
 | Guide site (D13) | https://horef.github.io/claude-plugins/ from `site/`; owner guide for project-foundations at `project-foundations.html` |
