@@ -9,6 +9,11 @@ Kinds:
 
 Module: the module the row belongs to (`references/modules.md`); `core` rows apply to every project. Skip the rows of modules the project does not have.
 
+## 7.1.0 (2026-12-22)
+| Kind | Module | Change | How |
+|---|---|---|---|
+| do | core | The claims check: before a milestone or a write-up, at most ten claims people will act on are compared with their sources by a fresh agent, and the wording is weakened where the source says less; a short form for when usage is low | copy the row "reach a milestone, or are about to hand over ..." from `templates/maintenance.md`; the procedure is `references/claims-check.md` |
+
 ## 7.0.0 (2026-12-22)
 | Kind | Module | Change | How |
 |---|---|---|---|

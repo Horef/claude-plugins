@@ -2,6 +2,28 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-22 (night) - this repository upgraded to project-foundations 7.1 (from 6.8.0)
+
+Owner: approved the upgrade in principle; the pull request shows him what moved out of `AGENTS.md`.
+- `docs/BRIEF.md` (his words as Purpose, five goals in a draft order: GENOME-Q1), two live plans (`foundations-in-use`, `do-skills-improve` with PAPER-Q1), STATUS's work table generated, `foundations-7` archived, the WORKLOG rotated to its six newest entries.
+- `AGENTS.md` 9,403 to under 6,700 bytes; the rest in `docs/MAINTENANCE.md`; each sentence of the old file compared with the two new ones: only the old generality rule is gone (D15). Module workstreams added.
+- Dropped from STATUS: the 3-D/pie and DEVONthink osascript questions (settled 2026-11-15), "grade the 2026-11-14 outputs once" (graded that evening by Opus, 61/17/3 of 81, not blind) with the audit's proposals (done 2026-11-15), and the "Open obs" column (`loop.py status` has it; three cells checked were out of date).
+- Cold start (Sonnet 5.6, a fresh agent): ten of ten answers right as the lead reads them (not checked by the owner), five of them at medium confidence; about 20,000 characters before a reasoned choice of work; two contradictions that hold (plugin count, the marker's script path) and one arguable.
+- Claims check, short form: 4 claims checked, 3 weakened (the trial's 9.7 without its first try, `find` 20 of 22 without its condition, the harm of self-written changes in the brief); the unit rows of STATUS not checked against the source.
+- What was awkward: project-foundations O109-O113.
+- Not installed: `AGENTS.local.md` (no machine facts are needed here). Offers open for the owner: beliefs, names, sibling search.
+Commands: `docmap.py check` 0 errors, 1 warning for the owner; `loop.py check --base origin/main` 0/0. No code changed, so no evals run.
+Next: the owner's review.
+
+## 2026-12-22 (night) - project-foundations 7.1.0: the claims check
+
+Owner: agreed to the wording ("Okay, sounds great"), workable when usage is low, because overclaiming did not fall in the 7.0 trials.
+- `references/claims-check.md`: at most ten claims with their source ids go to a fresh agent, which compares certainty, cases, direction and caveats; the short form checks three by hand and marks the rest. A maintenance row says when; a judged and a scripted case added (the scripted one: 13 assertions fail on 7.0.0).
+- No helper command: `docmap.py get` already prints several entries at once.
+- Trial: ten claims about this repository, key written first, Haiku 5.5: all 5 overstated claims got a weaker wording (one was still labelled "holds"), none of 5 faithful ones rejected; 74k tokens, 33 s. The task text was sharpened after it and not tried again.
+Commands: `evals/run.py` 684 ok, 0 failures, nothing skipped (the claims-check page was edited afterwards; its case re-run); `loop.py check --base origin/main` 0/0; `docmap.py check` 0 errors.
+Next: the upgrade of this repository to 7 (branch genome/foundations-7), for the owner's review.
+
 ## 2026-12-22 (evening) - project-foundations 7.0.0: a project as a shared mind
 
 Owner: approved the design, asked for it to stay domain-agnostic, agreed to "general at the second case" provided it does happen, and asked for Neon's and Astra's view first.

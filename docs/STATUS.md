@@ -39,9 +39,9 @@ Questions with an id are in the block above; here only what came from elsewhere.
 ## Genome-wide
 | What | State |
 |---|---|
-| Checks | `loop.py check --base origin/main` and `docmap.py check`: 0 errors on 2026-12-22 (docmap: one warning, below) |
+| Checks | `loop.py check --base origin/main` and `docmap.py check`: 0 errors on 2026-12-22 (docmap: one warning, under Waiting for the owner) |
 | CI | steps in `.github/ci.sh` (check.yml calls its stages); `bash .github/ci.sh --container` reproduces them in a Linux container: all stages passed on 2026-12-08, as on GitHub (model-router not run in both) |
-| Marketplace | 17 plugins, all adopted; installed in the personal, uni and home accounts |
+| Marketplace | 18 plugins, all adopted; installed in the personal, uni and home accounts |
 | Guide site (D13) | https://horef.github.io/claude-plugins/ from `site/`; owner guide for project-foundations at `project-foundations.html` |
 | Judged cases (`evals/cases.md`) | the 81 cases of 2026-11-14 graded once, not blind; restructures and description changes are compared blind before they merge. Not repeated per unit (`docs/plans/do-skills-improve.md`) |
 
@@ -60,7 +60,7 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 | model-router | 0.52.1 | 2026-12-22: `claude plugin test` 284 pass (the opus and sonnet aliases mean 5.6); 0.52.0 on 2026-12-18: 284 pass, eval exit 0, `claude plugin validate` passes (ids the plan lacks are answered by name; a hand-off or a branch carries an unfinished plan into the new session, /clear starts clean (owner); `/router plans drop`) | the carry-over never run live (the test kit binds no session; a plugin-made swap is tested through `carriesPlan`); whether Team accounts' sec-default keeps `session.load` from mods; the Ladder row seen in the pane; helper ladders not bounded; live: two accounts syncing settings, a cluster job wake, the pane on phone |
 | model-routing | 0.4.0 | 2026-12-01: eval exit 0 | tier table and rerun ladder drifted from `tiers.ts` (audit items 14, 16) |
 | paper-premark | 1.6.0 | 2026-12-13: eval pass (palette from a profile: shipped default, `~/.config/paper-premark/profile.md` override, malformed fails loudly, O5) | `validate_marks.py` on a real DEVONthink extract; reading notes O2, O5 unconfirmed by use |
-| project-foundations | 7.0.0 | 2026-12-22: eval 0 failures with ruff and pytest; blind trial on clones of DendroGrad (three readers per version): 9.7 of 10 answers against 9.0, 30k characters to a reasoned choice of work against 46k; `find` 20 of 22 held-out questions against 1 (`docs/archive/plans/foundations-7.md`) | a whole upgrade on another repository; beliefs and variants over months; the slow-test guard in a real project; `tests-triage` on a real project; not on a real Windows machine, nor on Python 3.11 |
+| project-foundations | 7.1.0 | 2026-12-22: eval 0 failures with ruff and pytest; claims check tried once on ten planted claims (all 5 overstated ones reworded, none of 5 faithful ones rejected); this repository upgraded, cold start answered. The trial of 7.0 and its limits: `docs/archive/plans/foundations-7.md` | the claims check's sharpened task text, and the check in a real write-up; an upgrade of a project the author of 7 did not lead; beliefs and variants over months; the slow-test guard in a real project; `tests-triage` on a real project; not on a real Windows machine, nor on Python 3.11 |
 | research-assistant | 0.7.0 | 2026-12-08: eval pass; open decisions get a line in STATUS's Waiting for the owner (judged case) | runner notes from 2026-11-14 (`ra.py status` hand-over with an unfilled audit, `## 60.` headings, `gate` writes without confirm) |
 | research-writing | 0.11.1 | 2026-12-13: eval ok (acronyms-ok accepts commas, O40; evals 71 s -> 55 s in-process, O39) | 0.11.0 on the real pilot; reword tasks on a light model |
 | scientific-figures | 7.6.1 | 2026-12-13: eval pass in a scratch venv (phase map default contrast 2.0, the owner's pick; raster as one path, nolint, O15/O16); 3 morphio figures not run | the morphio figures (CI) |

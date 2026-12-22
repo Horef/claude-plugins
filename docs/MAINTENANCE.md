@@ -34,6 +34,7 @@ In the same commit as the change that requires it.
 | change a format another plugin reads | D11: bump the owning unit and name the readers in its CHANGELOG entry |
 | write or revise a doc in `docs/` | its `Status:` line |
 | let STATUS or the WORKLOG grow | shrink by moving, not cutting: history goes to the WORKLOG and the units' CHANGELOGs, old WORKLOG entries through `docmap.py rotate` |
+| reach a milestone, or are about to hand over a report, a paper draft or a release note | the claims check: at most ten claims people will act on, the strongest first, each compared with its source by a fresh agent; weaken the wording where the source says less (project-foundations' `references/claims-check.md`). When usage is low: the top three yourself, the rest marked "not checked against the source". Never skipped silently: the WORKLOG says what was checked |
 | reach a milestone (a major version, an upgrade of the scaffolding) | a cold start (project-foundations' `references/cold-start.md`); then `docmap.py docs`, re-read the oldest docs and re-date those you checked |
 
 - `docmap.py check`'s warnings belong to the project, not to whoever caused them. Fix the "fix now" group whatever its origin (a separate commit when it is not from your change). Re-check a "review" item before touching it: never re-date a doc or a Works row you did not verify. Add each "for the owner" item you cannot settle to STATUS's Waiting for the owner, once. An `info:` line about a newer project-foundations: tell the person once; upgrade only when they ask.
