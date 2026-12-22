@@ -100,6 +100,13 @@ DEFAULTS = {
     "guide_dir": "docs/guide",          # user docs (users module): a folder, one .md file or "README.md"; `check` verifies its backticked paths, `python -m` targets and (folder) index; a set-but-missing value warns
     "guide_path_exempt": [],            # globs of backticked paths in the guide and README that need not exist (placeholders, outputs of a run)
     "general_paths": [],                # globs of general (not task-specific) code: `check --base REF` lists new numeric defaults and constants there; empty: off
+    # direction and work (work.py, status_block.py, start.py)
+    "brief": "docs/BRIEF.md",           # its Purpose section and ranked Goals (G1, G2, ...); questions may be asked there too
+    "plans_dir": "docs/plans",          # the plans' folder: its .md files and folder READMEs are plans, besides plan_globs
+    "plan_globs": ["docs/plans/*.md", "docs/plans/*/README.md", "docs/research/*/README.md"],   # plan docs; here `*` stays inside one folder
+    "plan_field_max": 200,              # characters of a plan header's State or Next, above which `check` warns (the detail belongs in the plan)
+    "start_max_tokens": 2500,           # `start` cuts its parts from the end to fit (--budget overrides)
+    "start_purpose_max": 600,           # characters of the brief's Purpose that `start` prints
 }
 STATUS_LINE = re.compile(r"^(?:>\s*|<!--\s*)?\**Status\**:?\**:?\s*(current|proposal|superseded|historical)\b(.*?)\s*(?:-->)?\s*$", re.I)
 DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")

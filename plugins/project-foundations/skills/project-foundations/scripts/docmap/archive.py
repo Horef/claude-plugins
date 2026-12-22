@@ -12,6 +12,7 @@ from . import ctx
 from .ctx import BEGIN, END, FENCED_CODE, GENERATED_BLOCK, INLINE_CODE, RETIRED, git_out, matches, self_cmd, tracked_files, under
 from .docs import build_archive_readme
 from .lifecycle import append_only_log, doc_status, retired_docs
+from .work import held_docs
 
 
 def relink(text: str, src_dir: Path, dst_dir: Path) -> str:
@@ -60,6 +61,9 @@ def archive_plan(files: list[str], dirs: list[str], legacy: list[str]) -> tuple[
         members = [f for f in files if under(f, d) and not under(f, adir) and f not in used]
         if not members:
             sys.exit(f"archive --dir: {d!r} holds no files")
+        if held := held_docs(files, members):
+            sys.exit(f"archive --dir: {d!r} not moved, open question(s) in " + ", ".join(f"{f} ({', '.join(i)})" for f, i in held.items())
+                     + ": answer each in a decision (`Answers: <ID>`), or move its `Ask` line, id unchanged, to a live plan or the brief")
         target = f"{adir}/{rel(d)}"
         base = folders[d] = place(lambda sfx: [target + sfx])[0]
         plan.append((f"folder {d}/", [(f, base + f[len(d):]) for f in members]))
@@ -71,6 +75,10 @@ def archive_plan(files: list[str], dirs: list[str], legacy: list[str]) -> tuple[
                 st = doc_status(f) if f.endswith(".md") else None
                 if st is None or st[0] in RETIRED:
                     picked[f] = f"{st[0]} {st[1]}".strip() if st else f"no Status line (--legacy {g})"
+    for f, ids in held_docs(files, list(picked)).items():
+        del picked[f]
+        print(f"not moved: {f} still holds the open question(s) {', '.join(ids)}: answer each in a decision (`Answers: <ID>`), or "
+              "move its `Ask` line, id unchanged, to a live plan or the brief")
     by_dir = defaultdict(list)
     for f in files:
         by_dir[Path(f).parent.as_posix()].append(f)
