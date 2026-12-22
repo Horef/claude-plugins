@@ -66,6 +66,17 @@ def install_docmap(dest: Path) -> None:
         shutil.copytree(pkg, dest / "docmap", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
 
 
+def rules_text() -> str:
+    """The rules a project gets: templates/agents.md (always loaded) and, when it exists, templates/maintenance.md (read on demand)."""
+    return "\n".join((SKILL_DIR / "templates" / n).read_text(encoding="utf-8") for n in ("agents.md", "maintenance.md")
+                     if (SKILL_DIR / "templates" / n).exists())
+
+
+def rules_section(name: str) -> str:
+    """Every `## <name>` section of those templates, one after the other: a rule may stand in either file."""
+    return "\n".join(part.split("\n", 1)[-1] for part in re.split(r"(?m)^## ", rules_text()) if part.startswith(name))
+
+
 def sh(cwd: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(list(args), cwd=cwd, capture_output=True, text=True)
 
@@ -2009,7 +2020,7 @@ def o40_workflow_cards_checked_by_docmap_start():
                "O40: workflow card warns when a referenced file changed significantly since the card's date", p)
         wf_tpl = SKILL_DIR / "templates/workflow-card.md"
         sh_tpl = SKILL_DIR / "templates/start-here.md"
-        ag_tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+        ag_tpl = rules_text()
         expect(wf_tpl.exists() and all(s in wf_tpl.read_text(encoding="utf-8") for s in ("Files to read", "Commands", "Expected outputs", "Rough cost", "Failure signs")),
                "O40: templates/workflow-card.md exists with all required sections")
         expect(sh_tpl.exists() and "What breaks" in sh_tpl.read_text(encoding="utf-8") and "How to tell" in sh_tpl.read_text(encoding="utf-8")
@@ -3176,8 +3187,8 @@ def o60_the_read_budget_is_a_tripwire_once_accepted():
 @case("core", "6.7.0")
 def o63_o64_general_designs_and_pipelines_in_the_template():
     """O63, O64: the owner asked that every project's AGENTS.md carry the general-designs default and the pipeline rule"""
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
-    conv = tpl.split("## Conventions", 1)[1].split("\n## ", 1)[0]
+    tpl = rules_text()
+    conv = rules_section("Conventions")
     expect("**General designs that take their numbers from the data.**" in conv
            and "General code takes its numbers from outside" not in conv,
            "O64: Conventions has the general-designs rule in place of the old numbers-from-outside line")
@@ -3220,7 +3231,7 @@ print("env", os.environ.get("PF_EVAL_VAR"))
         env.pop("CI_BLOCK_IMPORTS"); env.pop("CI_UNSET_ENV")
         r = subprocess.run([sys.executable, str(f)], capture_output=True, text=True, env=env)
         expect("imported" in r.stdout and "env set" in r.stdout, "O62: without the variables, the snippet changes nothing", r)
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    tpl = rules_text()
     expect("Before pushing code, run the tests under CI's conditions" in tpl and "section 5" in tpl, "O62: the template's Git section has the pre-push line")
 
 
@@ -3319,7 +3330,7 @@ def changes_catalogue_covers_every_release():
                                  "**Changed in your files**", "**You could ask for**", "**Declined earlier**", "references/changes.md")),
            "upgrade.md: foundations record, ask points and the four-part report")
     st = (SKILL_DIR / "templates/status.md").read_text(encoding="utf-8")
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    tpl = rules_text()
     expect("## Waiting for the owner" in st and "carried forward" in st, "the STATUS template has Waiting for the owner, carried forward")
     expect("**Fail loudly; no silent fallbacks.**" in tpl and "belong to the project, not to whoever caused them" in tpl
            and "never re-date a doc or a Works row you did not verify" in tpl, "the AGENTS template has fail-loudly and warning ownership")
@@ -3329,12 +3340,12 @@ def changes_catalogue_covers_every_release():
 def o76_template_git_and_ci_rules_learned_the_hard_way():
     """O76: pull with --rebase=merges (plain --rebase flattens a local --no-ff merge); run check after the last STATUS/WORKLOG
     edit (a per-clone pre-commit hook); pytest.importorskip before any import that pulls the blocked package in"""
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    tpl = rules_text()
     skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     start = tpl.split("## Start of every session", 1)[1].split("\n## ", 1)[0]
     expect("git pull --rebase=merges" in start and "git pull --rebase=merges" in skill and "`git pull --rebase`" not in start + skill,
            "O76(1): the session start and SKILL.md's Defaults pull with --rebase=merges")
-    git = tpl.split("\n## Git", 1)[1]
+    git = rules_section("Git")
     expect("pre-commit" in git and "working tree" in git and "STATUS" in git, "O76(2): the Git section runs check after the last STATUS edit, hook optional")
     expect("importorskip` before any import" in git, "O76(3): the pre-push line puts importorskip before the imports")
     testing = (SKILL_DIR / "references/testing.md").read_text(encoding="utf-8").split("## 5.", 1)[1]
@@ -3346,8 +3357,8 @@ def o72_paired_components_agree_by_record():
     """O72: two components that must compute the same object drifted for days through a flag on one side and an exclusion list;
     the template carries the rule and testing.md section 6 the safeguards (contract record, justified exclusions, D entry
     for an option with an effect, paired agreement with a direction test, legacy key values)"""
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
-    conv = tpl.split("## Conventions", 1)[1].split("\n## ", 1)[0]
+    tpl = rules_text()
+    conv = rules_section("Conventions")
     expect("**Two sides of one computation agree by record.**" in conv and "section 6" in conv, "O72: the Conventions rule, pointing at testing.md")
     text = (SKILL_DIR / "references/testing.md").read_text(encoding="utf-8")
     sec = text.split("## 6.", 1)[1] if "## 6." in text else ""
@@ -3361,7 +3372,7 @@ def o72_paired_components_agree_by_record():
 def o78_resolved_reviews_and_dated_records_retire_at_once():
     """O78: resolved reviews, dated one-off records and done plans stayed in docs/ for weeks because archive ran only at
     milestones; the template retires them in the commit that finishes them, and the plan of a merged branch is archived at merge"""
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    tpl = rules_text()
     row = next((l for l in tpl.splitlines() if l.startswith("| resolve the last open finding of a review")), "")
     expect("historical (resolved" in row and "historical (record of" in row and "not at the next milestone" in row,
            "O78: a maintenance row retires a resolved review or a dated record in the same commit and archives it that session")
@@ -3396,7 +3407,7 @@ def o83_test_tiers_are_an_offer_when_the_suite_is_a_gate():
 def o90_tests_retire_with_their_subject_and_get_triaged():
     """O90 (owner, 2026-12-20): tests accumulate and many outlive the tool, diagnostic or experiment they guarded; retiring a
     subject retires its tests, and the consolidation checkpoint triages the backlog into contract/regression/scaffolding/duplicate"""
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    tpl = rules_text()
     row = next((l for l in tpl.splitlines() if l.startswith("| retire a tool, diagnostic")), "")
     expect("tests-for" in row and "regression test" in row and "Part 3" in row, "O90: a maintenance row takes the tests with their subject")
     cons = (SKILL_DIR / "references/consolidation.md").read_text(encoding="utf-8")
