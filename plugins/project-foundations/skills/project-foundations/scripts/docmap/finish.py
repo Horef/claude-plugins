@@ -288,21 +288,33 @@ def prose(text: str) -> list[str]:
     return [ln.rstrip() for ln in strip_block(text).splitlines() if ln.strip() and not STATUS_LINE.match(ln.strip())]
 
 
-def status_owed(base: str, diff: list[Change], files: list[str]) -> list[str]:
-    """Changed docs whose verification date is older than the change, and docs newly retired but not archived."""
-    life, out = set(lifecycle_docs(files)), []
+LINK_TARGET = re.compile(r"\]\([^)\s]*(?:\s+\"[^\"]*\")?\)|^\s*\[[^\]]+\]:\s*\S+|<https?://[^>]*>|https?://\S+")
+# a path: two or more folders, one folder and a file with an extension or a trailing "/", or a bare file name of a known kind
+PATH_TOKEN = re.compile(r"(?<![\w.~/-])(?:(?:~|\.{1,2})?/?(?:[\w.-]+/){2,}[\w.*-]*|(?:[\w.-]+/)+(?:[\w.*-]+\.[A-Za-z]\w{0,7}\b|(?![\w.*-]))"
+                        r"|[\w.-]+\.(?:md|py|sh|js|ts|json|toml|yaml|yml|txt|csv|tex|pdf|svg|png|ipynb)\b)(?::\d+(?:-\d+)?)?")
+
+
+def without_paths(lines: list[str]) -> list[str]:
+    """Prose with link targets and file paths blanked: a change to these alone says nothing about what was verified."""
+    return [PATH_TOKEN.sub("<path>", LINK_TARGET.sub("]()", ln)) for ln in lines]
+
+
+def status_owed(base: str, diff: list[Change], files: list[str]) -> tuple[list[str], list[str]]:
+    """(docs newly retired but not archived; info notes on changed docs whose verification date is older than the change).
+    The date is a note and never owed: asking for it invites re-dating a doc that nobody checked."""
+    life, out, notes = set(lifecycle_docs(files)), [], []
     for c in diff:
         if c.status == "D" or c.path not in life or not (st := doc_status(c.path)):
             continue
         state, _rest, date = st
         old = text_at(base, c.old) if c.old else ""
-        if state == "current" and date and old and prose(old) != prose(text_now(c.path)) \
+        if state == "current" and date and old and without_paths(prose(old)) != without_paths(prose(text_now(c.path))) \
                 and not matches(c.path, ctx.CFG["archive_keep"]) and datetime.date.fromisoformat(date) < doc_change_day(base, c.path):
-            out.append(f"{c.path}: changed after its Status date {date}: check the whole doc, then set `verified <today>`")
+            notes.append(f"info: {c.path}: verified {date}, changed since: re-date it only if you checked the whole doc against its sources")
         before = next((m.group(1).lower() for ln in old.splitlines()[:15] if (m := STATUS_LINE.match(ln.strip()))), None)
         if state in RETIRED and before not in RETIRED and not matches(c.path, ctx.CFG["archive_keep"]):
             out.append(f"{c.path}: now {state} and still in a live folder: `python {self_cmd()} archive --apply` moves it")
-    return out
+    return out, notes
 
 
 def state_and_next(text: str) -> dict[str, str]:
@@ -489,13 +501,14 @@ def cmd_finish(args):
         print("Done for you: " + (f"update wrote {some(written, 6)}" if written else "update had nothing to write"))
     files = tracked_files()
     new = new_entries(base, diff)
+    retired, dated = status_owed(base, diff, files)
     owed = (header_owed(diff, files) + gone_owed(base, diff, files) + named_by_pages(diff, files) + entry_owed(new)
-            + replaced_owed(new, files) + status_owed(base, diff, files) + worklog_owed(diff))
+            + replaced_owed(new, files) + retired + worklog_owed(diff))
     owed += check_owed(base, diff, owed)
     print("Still owed:" if owed else "Still owed: nothing")
     for line in owed:
         print(f"  - {line}")
-    for line in plan_notes(base, diff, files):
+    for line in dated + plan_notes(base, diff, files):
         print(line)
     for line in did_you_know(base, diff, files):
         print(line)

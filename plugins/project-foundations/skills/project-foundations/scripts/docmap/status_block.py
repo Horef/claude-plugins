@@ -12,7 +12,7 @@ from pathlib import Path
 from . import ctx
 from .ctx import BEGIN, END, git_run, replace_block
 from .variants import accepted_roots, variants
-from .work import cut, goals, live_plans, open_questions
+from .work import QUESTION_ID, cut, goal_id, goals, is_plan_path, live_plans, open_questions
 
 QUESTION_CUT = 200   # characters of a question's text in the block
 
@@ -93,15 +93,27 @@ def current() -> list[str]:
     return inside(p.read_text(encoding="utf-8")) if p.is_file() else []
 
 
+def generated_shape(line: str) -> bool:
+    """True for a line that only `update` writes: the block's headings and table head, a row that links to a plan, a goal,
+    question or variant bullet. An earlier update, from a header not committed yet, can have left it."""
+    if line in ("## Goals", "## Work", "## Questions waiting for an answer", "## Variants to merge") \
+            or line.startswith("| Work | Serves | Question | State | Next |"):
+        return True
+    if row := re.match(r"^\| \[[^\]]*\]\(([^)\s]+)\)", line):
+        return is_plan_path(os.path.normpath(Path(ctx.CFG["status"]).parent / row.group(1)).replace(os.sep, "/"))
+    return bool(re.match(rf"^- (?:\*\*{QUESTION_ID}\*\* \(|{goal_id()}(?:\. |$)|`[^`]+`: variant of `[^`]+`)", line))
+
+
 def report_dropped(before: list[str]) -> None:
     """After `update`: when the block held text that is neither the committed block nor what was generated now (someone
-    typed in it), print the lines that were replaced and where they belong."""
+    typed in it), print the lines that a person typed and that were replaced, and where they belong."""
     after = current()
     r = git_run("show", f"HEAD:./{ctx.CFG['status']}")
     committed = inside(r.stdout) if r is not None and r.returncode == 0 else []
     if before == after or before == committed:
         return
-    lost = [ln for ln in before if ln not in after and ln not in committed and not re.fullmatch(r"[\s:|-]+", ln)]
+    lost = [ln for ln in before if ln not in after and ln not in committed and not re.fullmatch(r"[\s:|-]+", ln)
+            and not generated_shape(ln)]
     if lost:
         print(f"{ctx.CFG['status']}: the generated block held lines that are neither committed nor generated now; update replaced them.\n"
               "If you typed them, move each to its source (State, Next, Question: the plan's header; goals: the brief; a question:\n"
