@@ -136,7 +136,7 @@ def redefined_goals(files: list[str], ids: list[str]) -> list[str]:
     if not ids:
         return []
     wanted = "|".join(map(re.escape, ids))
-    opens = re.compile(rf"^(?:#{{2,4}}[ \t]+|[-*+][ \t]+|\d+[.)][ \t]+){BOLD}({wanted})(?![\w-]){BOLD}(?=[ \t]*[.:)\u2013\u2014]|[ \t]+-[ \t])")
+    opens = re.compile(rf"^(?:#{{2,4}}[ \t]+|[-*+][ \t]+|\d+[.)][ \t]+){BOLD}({wanted})(?![\w-]|\.\d){BOLD}(?=[ \t]*[.:)\u2013\u2014]|[ \t]+-[ \t])")
     own = {ctx.CFG["brief"], ctx.CFG["status"]}
     out = []
     for f in dict.fromkeys(live_docs(files) + [ix["file"] for ix in ctx.CFG["indexes"]]):
