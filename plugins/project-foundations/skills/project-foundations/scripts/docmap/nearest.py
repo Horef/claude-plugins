@@ -45,6 +45,7 @@ class Unit(NamedTuple):
     summary: str
     bag: Counter
     kind: str      # "module", "def" or "class"
+    text: str      # signature words and the start of its docstring or header
 
 
 def terms(text: str) -> list[str]:
@@ -67,7 +68,7 @@ def python_units(path: str, source: str) -> list[Unit]:
         return []
     doc = ast.get_docstring(tree) or ""
     stem = Path(path).stem if Path(path).stem != "__init__" else Path(path).parent.name
-    out = [Unit(path, 1, stem, first_line(doc), bag_of(path, stem, doc), "module")]
+    out = [Unit(path, 1, stem, first_line(doc), bag_of(path, stem, doc), "module", doc[:DOC_CHARS])]
     for node in tree.body:
         if not isinstance(node, (*FUNC, ast.ClassDef)) or node.name.startswith("_"):
             continue
@@ -80,7 +81,8 @@ def python_units(path: str, source: str) -> list[Unit]:
             a = node.args
             extra = " ".join(x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs))
             kind = "def"
-        out.append(Unit(path, node.lineno, node.name, first_line(doc), bag_of(path, node.name, f"{extra} {doc[:DOC_CHARS]}"), kind))
+        out.append(Unit(path, node.lineno, node.name, first_line(doc), bag_of(path, node.name, f"{extra} {doc[:DOC_CHARS]}"), kind,
+                        f"{extra} {doc[:DOC_CHARS]}"))
     return out
 
 
@@ -119,8 +121,8 @@ def other_units(path: str, source: str) -> list[Unit]:
                 c = re.match(r"^(?:#+|/{2,}|--+|%+|;+|/\*+|\*+)\s?(.*?)\s*(?:\*+/)?$", above)
                 found.append((n, name, c.group(1) if c else ""))
     names = " ".join(name for _n, name, _c in found)
-    return [Unit(path, 1, stem, summary, bag_of(path, stem, f"{head[:DOC_CHARS]} {names}"), "module"),
-            *(Unit(path, n, name, note, bag_of(path, name, note), "def") for n, name, note in found)]
+    return [Unit(path, 1, stem, summary, bag_of(path, stem, f"{head[:DOC_CHARS]} {names}"), "module", f"{head[:DOC_CHARS]} {names}"),
+            *(Unit(path, n, name, note, bag_of(path, name, note), "def", note) for n, name, note in found)]
 
 
 def source_units(path: str, source: str) -> list[Unit]:

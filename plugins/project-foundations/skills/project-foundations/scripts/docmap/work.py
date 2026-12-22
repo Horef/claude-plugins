@@ -110,7 +110,7 @@ def goals() -> tuple[dict[str, str], list[str]]:
     """({goal id: title} in rank order, "brief:line G1" for every id used a second time)."""
     out, twice = {}, []
     for n, ln in section(read_masked(ctx.CFG["brief"]), "goals"):
-        if hit := goal_in(ln):
+        if (hit := goal_in(ln)) and not re.fullmatch(r"<[^>]*>", hit[1]):   # not a template's placeholder
             if hit[0] in out:
                 twice.append(f"{ctx.CFG['brief']}:{n} {hit[0]}")
             else:
