@@ -88,6 +88,11 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
   python tools/docmap.py merge-fix     resolve conflicts in generated files, regenerate them and git-add; list other conflicts
   python tools/docmap.py merge-driver --install
                                        add merge=docmap to .gitattributes and set per-clone git config merge.docmap.driver
+  python tools/docmap.py start [--budget TOKENS]
+                                       the first command of a session: purpose, goals, work, open questions, jobs in
+                                       flight, other branches and worktrees, beliefs to look at, this machine's standing
+                                       permissions, the last work log entry and newest decisions; cut from the end to fit
+                                       the budget (start_max_tokens), saying what was cut
   python tools/docmap.py archive [--apply] [--no-rewrite-paths] [--dir PATH] [--legacy GLOB]
                                        retired docs (historical, superseded) in live folders and where they would go in
                                        archive_dir (dry run); --apply moves them with git mv, rewrites relative links and
@@ -115,6 +120,7 @@ from .lifecycle import cmd_docs
 from .pack import cmd_pack
 from .public import cmd_export
 from .runs import cmd_results, cmd_runs
+from .start import cmd_start
 from .triage import cmd_tests_triage
 
 
@@ -122,7 +128,8 @@ COMMANDS = {"export": cmd_export, "pack": cmd_pack, "field": cmd_field, "why": c
             "calls": cmd_calls, "deps": cmd_deps, "map": cmd_map,
             "get": cmd_get, "find": cmd_find, "depends": cmd_depends, "stats": cmd_stats, "worklog": cmd_worklog,
             "local": cmd_local, "docs": cmd_docs, "ids": cmd_ids, "worktrees": cmd_worktrees, "archive": cmd_archive,
-            "next": cmd_next, "merge-fix": cmd_merge_fix, "merge-driver": cmd_merge_driver}
+            "next": cmd_next, "merge-fix": cmd_merge_fix, "merge-driver": cmd_merge_driver,
+            "start": cmd_start}
 
 
 def main() -> None:

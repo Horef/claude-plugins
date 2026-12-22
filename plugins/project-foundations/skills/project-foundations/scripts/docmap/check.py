@@ -8,7 +8,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from . import ctx
+from . import ctx, variants, work
 from .ctx import (
     CODE_EXT, DOCMAP_VERSION, HOME_PATH, LAUNCHER, MONTHS, git_out, git_run, mask_markdown, matches, self_cmd,
     listed, tracked_files, under,
@@ -107,6 +107,10 @@ OWNER = re.compile(r"proposal open for \d+ days|agents read it whole every time|
                    r"|has no Decided by line|no Decided by line and \d+ people|set results_title_since")
 NOT_PROMOTED = re.compile(r" is missing; create it from | lacks .+ \(see |retired docs in live folders|which is merged into"
                           r"|lacking configured worktree_links|over readme_description_max|longer than results_title_max")   # an upgrade must not turn CI red over old text
+# goals, plans, questions and variants (7.0): their key phrases live beside the messages
+REVIEW = re.compile(f"{REVIEW.pattern}|{work.REVIEW_TEXT}")
+OWNER = re.compile(f"{OWNER.pattern}|{work.OWNER_TEXT}|{variants.OWNER_TEXT}")
+NOT_PROMOTED = re.compile(f"{NOT_PROMOTED.pattern}|{work.KEPT_TEXT}|{variants.KEPT_TEXT}")
 
 
 def warning_class(msg: str) -> str:
@@ -310,6 +314,11 @@ def cmd_check(args):
         warn(3, w)
     for w in results_provenance_warnings() + decided_by_warnings() + workflow_card_warnings(files) + readme_status_warnings(files) + guide_warnings(files):  # O25, O40, O56, O57
         warn(3, w)
+    for module in (work, variants):   # goals, plan headers, questions, declared variants
+        more_errors, more_warnings = module.findings(files, every)
+        errors += more_errors
+        for w in more_warnings:
+            warn(3, w)
     public_errors, public_warnings = public_check()   # the public module: silent unless [tool.docmap.public] exists
     errors += public_errors
     for w in public_warnings:
@@ -413,7 +422,9 @@ def cmd_check(args):
         errors.append(x) if ctx.CFG["lifecycle_strict"] else warn(3, x)
     for x in notes:
         warn(3, x)
-    if retired := retired_docs(files):  # one line, not one per file; strict: an error once the grace period is over
+    gone = retired_docs(files)
+    held = work.held_docs(files, gone)   # an open question keeps its doc out of `archive`; warned above
+    if retired := [f for f in gone if f not in held]:  # one line, not one per file; strict: an error once the grace period is over
         msg = f"{len(retired)} retired docs in live folders: `python {cmd} archive` lists them and where they would go"
         age = max_retired_age(retired, ctx.CFG["archive_grace_days"]) if ctx.CFG["lifecycle_strict"] else 0
         if age > ctx.CFG["archive_grace_days"]:

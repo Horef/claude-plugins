@@ -15,6 +15,7 @@ from .ctx import (
 from .ids import corrected_mark, correction_lines, corrections, entry_at, entry_label, id_label
 from .lang_py import analyse, file_summary, importers, stub_targets
 from .lifecycle import doc_status, lifecycle_docs, results_index, short_title
+from .status_block import page as status_page
 
 
 FOLDER_TABLE_HEAD = "| Entry | What it is | Imported by |"
@@ -293,6 +294,8 @@ def generated(files):
     facts = build_facts(files)
     if facts:
         out[ctx.CFG["facts_out"]] = facts
+    if status := status_page(files):   # the block of STATUS, where it holds the markers
+        out[status[0]] = status[1]
     found = corrections()[0]
     for ix in ctx.CFG["indexes"]:
         body = build_index(ix, found)
