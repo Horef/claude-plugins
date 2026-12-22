@@ -11,10 +11,10 @@ symbols of the repo).
 ## Most imported modules (change with care)
 
 - `sciencefig.style` — imported by 36
-- `docmap.ctx` — imported by 25
+- `docmap.ctx` — imported by 26
 - `sciencefig.svg` — imported by 20
 - `docmap.lifecycle` — imported by 16
-- `docmap.ids` — imported by 11
+- `docmap.ids` — imported by 12
 - `docmap.docs` — imported by 11
 - `docmap.lang_py` — imported by 10
 - `sciencefig.plot` — imported by 9

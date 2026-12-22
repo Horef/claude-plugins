@@ -1,6 +1,6 @@
 {
   "name": "project-foundations",
-  "version": "6.11.0",
+  "version": "7.0.0",
   "description": "Set up, retrofit, upgrade or audit a repo so agents and humans can maintain and share it: purpose and ranked goals, a STATUS generated from plan headers, decisions, beliefs with their evidence, a short AGENTS.md, a git-ignored AGENTS.local.md for machine facts, a generated map, and docmap checks.",
   "license": "MIT"
 }

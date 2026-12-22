@@ -1,6 +1,6 @@
 # project-foundations 7: from a log of events to a shared mind
 
-Status: current (verified 2026-12-22; approved by the owner that day; being built on branch `pf/7.0`)
+Status: current (verified 2026-12-22; approved by the owner that day; built, waiting for the review of its pull request)
 
 ## The problem, measured
 | Source | What it shows |
@@ -83,6 +83,26 @@ Two clones of DendroGrad, today's version and 7.0, **both given the owner's purp
 A second round tests writing, not only reading: seed a correction and an open question, merge two branches, and ask a fresh reader what changed and what is blocked. Nothing owed may be lost. The same on a small library without plans or results, to see that the core stays light.
 
 If beliefs turn out hollow in use, the module goes again.
+
+## What the trial showed (2026-12-22)
+**Reading**, on two clones of DendroGrad with the same corrected facts, three fresh Sonnet 5.6 readers each, graded blind by Opus 5.6 against a key written beforehand:
+
+| Mean of three | Today's version | 7.0, first try | 7.0, corrected (graded again with today's) |
+|---|---|---|---|
+| Answers right, of 10 | 8.7 (9.0 in the second grading) | 8.2 | 9.7 |
+| Characters before a reasoned choice of work | 46,000 | 30,600 | 29,800 |
+| Contradictions that hold, as reported | 4.0 | 1.7 | 1.3 |
+| Claims beyond their source | 2.3 (4.0) | 3.3 | 3.7 |
+
+The first try missed the bar: beliefs were quoted without their limits, dead ends were thinner than in the logs, and the short AGENTS.md had lost prohibitions. So a belief's heading now carries its limits, the page lists what not to repeat and what sounds stronger than it is, and "What you may do" never moves out of AGENTS.md. **Limits:** three readers per version, one repository, and the correction was made after seeing which of these questions were lost, so 9.7 is weaker evidence than a first try would be. Purpose was answered fully by both, because both had been given the owner's words. Overclaiming did not improve.
+
+**Searching**, 22 held-out questions about two other repositories, written by an agent that did not know the search: the right place was shown 1 time by the old `find`, 17 by the new one, 20 when the question carried synonyms (`reuse|cache`). The old one asked for every word at once, so whole questions are unfair to it; the first version of the new one was hardly better and was reworked on a separate development half.
+
+**Writing**, two branches merged in a small service project: both open questions, the running job, the correction and the declared variant survived, and a plan resting on the decision that the other branch corrected was named. This is now an eval case.
+
+**The upgrade itself**, done by a fresh agent from the written steps alone: 10 commits, 0 errors, and 17 problems with the instructions and the tool, fixed since.
+
+Not tested: a repository other than DendroGrad through a whole upgrade; whether beliefs and variants stay honest over months of use.
 
 ## Order
 1. **6.11.0**: the small fixes; merged under the standing permission (D10).

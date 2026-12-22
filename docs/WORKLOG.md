@@ -2,6 +2,16 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-22 (evening) - project-foundations 7.0.0: a project as a shared mind
+
+Owner: approved the design, asked for it to stay domain-agnostic, agreed to "general at the second case" provided it does happen, and asked for Neon's and Astra's view first.
+- Neon and Astra reviewed the design; both found that one machine's permissions would have reached a tracked file, that a script cannot judge a belief's strength, and that `Compared with` would be filled in emptily ("Changed after review" in the plan).
+- Built by two Sonnet 5.6 helpers on the uni account (`start`, plan headers, questions, variants, the STATUS block; `find`, `finish`, beliefs, names), merged and reviewed by the lead, who wrote the templates and reworked the ranking of `find`.
+- Trials: search on held-out questions, a two-branch merge, a full upgrade of a DendroGrad clone, and a blind cold-start comparison that the first version did not win; numbers and limits in `docs/plans/foundations-7.md`.
+- Two eval cases that grade template text were changed in commits of their own before the templates (one by the owner's decision on generality).
+Commands: `evals/run.py` 0 failures, `loop.py check --base origin/main`, `docmap.py check`.
+Next: the owner's review of the pull request; then DendroGrad in its own session.
+
 ## 2026-12-22 (afternoon) - project-foundations 6.11.0, and a proposal for 7.0.0
 
 Owner: go over the new lessons, look at the whole skill again with Opus 5.6, and make a project an external mind that any agent can join; research included; automate what can be exact.

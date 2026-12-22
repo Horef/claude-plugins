@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 7.0.0 (2026-12-22)
+- a project as a shared mind: the owner's purpose and ranked goals, STATUS generated from plan headers, questions with ids, beliefs with their limits, names; docmap start, find by purpose, finish; a short AGENTS.md with MAINTENANCE.md; simplest first, general at the second case; the cold-start test (O98, O99, O100, O101, O102, O104, O105, O107)
+
 ## 6.11.0 (2026-12-22)
 - corrected entries say so everywhere; the slow-test guard; worktree links, title and description limits, dry-run rotate (O91, O94, O95, O96, O97, O103, O106, O108)
 
