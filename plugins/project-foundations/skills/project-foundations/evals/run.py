@@ -4458,6 +4458,24 @@ def the_reading_cost_is_that_of_start_when_sessions_run_it():
         expect("docs/STATUS.md: about" not in p.stdout and "session start total" not in p.stdout, "and check counts the same", p)
 
 
+@case("core", "7.1")
+def the_claims_check_has_a_home_a_short_form_and_a_trace():
+    """7.1: summaries that say more than their source are caught by a fresh reader; the rule names when, the page how, and a skipped check is visible"""
+    page = SKILL_DIR / "references/claims-check.md"
+    text = page.read_text(encoding="utf-8") if page.exists() else ""
+    flat = " ".join(text.split())
+    for what, words in {"at most ten, strongest first": "at most ten claims", "only the list goes to the reader": "only that list",
+                        "certainty": "How sure", "cases": "For which cases", "direction": '"not shown" is not "shown not"', "caveats": "Caveats",
+                        "low usage": "top three yourself", "what was left out": "not checked against the source",
+                        "no silent skip": "Never skip the check silently"}.items():
+        expect(words in flat, f"claims-check.md: {what} ({words})")
+    rows = [line for line in rules_section("What to do when").splitlines() if "references/claims-check.md" in line]
+    expect(len(rows) == 1 and "milestone" in rows[0] and "not checked against the source" in rows[0],
+           "one maintenance row says when to run it and what the short form leaves behind")
+    for doc in ("SKILL.md", "references/consolidation.md", "references/changes.md"):
+        expect("references/claims-check.md" in (SKILL_DIR / doc).read_text(encoding="utf-8"), f"{doc} points to it")
+
+
 def select(tiers: set[str] | None, since: str | None, only: str | None, external: bool):
     """Yield (case, skip reason or None) for every registered case that passes the filters."""
     for c in CASES:
