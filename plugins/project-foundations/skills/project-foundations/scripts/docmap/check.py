@@ -9,6 +9,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import ctx, variants, work
+from .beliefs import belief_warnings
+from .names import name_warnings
 from .ctx import (
     CODE_EXT, DOCMAP_VERSION, HOME_PATH, LAUNCHER, MONTHS, git_out, git_run, mask_markdown, matches, self_cmd,
     listed, tracked_files, under,
@@ -101,10 +103,13 @@ def newer_docmap() -> str | None:
 REVIEW = re.compile(r"no Status line in its first lines|Status current without a verified date|last verified \d+ days ago"
                     r"|, superseded by .+; update the claim|Works row\(s\) last verified|was expected to end"
                     r"|last changed \d+ commits ago|changed by \d+ lines since|has entries from earlier months"
-                    r"|without naming the correction|not in the RESULTS log|naming no earlier entry")
+                    r"|without naming the correction|not in the RESULTS log|naming no earlier entry"
+                    r"|citing evidence that a later entry corrects|a belief and are not in its For/Against"
+                    r"|with no uncorrected For evidence|missing or stock value|not checked for more than verify_max_days")
 OWNER = re.compile(r"proposal open for \d+ days|agents read it whole every time|files agents read whole at session start"
                    r"|AGENTS\.md is over \d+ lines|public export would leak|provenance; set results_provenance_since"
-                   r"|has no Decided by line|no Decided by line and \d+ people|set results_title_since")
+                   r"|has no Decided by line|no Decided by line and \d+ people|set results_title_since"
+                   r"|over beliefs_max|AGENTS\.md is over \d+ bytes")
 NOT_PROMOTED = re.compile(r" is missing; create it from | lacks .+ \(see |retired docs in live folders|which is merged into"
                           r"|lacking configured worktree_links|over readme_description_max|longer than results_title_max")   # an upgrade must not turn CI red over old text
 # goals, plans, questions and variants (7.0): their key phrases live beside the messages
@@ -319,6 +324,8 @@ def cmd_check(args):
         errors += more_errors
         for w in more_warnings:
             warn(3, w)
+    for w in belief_warnings(every) + name_warnings(every):   # both silent unless the project has the file
+        warn(3, w)
     public_errors, public_warnings = public_check()   # the public module: silent unless [tool.docmap.public] exists
     errors += public_errors
     for w in public_warnings:
@@ -450,6 +457,9 @@ def cmd_check(args):
     agents = ctx.ROOT / "AGENTS.md"
     if agents.exists() and len(agents.read_text(encoding="utf-8").splitlines()) > ctx.CFG["agents_max_lines"]:
         warn(1, f"AGENTS.md is over {ctx.CFG['agents_max_lines']} lines; move detail into folder READMEs or docs/")
+    if agents.exists() and (size := len(agents.read_bytes())) > ctx.CFG["agents_max_bytes"]:
+        warn(1, f"AGENTS.md is over {ctx.CFG['agents_max_bytes']} bytes ({size}; agents_max_bytes): it is in every prompt, so keep "
+                "the rules needed before acting and move the rest to docs/MAINTENANCE.md")
     if (ctx.ROOT / ctx.CFG["worklog"]).exists() and old_worklog_entries():
         warn(1, f"{ctx.CFG['worklog']} has entries from earlier months; run `python {cmd} rotate`")
     try:

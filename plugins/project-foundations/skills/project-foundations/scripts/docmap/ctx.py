@@ -107,6 +107,18 @@ DEFAULTS = {
     "plan_field_max": 200,              # characters of a plan header's State or Next, above which `check` warns (the detail belongs in the plan)
     "start_max_tokens": 2500,           # `start` cuts its parts from the end to fit (--budget overrides)
     "start_purpose_max": 600,           # characters of the brief's Purpose that `start` prints
+    # beliefs, names, `find` and `finish`; all silent in a project that does not use them
+    "beliefs": "docs/BELIEFS.md",       # what the project currently thinks and on what evidence (silent when absent)
+    "beliefs_max": 25,                  # warn above this many beliefs that are not overturned: nobody reads a long list
+    "belief_stock_phrases": ["more data", "new evidence", "further work", "tbd", "n/a", "various", "general", "as needed",
+                             "current runs"],   # a `Holds for`, `Would change it` or extent made of only these says nothing
+    "names": "docs/NAMES.md",           # table: Name | What it is | From | Recorded in (silent when absent)
+    "siblings": [],                     # [{name, purpose}] repositories `find` also searches; path: `sibling_<name>` in AGENTS.local.md
+    "nearest_min": 0.45,                # `finish` shows existing code this similar to a new module, class or function (cosine, 0-1).
+                                        # Chosen on a 410-file research repo: the nearest other-file neighbour of a function or class
+                                        # has median 0.40 and 75th percentile 0.52. In a small hand sample, pairs above 0.45 mostly
+                                        # shared a purpose; at 0.5 a real neighbour of a new gradient clip (0.47) was missed
+    "agents_max_bytes": 8192,           # warn (for the owner) when AGENTS.md is bigger: it is in every prompt
 }
 STATUS_LINE = re.compile(r"^(?:>\s*|<!--\s*)?\**Status\**:?\**:?\s*(current|proposal|superseded|historical)\b(.*?)\s*(?:-->)?\s*$", re.I)
 DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")

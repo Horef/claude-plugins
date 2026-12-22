@@ -540,6 +540,8 @@ def uncorrected_citations(files: list[str], found: dict) -> list[str]:
         return []
     schemes, out = ledger_schemes(), []
     for f in live_docs(files):
+        if f == ctx.CFG["beliefs"]:   # its own, stricter rule: the belief must name the correction (beliefs.py)
+            continue
         local = None
         for first, text in doc_blocks(f):
             refs = [r for r in cited(text, schemes) if r[3] is None]
