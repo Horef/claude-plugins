@@ -15,11 +15,11 @@ Updated <YYYY-MM-DD>. What is true now; history is in `docs/WORKLOG.md`, what we
 | <a long job> | <YYYY-MM-DD>, <job or run id> | `<command printing counts of successes and failures>` | <YYYY-MM-DD> |
 
 ## Next actions
-Only what belongs to no plan.
+<!-- Only what belongs to no plan. -->
 1. <smallest next step> - <what it needs>
 
 ## Waiting for the owner
-Questions with an id are in the block above; here only what came from elsewhere.
+<!-- Questions with an id are in the block above; here only what came from elsewhere. -->
 - <a `check` warning for the owner, an upgrade offer> (<where it came from, date>)
 
 ## Blockers
