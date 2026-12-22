@@ -12,7 +12,7 @@ from pathlib import Path
 from . import ctx
 from .ctx import git_run, self_cmd
 from .docs import dig
-from .lifecycle import PROVENANCE_FIELDS, result_run_warnings, results_entries, results_index
+from .lifecycle import PROVENANCE_FIELDS, result_run_warnings, results_entries, results_index, title_parts
 
 USAGE = """usage: runs                      merge local manifests and the remote ledger into the run index
        runs add ID --path WHERE [--commit SHA] [--config PATH] [--note TEXT] [--set key=value ...]
@@ -278,32 +278,39 @@ def cmd_runs(args):
 RESULTS_USAGE = """usage: results add DRAFT.md|-    append the drafted entry to the RESULTS log (the index file whose name says RESULTS)
                                  under the next free number; the draft is one `## <title>` section (a leading number,
                                  `N.` or `<n>.` is replaced), and every `Run:` id it names must be in the run index,
-                                 else nothing is written"""
+                                 else nothing is written; a title over results_title_max characters is refused too"""
 RESULTS_HEADING = re.compile(r"^(#{2,3})[ \t]+(?:(?:\d+[a-z]?|[Nn]|<[Nn]>|\?|#)\.[ \t]+)?(\S.*)$")   # "## 12. Title", "## N. Title", "## Title"
 
 
 def cmd_results(args):
     if len(args) != 2 or args[0] != "add":
         sys.exit(RESULTS_USAGE)
+
+    def refuse(why: str):   # first words on stderr, so a refusal in a chain of commands is not read as success (O108)
+        sys.exit(f"REFUSED, nothing written: results add: {why}")
     src = args[1]
     draft = (sys.stdin.read() if src == "-" else Path(src).read_text(encoding="utf-8")).strip("\n")
     lines = draft.splitlines()
     if not lines or not (m := RESULTS_HEADING.match(lines[0])):
-        sys.exit("results add: the draft must start with a `## <title>` heading (a number before the title is replaced)")
+        refuse("the draft must start with a `## <title>` heading (a number before the title is replaced)")
     path, pattern = results_index()
     p = ctx.ROOT / path
     if not p.exists():
-        sys.exit(f"results add: {path} does not exist; create it first (templates/other-docs.md shows the entry form)")
+        refuse(f"{path} does not exist; create it first (templates/other-docs.md shows the entry form)")
     before = p.read_text(encoding="utf-8")
     entries = results_entries(path, pattern)
     nums = [int(n.group()) for _l, i, _h, _b in entries if (n := re.match(r"\d+", i))]
     number = max(nums, default=0) + 1
     heading = f"{m.group(1)} {number}. {m.group(2).strip()}"
     if not re.match(pattern, heading):
-        sys.exit(f"results add: the heading `{heading}` does not match this project's RESULTS index pattern {pattern}")
+        refuse(f"the heading `{heading}` does not match this project's RESULTS index pattern {pattern}")
     entry = "\n".join([heading] + lines[1:]).rstrip() + "\n"
     if any(re.match(pattern, ln) for ln in lines[1:]):
-        sys.exit("results add: the draft holds more than one numbered entry; add them one at a time")
+        refuse("the draft holds more than one numbered entry; add them one at a time")
+    size, limit = len(title_parts(m.group(2))[0]), ctx.CFG["results_title_max"]
+    if size > limit:
+        refuse(f"the title is {size} characters (results_title_max = {limit}, the date in parentheses not counted); "
+               f"keep what was tested and the outcome, and move the numbers into a first `**Finding:**` line")
     start = before.rstrip("\n").count("\n") + 3   # the entry's heading line once appended after one blank line
     after = before.rstrip("\n") + "\n\n" + entry
     # validate on the real file with the real checks, and put the old text back if a run id is unknown
@@ -314,7 +321,7 @@ def cmd_results(args):
     if problems:
         tmp.write_text(before, encoding="utf-8")
         os.replace(tmp, p)
-        sys.exit("results add: nothing written.\n" + "\n".join(f"  {w.split(': ', 1)[1]}" for w in problems)
+        refuse("\n" + "\n".join(f"  {w.split(': ', 1)[1]}" for w in problems)
                  + f"\n  register the run first (`python {self_cmd()} runs add ID --path WHERE`, then `runs`), or fix the id in the draft")
     clean = entry.replace("**", "")
     lacking = [name for name, rx in PROVENANCE_FIELDS if not rx.search(clean)]

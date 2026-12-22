@@ -1,5 +1,5 @@
 # Status
-Updated 2026-12-20. Snapshot only - overwrite each session; history is in `docs/WORKLOG.md`, per-version detail in each unit's `CHANGELOG.md`.
+Updated 2026-12-22. Snapshot only - overwrite each session; history is in `docs/WORKLOG.md`, per-version detail in each unit's `CHANGELOG.md`.
 
 One row per unit: version (from `plugin.json`), the latest verification only, what is still unverified, open observations (`loop.py status`, 2026-12-06). Judged cases (`evals/cases.md`) have never been graded blind in any unit; that is not repeated per row.
 
@@ -17,7 +17,7 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 | model-router | 0.52.1 | 2026-12-22: `claude plugin test` 284 pass (the opus and sonnet aliases mean 5.6); 0.52.0 on 2026-12-18: 284 pass, eval exit 0, `claude plugin validate` passes (ids the plan lacks are answered by name; a hand-off or a branch carries an unfinished plan into the new session, /clear starts clean (owner); `/router plans drop`) | the carry-over never run live (the test kit binds no session; a plugin-made swap is tested through `carriesPlan`); whether Team accounts' sec-default keeps `session.load` from mods; the Ladder row seen in the pane; helper ladders not bounded; live: two accounts syncing settings, a cluster job wake, the pane on phone | 0 |
 | model-routing | 0.4.0 | 2026-12-01: eval exit 0 | tier table and rerun ladder drifted from `tiers.ts` (audit items 14, 16) | 0 |
 | paper-premark | 1.6.0 | 2026-12-13: eval pass (palette from a profile: shipped default, `~/.config/paper-premark/profile.md` override, malformed fails loudly, O5) | `validate_marks.py` on a real DEVONthink extract; reading notes O2, O5 unconfirmed by use | 0 |
-| project-foundations | 6.10.0 | 2026-12-20: eval 0 failures (`tests-triage` from `# Serves:` lines, O92: its 2 cases fail on 6.9.0 with 12 failures; 6.9.1 points to docs-for-people; 6.9.0 reflection pass on 22 lessons) | `tests-triage` on a real project (no `Serves:` lines yet anywhere); job scripts as live uses (option 2) left out: the runs ledger has no run-to-script field; `runs add`'s ssh check on the real cluster; `worktrees new` in a real helper launch; the short README in a real project; not on a real Windows machine | 1 |
+| project-foundations | 6.11.0 | 2026-12-22: eval 0 failures with ruff and pytest present (corrected entries marked in `get`, `find`, index and `check`, O103; the slow-test guard, O91; O94-O97, O106, O108); tried on a clone of DendroGrad: 42 correction pairs, none wrong | the guard in a real project; `tests-triage` on a real project; `runs add`'s ssh check on the real cluster; `worktrees new` in a real helper launch; the short README in a real project; not on a real Windows machine | 8 |
 | research-assistant | 0.7.0 | 2026-12-08: eval pass; open decisions get a line in STATUS's Waiting for the owner (judged case) | runner notes from 2026-11-14 (`ra.py status` hand-over with an unfilled audit, `## 60.` headings, `gate` writes without confirm) | 0 |
 | research-writing | 0.11.1 | 2026-12-13: eval ok (acronyms-ok accepts commas, O40; evals 71 s -> 55 s in-process, O39) | 0.11.0 on the real pilot; reword tasks on a light model | 2 |
 | scientific-figures | 7.6.1 | 2026-12-13: eval pass in a scratch venv (phase map default contrast 2.0, the owner's pick; raster as one path, nolint, O15/O16); 3 morphio figures not run | the morphio figures (CI) | 0 |
@@ -39,6 +39,7 @@ One row per unit: version (from `plugin.json`), the latest verification only, wh
 - `gconsult` is a launcher in `~/.local/bin` that runs the newest installed gemini-consult copy.
 
 ## Waiting for the owner
+- project-foundations 7.0.0 (`docs/plans/foundations-7.md`, a proposal): approve building it on a branch; whether agents should generalise only at the second real case (O98).
 - Two audit questions: 3-D and pie charts (research-writing vs scientific-figures), and the DEVONthink osascript fallback (literature-research allows it, course-lecture-notes and paper-premark forbid it).
 - project-foundations O45 (invariants) and O49 (numeric-literal check): build only if a repo asks; a JS/TS indexer.
 - Grade the judged-eval outputs from the 2026-11-14 pass blind once, as a baseline; act on that pass's audit and structure-review proposals (work folder, outside the repo); paper scoping (`paper/scope.md`).

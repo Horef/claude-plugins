@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from . import ctx
-from .ctx import DATE, ENTRY_DATE, MONTHS, RETIRED, STATUS_LINE, git_out, mask_markdown, matches, self_cmd, tracked_files, under
+from .ctx import DATE, ENTRY_DATE, MONTHS, RETIRED, STATUS_LINE, git_out, listed, mask_markdown, matches, self_cmd, tracked_files, under
 
 
 def lifecycle_docs(files: list[str]) -> list[str]:
@@ -148,6 +148,54 @@ def entry_dates(text: str) -> list[str]:
         month = next(i for name, i in MONTHS.items() if name.startswith(m.group(3).lower()[:3]))
         found.append(f"{int(m.group(4)):04d}-{month:02d}-{int(m.group(2) or m.group(1)):02d}")
     return found
+
+
+def title_parts(title: str) -> tuple[str, str]:
+    """(an entry's title without the date in its closing parentheses, that date or ""): "T (L5; 2026-12-19)" -> ("T (L5)", "2026-12-19")."""
+    t, depth, i = title.strip(), 0, 0
+    if not t.endswith(")"):
+        return t, ""
+    for i in range(len(t) - 1, -1, -1):
+        depth += {")": 1, "(": -1}.get(t[i], 0)
+        if not depth:
+            break
+    inner = t[i + 1:-1]
+    if depth or not (dates := entry_dates(inner)):
+        return t, ""
+    rest = DATE.sub("", ENTRY_DATE.sub("", inner)).strip(" ;,")
+    return t[:i].rstrip() + (f" ({rest})" if rest else ""), max(dates)
+
+
+def short_title(title: str, limit: int) -> str:
+    """The title, cut with "..." when longer than `limit` characters, its date kept."""
+    core, date = title_parts(title)
+    if len(core) <= limit:
+        return title
+    return core[:limit].rstrip(" ,;:(") + "..." + (f" ({date})" if date else "")
+
+
+def results_title_warnings(every: bool) -> list[str]:
+    """One warning for the RESULTS titles over results_title_max (O106): per entry dated on or after results_title_since;
+    until that is set, a count, since `results add` refuses new ones and the index cuts long ones."""
+    path, pattern = results_index()
+    limit = ctx.CFG["results_title_max"]
+    since = str(ctx.CFG.get("results_title_since") or "").strip()
+    since = (entry_dates(since) or [since])[0] if since else ""
+    long = []
+    for line_no, entry_id, heading, body in results_entries(path, pattern):
+        m = re.match(pattern, heading)
+        title = m.group(2) if m.lastindex and m.lastindex >= 2 else heading.lstrip("# ")
+        n = len(title_parts(title)[0])
+        dates = entry_dates(heading) or entry_dates(body)
+        if n > limit and not (since and dates and max(dates) < since):
+            long.append(f"line {line_no}: entry {entry_id}, {n} characters")
+    if not long:
+        return []
+    count = f"{len(long)} result title{'s' if len(long) > 1 else ''} longer than results_title_max = {limit} characters"
+    if not since:
+        import datetime
+        return [f'{path}: {count}; set results_title_since = "{datetime.date.today().isoformat()}" to check only new ones']
+    return [f"{path}: {count} (move the numbers into a first `**Finding:**` line): {listed(long, every)}"]
 
 
 def results_provenance_warnings() -> list[str]:

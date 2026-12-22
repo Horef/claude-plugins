@@ -28,7 +28,8 @@ A suite everyone runs on every change must stay fast; once a run takes minutes, 
    - while working: the tests the change reaches, `python -m pytest $(python tools/docmap.py tests-for --base main --paths)` (imports only: tests that reach code by path, subprocess or config are not seen, so this is never the last run);
    - before committing: the default (fast) suite;
    - before merging and in CI: everything (`-m ''`).
-6. **Keep it fast.** A new test that is slow by nature is marked in the same commit; re-measure at each milestone (Audit, `docs` pass) and when a default run passes about a minute.
+6. **Check the rule, do not only state it.** Install the guard: copy the skill's `scripts/slow_guard.py` to `tests/slow_guard.py` and follow its docstring. It lists every unmarked test over the soft bound (the ~2 s of the rule) at the end of each run, and fails one over the hard bound. Set the hard bound from the measured distribution: several times the slowest correct unmarked test on a loaded machine. (In one project 117 tests broke the rule unnoticed and took 84% of the fast tier's time.)
+7. **Keep it fast.** A new test that is slow by nature is marked in the same commit; re-measure at each milestone (Audit, `docs` pass) and when a default run passes about a minute.
 
 ## 2. State tests for stateful code (training loops, optimisers, simulations)
 Bugs of omission (a gradient never zeroed, a buffer never reset, a running mean carried across runs) pass every one-step test, because state starts clean. Docstrings describe what the author meant, so they say nothing about these bugs. When you write or change a loop that carries state from step to step, add in the same commit:

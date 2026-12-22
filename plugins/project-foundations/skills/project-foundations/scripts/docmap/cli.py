@@ -3,9 +3,10 @@
 Installed by the project-foundations skill (source: its scripts/docmap.py; see DOCMAP_VERSION). Commands (run from the repository root):
   python tools/docmap.py update        regenerate docs/MAP.md, the generated block in every folder
                                        README.md, and the indexes in DECISIONS.md / RESULTS.md
-  python tools/docmap.py check [--base REF]
+  python tools/docmap.py check [--base REF] [--all]
                                        CI gate: exit 1 if anything generated is stale or docs are broken; --base REF adds
-                                       info-only hints about Python files changed since REF (docstring drift, new constants)
+                                       info-only hints about Python files changed since REF (docstring drift, new constants);
+                                       --all: aggregated warnings list every item, not the first three
   python tools/docmap.py where NAME    where a class/function is defined, who imports it, where it is used
   python tools/docmap.py show PATH     a file's docstring, public symbols with signatures, importers
   python tools/docmap.py uses PATH     what a module imports from the repo and what imports it
@@ -34,15 +35,17 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
   python tools/docmap.py pack QUERY... [--files PATH...] [--budget TOKENS]
                                        one budgeted orientation brief for a topic: files, signatures, field flow, live
                                        decisions/results/facts, tests, recent commits; never over the budget
-  python tools/docmap.py get ID...     print only these entries: D12 (DECISIONS), R5 (RESULTS), or a WORKLOG date
+  python tools/docmap.py get ID...     print only these entries: D12 (DECISIONS), R5 (RESULTS), or a WORKLOG date; an entry
+                                       a later one corrects (`Corrects: R5`, "Correction to RESULTS 5") says so first
   python tools/docmap.py find WORDS    doc entries (decisions, results, worklog, docs) containing all the words;
                                        live docs first, retired docs, kept records and the archive last
   python tools/docmap.py depends [WORDS]  live decisions with a **Depends on:** line (matching the words): what to re-check after a model, platform or library switch
   python tools/docmap.py stats         what an agent reads: token estimates of the files it reads whole
   python tools/docmap.py stats --accept   record today's session-start total; check then warns only on growth past it
-  python tools/docmap.py rotate [--keep N]
+  python tools/docmap.py rotate [--keep N] [--dry-run]
                                        move WORKLOG entries from earlier months to docs/worklog/YYYY-MM.md;
-                                       --keep N: keep only the newest N entries, whatever their month
+                                       --keep N: keep only the newest N entries, whatever their month; --dry-run: print
+                                       what would move and the tokens before and after, write nothing
   python tools/docmap.py worklog TITLE BODY_FILE|- [--status] [--no-rotate]
                                        add a dated entry at the top of WORKLOG.md; on the default branch of the
                                        main worktree it rotates earlier months and, above worklog_max_tokens, the
@@ -59,7 +62,8 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
                                        a cluster); a note already in the ledger is kept
   python tools/docmap.py results add DRAFT.md|-
                                        append a drafted `## <title>` entry to the RESULTS log under the next number; every
-                                       `Run:` id must be in the run index, else nothing is written; warns on missing provenance
+                                       `Run:` id must be in the run index and the title within results_title_max characters,
+                                       else REFUSED and nothing is written; warns on missing provenance
   python tools/docmap.py export --to DIR [--ref REF] [--dry-run]
                                        public module ([tool.docmap.public]): write the public tree of REF (default HEAD;
                                        allowlist, renames, private blocks) into the git repository DIR after a leak check;
@@ -69,6 +73,9 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
   python tools/docmap.py worktrees new NAME [--branch B] [--base REF] [--path DIR]
                                        create a worktree (default ../<repo>-NAME, branch NAME) and symlink the git-ignored
                                        folders and files in worktree_links (data, AGENTS.local.md) from the main checkout
+  python tools/docmap.py worktrees link [DIR]
+                                       add those links to an existing linked worktree (default: the current one); nothing
+                                       is overwritten, exit 1 when a configured link cannot be made
   python tools/docmap.py worktrees [--remove [--force]]
                                        linked worktrees whose branch is merged; --remove removes the clean ones
                                        and deletes their branches (git branch -d). One that holds git-ignored files

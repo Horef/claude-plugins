@@ -13,6 +13,7 @@ from . import ctx
 from .archive import relink
 from .ctx import BEGIN, MONTHS, git_out, git_run, limit_opt, parse_flags, self_cmd, strip_block, tokens, tracked_files
 from .docs import doc_entries, generated
+from .ids import corrections
 from .lang_py import Graph, analyse, find_defs
 from .lifecycle import superseded_ids
 
@@ -195,16 +196,19 @@ def old_worklog_entries():
 
 
 def cmd_rotate(args):
-    """Move old WORKLOG entries to docs/worklog/YYYY-MM.md: earlier months, or with --keep N all but the newest N."""
+    """Move old WORKLOG entries to docs/worklog/YYYY-MM.md: earlier months, or with --keep N all but the newest N.
+    --dry-run: say which entries would move where and what that saves, and write nothing."""
     import datetime
     today = datetime.date.today()
-    n_keep = None
-    if args:
-        if len(args) != 2 or args[0] != "--keep" or not args[1].isdigit() or int(args[1]) < 1:
-            sys.exit("usage: docmap.py rotate [--keep N]  (N >= 1: keep the newest N entries, move the rest)")
-        n_keep = int(args[1])
+    usage = "usage: docmap.py rotate [--keep N] [--dry-run]  (N >= 1: keep the newest N entries, move the rest)"
+    pos, opts = parse_flags(args, usage, valued=("--keep",), bools=("--dry-run",))
+    keep_arg = opts.get("--keep")
+    if pos or keep_arg is not None and (not keep_arg.isdigit() or int(keep_arg) < 1):
+        sys.exit(usage)
+    n_keep = None if keep_arg is None else int(keep_arg)
     p = ctx.ROOT / ctx.CFG["worklog"]
-    head, entries = split_worklog(p.read_text(encoding="utf-8"))
+    before = p.read_text(encoding="utf-8")
+    head, entries = split_worklog(before)
     if n_keep is None:
         movable = [bool(mo and mo < (today.year, today.month)) for mo, _ in entries]
     else:  # newest first: everything after the first N entries moves, whatever its month
@@ -214,19 +218,30 @@ def cmd_rotate(args):
     for (mo, e), mv in zip(entries, movable):
         if mv:
             old[mo].append(e)
+    pointer = f"Earlier months: `{ctx.CFG['worklog_dir']}/YYYY-MM.md`."
+    if pointer not in head:
+        head = head.rstrip() + f"\n\n{pointer}\n\n"
+    after = (head + "".join(keep)).rstrip() + "\n"
+    dry = "--dry-run" in opts
     if not old:
         print("nothing to rotate")
     for (y, mth), es in sorted(old.items()):
         f = ctx.ROOT / ctx.CFG["worklog_dir"] / f"{y}-{mth:02d}.md"
+        count = f"{len(es)} entr{'y' if len(es) == 1 else 'ies'}"
+        if dry:
+            print(f"would move {count} to {f.relative_to(ctx.ROOT)}:")
+            print("\n".join(f"  {e.splitlines()[0]}" for e in es))
+            continue
         f.parent.mkdir(parents=True, exist_ok=True)
         prev = f.read_text(encoding="utf-8").split("\n", 2)[2].strip() if f.exists() else ""
         moved = relink("".join(es), Path(ctx.CFG["worklog"]).parent, Path(ctx.CFG["worklog_dir"])).rstrip()
         f.write_text(f"# Work log, {y}-{mth:02d}\n\n" + moved + ("\n\n" + prev if prev else "") + "\n", encoding="utf-8")
-        print(f"moved {len(es)} entr{'y' if len(es) == 1 else 'ies'} to {f.relative_to(ctx.ROOT)}")
-    pointer = f"Earlier months: `{ctx.CFG['worklog_dir']}/YYYY-MM.md`."
-    if pointer not in head:
-        head = head.rstrip() + f"\n\n{pointer}\n\n"
-    p.write_text((head + "".join(keep)).rstrip() + "\n", encoding="utf-8")
+        print(f"moved {count} to {f.relative_to(ctx.ROOT)}")
+    if dry:
+        now, then = tokens(before), tokens(after if old else before)
+        print(f"{ctx.CFG['worklog']}: about {now} tokens now, {then} after (saves {now - then}); dry run, nothing written")
+        return
+    p.write_text(after, encoding="utf-8")
 
 
 def worklog_budget() -> int:
@@ -354,19 +369,35 @@ def human_size(n: int) -> str:
 
 
 WORKTREE_NEW_USAGE = "usage: docmap.py worktrees new NAME [--branch BRANCH] [--base REF] [--path DIR]"
+WORKTREE_LINK_USAGE = "usage: docmap.py worktrees link [DIR]  (add the worktree_links symlinks to an existing linked worktree)"
 
 
 def wt_git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
 
 
+def wt_paths() -> list[Path]:
+    """Every worktree's folder, the main checkout first; prunable ones (folder gone) left out."""
+    out = git_run("worktree", "list", "--porcelain")
+    if out is None or out.returncode != 0:
+        return []
+    blocks = [b.splitlines() for b in out.stdout.split("\n\n") if b.startswith("worktree ")]
+    return [Path(b[0].removeprefix("worktree ")) for b in blocks if not any(ln.startswith("prunable") for ln in b)]
+
+
 def wt_main_checkout() -> Path:
     """The main worktree: the first entry of `git worktree list`, wherever this command runs."""
-    out = wt_git(ctx.ROOT, "worktree", "list", "--porcelain")
-    first = out.stdout.split("\n\n")[0].splitlines()[0] if out.returncode == 0 and out.stdout.strip() else ""
-    if not first.startswith("worktree "):
-        sys.exit(f"worktrees new: git worktree list failed ({out.stderr.strip() or 'no output'})")
-    return Path(first.removeprefix("worktree "))
+    trees = wt_paths()
+    if not trees:
+        sys.exit("worktrees: git worktree list failed (is this a git repository?)")
+    return trees[0]
+
+
+def wt_configured_links() -> list:
+    links = ctx.CFG.get("worktree_links") or []
+    if not isinstance(links, list):
+        sys.exit("worktree_links must be a list of repo-relative paths, e.g. [\"data\", \"AGENTS.local.md\"]")
+    return links
 
 
 def wt_link_problems(main: Path, links: list) -> list[str]:
@@ -391,9 +422,7 @@ def worktree_new(args: list[str]) -> None:
         sys.exit(WORKTREE_NEW_USAGE)
     name = pos[0]
     main = wt_main_checkout()
-    links = ctx.CFG.get("worktree_links") or []
-    if not isinstance(links, list):
-        sys.exit("worktree_links must be a list of repo-relative paths, e.g. [\"data\", \"AGENTS.local.md\"]")
+    links = wt_configured_links()
     if "--path" in opts:
         dest = Path(opts["--path"]).expanduser().resolve()   # relative to where the command runs
     else:
@@ -412,14 +441,25 @@ def worktree_new(args: list[str]) -> None:
         sys.exit(f"worktrees new: git worktree add failed: {add.stderr.strip()}")
     linked = []
     for link in links:
-        target, source = dest / str(link), main / str(link)
-        if target.exists() or target.is_symlink():
+        if wt_make_link(main, dest, link):
+            linked.append(str(link))
+        else:
             print(f"warning: {link} already exists in the new worktree; not linked", file=sys.stderr)
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.symlink(source, target, target_is_directory=source.is_dir())
-        linked.append(str(link))
     print(f"{dest}  [branch {branch}{'' if exists else ', new'}]")
+    wt_report_links(main, dest, linked, links)
+
+
+def wt_make_link(main: Path, dest: Path, link) -> bool:
+    """Symlink one worktree_links entry of the main checkout into `dest`; False when something is already there."""
+    target, source = dest / str(link), main / str(link)
+    if target.exists() or target.is_symlink():
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(source, target, target_is_directory=source.is_dir())
+    return True
+
+
+def wt_report_links(main: Path, dest: Path, linked: list[str], links: list) -> None:
     if linked:
         print(f"linked from {main}: {', '.join(linked)}")
         shown = wt_git(dest, "status", "--porcelain", "--", *linked).stdout.strip()
@@ -430,12 +470,64 @@ def worktree_new(args: list[str]) -> None:
         print('no worktree_links configured: nothing linked (list the git-ignored folders and files to share, e.g. worktree_links = ["data", "AGENTS.local.md"])')
 
 
+def worktree_link(args: list[str]) -> None:
+    """Add the worktree_links symlinks to an existing linked worktree (DIR, else the current one); nothing is overwritten.
+    Exit 1 when a configured link cannot be made: missing in the main checkout or not fit to link."""
+    pos, _opts = parse_flags(args, WORKTREE_LINK_USAGE)
+    if len(pos) > 1:
+        sys.exit(WORKTREE_LINK_USAGE)
+    main = wt_main_checkout()
+    here = Path(pos[0]).expanduser() if pos else Path(wt_git(ctx.ROOT, "rev-parse", "--show-toplevel").stdout.strip() or ".")
+    dest = here.resolve()
+    if dest == main.resolve() or dest not in [t.resolve() for t in wt_paths()]:
+        sys.exit(f"worktrees link: {dest} is not a linked worktree of {main}; " + ("run it inside one, or " if not pos else "")
+                 + "name one that `git worktree list` shows")
+    links, linked, failed = wt_configured_links(), [], []
+    print(dest)
+    for link in links:
+        target, source = dest / str(link), main / str(link)
+        unsafe = PurePosixPath(str(link)).is_absolute() or ".." in PurePosixPath(str(link)).parts or not str(link)
+        if not unsafe and (target.exists() or target.is_symlink()):
+            ours = target.is_symlink() and target.resolve() == source.resolve()
+            print(f"already there: {link}" + ("" if ours else " (not a link to the main checkout: left as it is)"))
+        elif problems := wt_link_problems(main, [link]):
+            failed += problems
+        else:
+            wt_make_link(main, dest, link)
+            linked.append(str(link))
+    wt_report_links(main, dest, linked, links)
+    if failed:
+        sys.exit("worktrees link: not linked:\n  " + "\n  ".join(failed))
+
+
+def worktrees_lacking_links() -> list[tuple[str, list[str]]]:
+    """(worktree, links) for the linked worktrees lacking a worktree_links entry that exists in the main checkout: the
+    current one, or all of them when run in the main checkout. Merged ones are left to the merged-worktree warning."""
+    links = [str(x) for x in (ctx.CFG.get("worktree_links") or []) if x and not PurePosixPath(str(x)).is_absolute()
+             and ".." not in PurePosixPath(str(x)).parts]
+    trees = wt_paths() if links else []
+    if len(trees) < 2:
+        return []
+    main, here = trees[0], Path(wt_git(ctx.ROOT, "rev-parse", "--show-toplevel").stdout.strip() or ".").resolve()
+    merged = {Path(m[0]).resolve() for m in merged_worktrees()}
+    out = []
+    for tree in trees[1:]:
+        if here != main.resolve() and tree.resolve() != here or tree.resolve() in merged and tree.resolve() != here or not tree.is_dir():
+            continue
+        lack = [x for x in links if (main / x).exists() and not (tree / x).exists() and not (tree / x).is_symlink()]
+        if lack:
+            out.append((str(tree), lack))
+    return out
+
+
 def cmd_worktrees(args):
     """List linked worktrees whose branch is merged; --remove removes the clean ones and deletes their merged branches.
     A worktree that holds git-ignored files other than tool caches (run outputs, data) is kept unless --force (O67)."""
     if args[:1] == ["new"]:
         return worktree_new(args[1:])
-    usage = "usage: docmap.py worktrees [--remove [--force]]  |  worktrees new NAME [--branch B] [--base REF] [--path DIR]"
+    if args[:1] == ["link"]:
+        return worktree_link(args[1:])
+    usage = "usage: docmap.py worktrees [--remove [--force]]  |  worktrees new NAME [--branch B] [--base REF] [--path DIR]  |  worktrees link [DIR]"
     _pos, opts = parse_flags(args, usage, bools=("--remove", "--force"))
     if opts.get("--force") and not opts.get("--remove"):
         sys.exit("--force only goes with --remove: " + usage)
@@ -510,9 +602,9 @@ def cmd_next(args):
     print(f"{nxt:0{width}d}" if width else str(nxt))
 
 
-def ledger_entries() -> list[tuple[str, str, int, str, str, str | None]]:
-    """(label, file, line, title, text, superseded by) for every entry of the configured indexes; results are labelled R<n>."""
-    gone = superseded_ids()
+def ledger_entries() -> list[tuple[str, str, int, str, str, str | None, str]]:
+    """(label, file, line, title, text, superseded by, corrected by) for every entry of the configured indexes; results are labelled R<n>."""
+    gone, fixed = superseded_ids(), corrections()[0]
     out = []
     for ix in ctx.CFG["indexes"]:
         if not (ctx.ROOT / ix["file"]).exists():
@@ -524,7 +616,7 @@ def ledger_entries() -> list[tuple[str, str, int, str, str, str | None]]:
                 continue
             title = re.sub(r"\s*\([^()]*\)\s*$", "", (m.group(2) if m.lastindex and m.lastindex >= 2 else head).strip())
             label = f"R{m.group(1)}" if "ids" not in ix and "RESULTS" in ix["file"] else m.group(1)
-            out.append((label, ix["file"], ln, title, body, gone.get(m.group(1))))
+            out.append((label, ix["file"], ln, title, body, gone.get(m.group(1)), ", ".join(fixed.get(label, {}))))
     return out
 
 
@@ -576,15 +668,16 @@ def cmd_why(args):
             if ident in by_label:
                 cited.add(ident)
                 e = by_label[ident]
-                print(f"{'':25}{ident}: {e[3][:90]}" + (f" (superseded by {e[5]})" if e[5] else ""))
+                print(f"{'':25}{ident}: {e[3][:90]}" + (f" (superseded by {e[5]})" if e[5] else "") + (f" [corrected by {e[6]}]" if e[6] else ""))
     needles = [re.compile(re.escape(path))]
     if symbol and len(symbol) >= 5:   # a short name ("run", "step") would match every decision that uses the word
         needles.append(re.compile(rf"(?<![\w.]){re.escape(symbol)}(?!\w)"))
     more = [e for e in ledger if e[0] not in cited and any(n.search(e[4]) for n in needles)][-5:]
     if more:
         print(f"Ledgers mentioning {symbol + ' / ' if symbol else ''}{path} (not cited in commits):")
-        for lab, f, ln, title, _t, by in more:
-            print(f"  {lab}" + (f" (superseded by {by})" if by else "") + f": {title[:90]}  [{f}:{ln}]")
+        for lab, f, ln, title, _t, by, fixed_by in more:
+            print(f"  {lab}" + (f" (superseded by {by})" if by else "") + f": {title[:90]}  [{f}:{ln}]"
+                  + (f" [corrected by {fixed_by}]" if fixed_by else ""))
     sh_ = git_run("rev-parse", "--is-shallow-repository")
     if sh_ is not None and sh_.stdout.strip() == "true":
         print("(shallow clone: history is incomplete; `git fetch --unshallow` for all of it)")
