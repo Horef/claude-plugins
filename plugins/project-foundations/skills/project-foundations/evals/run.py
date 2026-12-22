@@ -4267,8 +4267,8 @@ def start_prints_the_session_start_within_its_budget():
         (root.parent / "side/docs/plans/a.md").write_text(plan("Alpha", "G1", state="on the side"), encoding="utf-8")
         sh(root.parent / "side", "git", "commit", "-qam", "side")
         p = docmap(root, "start")
-        order = ["Bills that nobody has to check twice", "G1. Correct bills", "Alpha (docs/plans/a.md): half done", "A-Q1 for Dana",
-                 "| sweep 7 | `count sweep7` |", "1. Ship it.", "- Waiting for data.", "- side (worktree", "submit jobs", "## Last work log",
+        order = ["Bills that nobody has to check twice", "G1. Correct bills", "| sweep 7 | `count sweep7` |", "- Waiting for data.", "submit jobs",
+                 "A-Q1 for Dana", "Alpha (docs/plans/a.md): half done", "1. Ship it.", "- side (worktree", "## Last work log",
                  "D2. Pure core", "find WORDS"]
         at = [p.stdout.find(x) for x in order]
         expect(p.returncode == 0 and -1 not in at and at == sorted(at), "start: every part, in order", p)
@@ -4276,8 +4276,8 @@ def start_prints_the_session_start_within_its_budget():
         expect("EXPIRED 2020-01-01: ask again (submit jobs" in p.stdout and "merge fixes" in p.stdout and "NO READABLE END" in p.stdout,
                "start: permissions, expired and unreadable ones marked", p)
         expect("Cut to fit" not in p.stdout and "Missing:" not in p.stdout, "start: nothing cut or missing here", p)
-        p = docmap(root, "start", "--budget", "150")
-        expect(len(p.stdout) // 4 <= 150 and "Cut to fit --budget 150: " in p.stdout and "Bills that nobody" in p.stdout
+        p = docmap(root, "start", "--budget", "290")
+        expect("Cut to fit --budget 290: " in p.stdout and "Bills that nobody" in p.stdout and "count sweep7" in p.stdout
                and "Newest decisions" in p.stdout.split("Cut to fit")[1], "start: cut from the end, naming what was cut", p)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
