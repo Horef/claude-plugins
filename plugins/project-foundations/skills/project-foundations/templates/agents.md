@@ -11,11 +11,12 @@ Why it exists and where it is going: `docs/BRIEF.md`. How we maintain it, in ful
 ## Start of every session
 1. `git status` (and `git pull --rebase=merges` if there is a remote). Do not commit, discard or overwrite changes you did not make; ask.
 2. Read `AGENTS.local.md` (git-ignored): this machine's interpreter, paths, limits and quirks. If it is missing, create it from `AGENTS.local.example.md` with `python tools/docmap.py local` and the user's answers.
-3. Run `python tools/docmap.py start`: purpose, goals, work and its state, open questions, jobs, what others are working on, standing permissions. Say in one line which goal your task serves; if none, ask before you start.
+3. Run `python tools/docmap.py start`: purpose, goals, work and its state, open questions, jobs, what others are working on, standing permissions (`docs/STATUS.md` holds the same work table: no need to read both). Say in one line which goal your task serves; if none, ask before you start.
 4. [compute] Check every row of STATUS's In-flight table with its command before other work; report successes and failures, not file counts.
 
 ## Before you build, run or change something
 - **Look first.** `python tools/docmap.py find <what it should do>` searches code by purpose, workflows, names, decisions, results and the sibling projects. It matches words, so give other words for each idea: `find "reuse|cache|repeat response|answer"`. What exists is used or extended; what was tried and failed is not repeated without new evidence.
+- [beliefs] What we think, what was tried and what sounds stronger than it is: `docs/BELIEFS.md`. [names] What a short name means: `docs/NAMES.md`. When you repeat a claim, repeat its limits.
 - Behaviour covered by a decision: read it with `get D<n>` first. An entry marked CORRECTED or superseded no longer says what we think: read the one it names. Never read `docs/DECISIONS.md` [experiments] or `docs/RESULTS.md` whole.
 - [code-map] Find your way with `docs/MAP.md`, then the folder's `README.md`, then the file's header (`show <path>`).
 - [python-graph] Before changing a function or class: `where <Name>` (definition, importers, uses), `calls <Name>`.
@@ -25,10 +26,12 @@ Why it exists and where it is going: `docs/BRIEF.md`. How we maintain it, in ful
 - `python` means the interpreter named by `python` in `AGENTS.local.md`; never the base interpreter. (Another toolchain: name its key.)
 - Install: `<command>`. Tests (offline, fast): `<command>`. Docs check: `python tools/docmap.py check`.
 - [python-graph] While working, run the tests your change reaches: `python -m pytest $(python tools/docmap.py tests-for --base main --paths)`; before committing, the default run; before merging, everything. A test that is slow by nature is marked slow in the same commit.
-- [compute] Limits: stay within `memory_budget` (AGENTS.local.md). Ask before <heavy work>, unless a standing permission shown by `start` covers it.
 
-## Boundaries
-- Read-only: <paths>. Never commit: <paths/patterns> (in `.gitignore`; never `git add -f`).
+## What you may do
+- **Freely:** <e.g. read, edit and test in this repository within the machine's limits (`memory_budget`, `cores` in AGENTS.local.md)>.
+- **Ask first:** <heavy or paid work, long jobs, bulk downloads, anything others will see, ...>, unless a standing permission shown by `start` covers it.
+- **Never:** delete or overwrite a person's files, <...>; commit <paths/patterns> (in `.gitignore`; never `git add -f`); change read-only <paths>.
+- <The required way to do a risky thing, e.g. "jobs only through <tool>, never by hand">.
 - Tracked files name AGENTS.local.md keys, never their values: no absolute paths, user or host names.
 - [architecture] Import boundaries are enforced by `check` (`docs/MAP.md` lists them).
 - <Sensitive-data rule, if any.>

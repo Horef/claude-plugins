@@ -232,7 +232,9 @@ def start_text(budget: int, files: list[str]) -> str:
         missing.append(f"no Purpose in {brief}: ask the owner")
     if not goals()[0]:
         missing.append(f"no Goals in {brief}")
-    footer = ([f"Missing: {'; '.join(missing)}."] if missing else []) + [
+    pages = [f"{what}: {ctx.CFG[key]}" for key, what in (("beliefs", "What we think, and what not to try again"), ("names", "What the short names mean"))
+             if (ctx.ROOT / ctx.CFG[key]).is_file()]
+    footer = ([f"Missing: {'; '.join(missing)}."] if missing else []) + ([". ".join(pages) + "."] if pages else []) + [
         f"Look further: `{cmd} find WORDS` (before writing a module or starting a run), `{cmd} get ID`; "
         f"before you stop: `{cmd} finish`."]
     start = gather(files)
