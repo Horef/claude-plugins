@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 7.1.0 (2026-12-22)
+- the claims check: before a milestone or a write-up a fresh agent compares at most ten claims with their sources, and the wording is weakened where the source says less; a short form for low usage that says what was not checked (owner, 2026-12-22: overclaiming did not fall in the 7.0 trials)
+
 ## 7.0.0 (2026-12-22)
 - a project as a shared mind: the owner's purpose and ranked goals, STATUS generated from plan headers, questions with ids, beliefs with their limits, names; docmap start, find by purpose, finish; a short AGENTS.md with MAINTENANCE.md; simplest first, general at the second case; the cold-start test (O98, O99, O100, O101, O102, O104, O105, O107)
 

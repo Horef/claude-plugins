@@ -2,6 +2,15 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-22 (night) - project-foundations 7.1.0: the claims check
+
+Owner: agreed to the wording ("Okay, sounds great"), workable when usage is low, because overclaiming did not fall in the 7.0 trials.
+- `references/claims-check.md`: at most ten claims with their source ids go to a fresh agent, which compares certainty, cases, direction and caveats; the short form checks three by hand and marks the rest. A maintenance row says when; a judged and a scripted case added (the scripted one: 13 assertions fail on 7.0.0).
+- No helper command: `docmap.py get` already prints several entries at once.
+- Trial: ten claims about this repository, key written first, Haiku 5.5: all 5 overstated claims got a weaker wording (one was still labelled "holds"), none of 5 faithful ones rejected; 74k tokens, 33 s. The task text was sharpened after it and not tried again.
+Commands: `evals/run.py` 684 ok, 0 failures, nothing skipped (the claims-check page was edited afterwards; its case re-run); `loop.py check --base origin/main` 0/0; `docmap.py check` 0 errors.
+Next: the upgrade of this repository to 7 (branch genome/foundations-7), for the owner's review.
+
 ## 2026-12-22 (evening) - project-foundations 7.0.0: a project as a shared mind
 
 Owner: approved the design, asked for it to stay domain-agnostic, agreed to "general at the second case" provided it does happen, and asked for Neon's and Astra's view first.

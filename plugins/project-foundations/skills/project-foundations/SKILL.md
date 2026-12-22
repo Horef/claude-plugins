@@ -39,7 +39,7 @@ Why it is split this way:
 - **Events, understanding and direction change at different rates.** Logs only grow, so nobody can read them; what they add up to is kept apart, short, and revised one entry at a time. An entry that a later one corrects says so wherever it is read (`Corrects: D4 (...)`).
 - **Write what lasts, generate what changes.** People write purpose, reasons and states; lists of files, users, rows and values come from the source. CI fails when a generated block is stale.
 - **Each file describes itself**: a first line that stands alone, the body only when needed (`references/code-graph.md` says how calls are resolved).
-- **The test is a stranger.** A fresh agent answering the questions of `references/cold-start.md` shows what is missing; `check` shows what is broken.
+- **The test is a stranger.** A fresh agent answering the questions of `references/cold-start.md` shows what is missing; `check` shows what is broken; the claims check (`references/claims-check.md`, before a milestone or a write-up) shows what is said more strongly than its source.
 
 Read `references/principles.md` when the user asks why, or when a choice is not covered by a step.
 
