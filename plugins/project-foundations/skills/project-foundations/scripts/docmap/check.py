@@ -15,7 +15,7 @@ from .ctx import (
     CODE_EXT, DOCMAP_VERSION, HOME_PATH, LAUNCHER, MONTHS, git_out, git_run, mask_markdown, matches, self_cmd,
     listed, tracked_files, under,
 )
-from .docs import code_dirs, generated, read_total_limit, read_whole_costs, readme_description, shorter_map_hint
+from .docs import START, code_dirs, generated, read_total_limit, read_whole_costs, readme_description, shorter_map_hint
 from .git_ops import conflicted, merged_worktrees, numbered_prefix, old_worklog_entries, worktrees_lacking_links
 from .hints import diff_hints
 from .ids import corrections, id_warnings, missing_result_citations, typed_id_warnings, uncorrected_citations, unknown_ignores
@@ -452,9 +452,10 @@ def cmd_check(args):
         since = (f"grew more than read_growth_max = {ctx.CFG['read_growth_max']} past the accepted {acc}" if acc
                  else f"read_total_max_tokens = {ctx.CFG['read_total_max_tokens']}, all files together")
         short = shorter_map_hint()
+        trim = (f"AGENTS.md, {ctx.CFG['local']} and what `start` prints"
+                if any(p == START for p, _n, _h in costs) else f"AGENTS.md, {ctx.CFG['local']}, STATUS and the WORKLOG (`rotate --keep N`)")
         warn(1, f"files agents read whole at session start total about {total} tokens ({since}); "
-                        f"`python {cmd} stats` shows each: trim AGENTS.md, {ctx.CFG['local']}, STATUS and the WORKLOG "
-                        f"(`rotate --keep N`) first; " + (f"then: {short}" if short else
+                        f"`python {cmd} stats` shows each: trim {trim} first; " + (f"then: {short}" if short else
                         f"when they are lean, accept the size with `python {cmd} stats --accept` "
                         f"rather than collapsing the map below about half the files listed"))
     agents = ctx.ROOT / "AGENTS.md"

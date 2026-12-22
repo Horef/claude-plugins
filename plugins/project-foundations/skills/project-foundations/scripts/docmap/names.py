@@ -1,4 +1,6 @@
-"""Names (`docs/NAMES.md`): what each thing is called, what it comes from and where it is recorded; check warnings and `get NAME`."""
+"""Names (`docs/NAMES.md`): what each thing is called, what it comes from and where it is recorded; check warnings and `get NAME`.
+
+A `Name` cell may hold several names, comma-separated; each is found by itself, in any case."""
 from __future__ import annotations
 
 import re
@@ -19,7 +21,8 @@ def plain(cell: str) -> str:
 
 def name_rows() -> list[dict]:
     """The rows of the first table whose first column is `Name` and that has a `From` column, in file order:
-    {line, name, what, parents, outside, recorded}. From = other names, comma-separated; quoted text is a thing from outside."""
+    {line, name, names, what, parents, outside, recorded}; `name` is the cell, `names` the names in it (split at commas outside
+    parentheses and not inside a number). From = other names, comma-separated; quoted text is a thing from outside."""
     from .check import table_cells
     if not names_present():
         return []
@@ -51,8 +54,23 @@ def name_rows() -> list[dict]:
             elif (p := plain(item)) and p not in ("-", "\u2013", "\u2014"):
                 parents.append(p)
         recorded = [x.strip() for x in re.split(r"[,;](?![^()]*\))", row.get("recorded in", "")) if x.strip()]
-        out.append({"line": n, "name": name, "what": row.get("what it is", "").strip(), "parents": parents,
+        aliases = [a for x in re.split(r"(?:(?<!\d),|,(?!\d))(?![^()]*\))", name) if (a := plain(x))]
+        out.append({"line": n, "name": name, "names": aliases, "what": row.get("what it is", "").strip(), "parents": parents,
                     "outside": outside, "recorded": recorded})
+    return out
+
+
+def key(text: str) -> str:
+    """A name as it is compared: without case, spaces collapsed."""
+    return " ".join(text.split()).casefold()
+
+
+def by_name(table: list[dict]) -> dict[str, dict]:
+    """{name as compared: its row}, the first row winning; a cell of several names is found whole too."""
+    out = {}
+    for r in table:
+        for name in [*r["names"], r["name"]]:
+            out.setdefault(key(name), r)
     return out
 
 
@@ -82,31 +100,29 @@ def name_warnings(every: bool) -> list[str]:
     table = name_rows()
     if not table:
         return []
-    f, by_name, twice = ctx.CFG["names"], {}, []
+    f, rows, first, twice = ctx.CFG["names"], by_name(table), {}, []
     for r in table:
-        key = r["name"].casefold()
-        if key in by_name:
-            twice.append(f"{r['name']} (lines {by_name[key]['line']} and {r['line']})")
-        else:
-            by_name[key] = r
-    unknown = [f"{r['name']} from {p} (line {r['line']})" for r in table for p in r["parents"] if p.casefold() not in by_name]
+        for name in {key(x): x for x in r["names"]}.values():
+            if (seen := first.setdefault(key(name), r)) is not r:
+                twice.append(f"{name} (lines {seen['line']} and {r['line']})")
+    unknown = [f"{r['name']} from {p} (line {r['line']})" for r in table for p in r["parents"] if key(p) not in rows]
     cycles, done = [], set()
 
-    def walk(key: str, path: list[str]) -> None:
-        if key in path:
-            ring = path[path.index(key):]
-            cycles.append(" <- ".join(by_name[k]["name"] for k in [*ring, key]))
-            done.update(ring)
+    def walk(r: dict, path: list[dict]) -> None:
+        if any(x is r for x in path):
+            ring = path[next(i for i, x in enumerate(path) if x is r):]
+            cycles.append(" <- ".join(x["name"] for x in [*ring, r]))
+            done.update(x["line"] for x in ring)
             return
-        if key in done:
+        if r["line"] in done:
             return
-        for p in by_name[key]["parents"]:
-            if p.casefold() in by_name:
-                walk(p.casefold(), [*path, key])
-        done.add(key)
+        for p in r["parents"]:
+            if key(p) in rows:
+                walk(rows[key(p)], [*path, r])
+        done.add(r["line"])
 
-    for key in by_name:
-        walk(key, [])
+    for r in table:
+        walk(r, [])
     known, schemes = ledger_labels(), ledger_schemes()
     gone = [f"{r['name']}: {m} (line {r['line']})" for r in table for item in r["recorded"]
             if (m := missing_record(item, known, schemes))]
@@ -125,26 +141,36 @@ def name_warnings(every: bool) -> list[str]:
 def describe_name(name: str) -> str | None:
     """What `get NAME` prints: the row, the chain(s) of what it comes from and what comes from it; None when no row has the name."""
     table = name_rows()
-    by_name = {r["name"].casefold(): r for r in reversed(table)}
-    row = by_name.get(" ".join(name.split()).casefold())
+    rows = by_name(table)
+    row = rows.get(key(name))
     if not row:
         return None
 
-    def chains(r: dict, seen: set[str]) -> list[list[str]]:
+    def chains(r: dict, seen: set[int]) -> list[list[str]]:
         out = [[f'"{x}" (outside)'] for x in r["outside"]]
         for p in r["parents"]:
-            key = p.casefold()
-            if key not in by_name or key in seen:
-                out.append([p + (" (cycle)" if key in seen else " (no row)")])
+            parent = rows.get(key(p))
+            if not parent or parent["line"] in seen:
+                out.append([p + (" (cycle)" if parent else " (no row)")])
             else:
-                out += [[by_name[key]["name"], *rest] for rest in chains(by_name[key], seen | {key})] or [[by_name[key]["name"]]]
+                out += [[parent["name"], *rest] for rest in chains(parent, seen | {parent["line"]})] or [[parent["name"]]]
         return out
 
     lines = [f"--- {ctx.CFG['names']}:{row['line']}", f"{row['name']} \u2014 {row['what']}"]
     if row["recorded"]:
         lines.append("  recorded in: " + ", ".join(row["recorded"]))
-    lines += ["  comes from: " + " <- ".join([row["name"], *chain]) for chain in chains(row, {row["name"].casefold()})]
-    children = [r["name"] for r in table if row["name"].casefold() in (p.casefold() for p in r["parents"])]
+    lines += ["  comes from: " + " <- ".join([row["name"], *chain]) for chain in chains(row, {row["line"]})]
+    children = [r["name"] for r in table if any((x := rows.get(key(p))) and x["line"] == row["line"] for p in r["parents"])]
     if children:
         lines.append("  children: " + ", ".join(children))
     return "\n".join(lines)
+
+
+def names_containing(part: str) -> str | None:
+    """The rows with a name that contains `part`, one line each, for a `get` that names none exactly; None when none does."""
+    wanted = key(part)
+    hits = [r for r in name_rows() if wanted and any(wanted in key(n) for n in r["names"])]
+    if not hits:
+        return None
+    return "\n".join([f"no name is exactly {part!r}; rows that contain it (`get` one by a whole name):"]
+                     + [f"  {ctx.CFG['names']}:{r['line']} {r['name']} \u2014 {r['what'][:100]}" for r in hits])

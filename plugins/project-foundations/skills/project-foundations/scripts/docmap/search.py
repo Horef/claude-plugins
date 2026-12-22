@@ -36,9 +36,12 @@ def cmd_get(args):
     worklogs = [ctx.CFG["worklog"]] + sorted(p.relative_to(ctx.ROOT).as_posix() for p in (ctx.ROOT / ctx.CFG["worklog_dir"]).glob("*.md")) \
         if (ctx.ROOT / ctx.CFG["worklog_dir"]).is_dir() else [ctx.CFG["worklog"]]
     found = corrections()[0]
-    if len(args) > 1 and (joined := names.describe_name(" ".join(args))):   # `get floor twin`, unquoted
-        print(joined)
-        return
+    if len(args) > 1:   # `get floor twin`, unquoted
+        whole = " ".join(args)
+        ids = [r"[DRB]\d+[a-z]?", r"\d{4}-\d{2}-\d{2}"] + [ix["ids"] for ix in ctx.CFG["indexes"] if "ids" in ix]
+        if joined := names.describe_name(whole) or (not any(re.fullmatch(p, a) for p in ids for a in args) and names.names_containing(whole)):
+            print(joined)
+            return
     for want in args:
         ix = next((ix for ix in ctx.CFG["indexes"] if "ids" in ix and re.fullmatch(ix["ids"], want)), None)
         if ix:
@@ -56,7 +59,7 @@ def cmd_get(args):
         elif re.fullmatch(r"B\d+", want) and beliefs.beliefs_present():
             print(beliefs.describe_belief(want) or f"{want}: not found")
             continue
-        elif text := names.describe_name(want):
+        elif text := names.describe_name(want) or names.names_containing(want):
             print(text)
             continue
         else:
@@ -153,10 +156,10 @@ def name_hits(words: list[str]) -> list[str]:
     """Rows of NAMES.md: the exact name first, then a name inside the query, then every word in the row, then a word of the name."""
     query, hits = " ".join(words), []
     for row in names.name_rows():
-        low = row["name"].lower()
-        text = f"{low} {row['what'].lower()}"
-        rank = 0 if low == query else 1 if low in query else 2 if all(w in text for w in words) else \
-            3 if any(w in low.split() for w in words) else None
+        each = [n.lower() for n in [row["name"], *row["names"]]]   # any of the names in the cell
+        text = f"{each[0]} {row['what'].lower()}"
+        rank = 0 if query in each else 1 if any(n in query for n in each) else 2 if all(w in text for w in words) else \
+            3 if any(w in n.split() for n in each for w in words) else None
         if rank is not None:
             hits.append((rank, row["line"], f"{ctx.CFG['names']}:{row['line']} {row['name']} — {row['what'][:100]}"))
     return [h[2] for h in sorted(hits)]
