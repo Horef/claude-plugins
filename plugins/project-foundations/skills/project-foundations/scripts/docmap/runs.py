@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from . import ctx
+from . import beliefs
 from .ctx import git_run, self_cmd
 from .docs import dig
 from .lifecycle import PROVENANCE_FIELDS, result_run_warnings, results_entries, results_index, title_parts
@@ -311,6 +312,9 @@ def cmd_results(args):
     if size > limit:
         refuse(f"the title is {size} characters (results_title_max = {limit}, the date in parentheses not counted); "
                f"keep what was tested and the outcome, and move the numbers into a first `**Finding:**` line")
+    if beliefs.beliefs_present() and not beliefs.bears_on(entry):
+        refuse(f"no `Bears on:` line, and this project keeps beliefs ({ctx.CFG['beliefs']}): add `- **Bears on:** B3 (weakens)`, "
+               "or `- **Bears on:** none (<reason>)`")
     start = before.rstrip("\n").count("\n") + 3   # the entry's heading line once appended after one blank line
     after = before.rstrip("\n") + "\n\n" + entry
     # validate on the real file with the real checks, and put the old text back if a run id is unknown

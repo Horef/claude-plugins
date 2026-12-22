@@ -14,4 +14,8 @@ from .users import *
 from .public import *
 from .pack import *
 from .triage import *
+from .nearest import *
+from .names import *
+from .beliefs import *
+from .search import *
 from .cli import *

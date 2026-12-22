@@ -100,6 +100,18 @@ DEFAULTS = {
     "guide_dir": "docs/guide",          # user docs (users module): a folder, one .md file or "README.md"; `check` verifies its backticked paths, `python -m` targets and (folder) index; a set-but-missing value warns
     "guide_path_exempt": [],            # globs of backticked paths in the guide and README that need not exist (placeholders, outputs of a run)
     "general_paths": [],                # globs of general (not task-specific) code: `check --base REF` lists new numeric defaults and constants there; empty: off
+    # beliefs, names, `find` and `finish`; all silent in a project that does not use them
+    "beliefs": "docs/BELIEFS.md",       # what the project currently thinks and on what evidence (silent when absent)
+    "beliefs_max": 25,                  # warn above this many beliefs that are not overturned: nobody reads a long list
+    "belief_stock_phrases": ["more data", "new evidence", "further work", "tbd", "n/a", "various", "general", "as needed",
+                             "current runs"],   # a `Holds for`, `Would change it` or extent made of only these says nothing
+    "names": "docs/NAMES.md",           # table: Name | What it is | From | Recorded in (silent when absent)
+    "siblings": [],                     # [{name, purpose}] repositories `find` also searches; path: `sibling_<name>` in AGENTS.local.md
+    "nearest_min": 0.5,                 # `finish` shows existing code this similar to a new module, class or function (cosine, 0-1).
+                                        # Chosen on a 410-file research repo: the nearest other-file neighbour of a function or class
+                                        # has median 0.40 and 75th percentile 0.52; sampled pairs from 0.5 up mostly share a purpose,
+                                        # those below mostly only a topic's words
+    "agents_max_bytes": 8192,           # warn (for the owner) when AGENTS.md is bigger: it is in every prompt
 }
 STATUS_LINE = re.compile(r"^(?:>\s*|<!--\s*)?\**Status\**:?\**:?\s*(current|proposal|superseded|historical)\b(.*?)\s*(?:-->)?\s*$", re.I)
 DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")

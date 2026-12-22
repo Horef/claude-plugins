@@ -1,4 +1,4 @@
-"""Generated docs and doc lookups: folder tables, MAP.md, indexes, archive README, facts table; get, find, depends, stats, local, runs."""
+"""Generated docs and doc lookups: folder tables, MAP.md, indexes, archive README, facts table; depends, stats, local, runs."""
 from __future__ import annotations
 
 import os
@@ -12,7 +12,7 @@ from .ctx import (
     BEGIN, CODE_EXT, END, RETIRED, STATUS_LINE, git_out, mask_markdown, matches, replace_block, self_cmd,
     short, tokens, tracked_files, under,
 )
-from .ids import corrected_mark, correction_lines, corrections, entry_at, entry_label, id_label
+from .ids import corrected_mark, corrections, entry_label
 from .lang_py import analyse, file_summary, importers, stub_targets
 from .lifecycle import doc_status, lifecycle_docs, results_index, short_title
 
@@ -421,45 +421,6 @@ def doc_entries(path: str):
     return entries
 
 
-def cmd_get(args):
-    """Print only the requested entries, so nobody has to read a whole log to see one decision. An id is looked up in the
-    configured index whose `ids` regex matches it (by that index's `pattern`); D<n>, R<n> and worklog dates always work."""
-    files = {"D": "docs/DECISIONS.md", "R": "docs/RESULTS.md"}
-    for ix in ctx.CFG["indexes"]:
-        if "DECISIONS" in ix["file"]:
-            files["D"] = ix["file"]
-        elif "RESULTS" in ix["file"]:
-            files["R"] = ix["file"]
-    worklogs = [ctx.CFG["worklog"]] + sorted(p.relative_to(ctx.ROOT).as_posix() for p in (ctx.ROOT / ctx.CFG["worklog_dir"]).glob("*.md")) \
-        if (ctx.ROOT / ctx.CFG["worklog_dir"]).is_dir() else [ctx.CFG["worklog"]]
-    found = corrections()[0]
-    for want in args:
-        ix = next((ix for ix in ctx.CFG["indexes"] if "ids" in ix and re.fullmatch(ix["ids"], want)), None)
-        if ix:
-            path = ix["file"]
-            line_re = re.compile(ix["pattern"])
-            hit_ok = lambda first, want=want, line_re=line_re: (m := line_re.match(first)) is not None and m.group(1) == want
-        elif m := re.match(r"^([DR])(\d+[a-z]?)$", want):
-            path = files[m.group(1)]
-            key = want if m.group(1) == "D" else m.group(2)
-            pat = re.compile(rf"^#{{2,3}} {re.escape(key)}\.(?!\d)")
-            hit_ok = lambda first, pat=pat: pat.match(first) is not None
-        elif re.match(r"^\d{4}-\d{2}-\d{2}$", want):
-            path, pat = None, re.compile(rf"^#{{2,3}} .*{re.escape(want)}")
-            hit_ok = lambda first, pat=pat: pat.match(first) is not None
-        else:
-            fams = ["D<n>", "R<n>"] + [id_label(ix["ids"]) for ix in ctx.CFG["indexes"] if "ids" in ix]
-            sys.exit(f"get: {want!r} is not one of {', '.join(dict.fromkeys(fams))} or a YYYY-MM-DD worklog date")
-        hits = [(p, ln, body) for p in ([path] if path else worklogs) if (ctx.ROOT / p).exists()
-                for ln, head, body in doc_entries(p) if hit_ok(body.splitlines()[0])]
-        if not hits:
-            print(f"{want}: not found")
-        for p, ln, body in hits:
-            label = entry_at(p, ln)
-            notes = "".join(f"{x}\n" for x in correction_lines(found, label)) if label else ""
-            print(f"--- {p}:{ln}\n{notes}{body.rstrip()}\n")
-
-
 def find_tier(f: str) -> tuple[int, str]:
     """Rank of a doc in `find`: 0 live docs and the logs, 1 retired docs and kept records, 2 the archive."""
     if under(f, ctx.CFG["archive_dir"]):
@@ -470,29 +431,6 @@ def find_tier(f: str) -> tuple[int, str]:
     if matches(f, ctx.CFG["archive_keep"]):
         return 1, "kept record"
     return 0, ""
-
-
-def cmd_find(args):
-    """Doc entries containing every word (case-insensitive): where to look, without reading whole files. Words are split
-    on whitespace inside each argument too (`find "twin families"`); live docs and the logs rank first."""
-    words = [w.lower() for a in args for w in a.split()]
-    if not words:
-        sys.exit("usage: docmap.py find WORDS")
-    docs = [f for f in tracked_files() if f.endswith(".md") and (f.startswith("docs/") or "/" not in f or under(f, ctx.CFG["archive_dir"]))]
-    hits, found = [], corrections()[0]
-    for f in docs:
-        tier = None
-        for ln, head, body in doc_entries(f):
-            low = body.lower()
-            if all(w in low for w in words):
-                tier = tier or find_tier(f)
-                best = max(body.splitlines(), key=lambda s: sum(s.lower().count(w) for w in words))
-                hits.append((tier, sum(low.count(w) for w in words), f, ln, head, best.strip()))
-    for (_rank, label), score, f, ln, head, best in sorted(hits, key=lambda h: (h[0][0], -h[1]))[:20]:
-        entry = entry_at(f, ln)
-        print(f"{f}:{ln}  {f'[{label}] ' if label else ''}{head[:90]}{corrected_mark(found, entry) if entry else ''}\n      {best[:150]}")
-    print(f"{len(hits)} entr{'y' if len(hits) == 1 else 'ies'}" + (" (top 20 shown)" if len(hits) > 20 else "")
-          + "; `get D<n>` / `get R<n>` prints one entry, or read the file at the line shown")
 
 
 DEPENDS = re.compile(r"^\s*[-*]\s*\*\*Depends on:?\*\*:?\s*(.+)$", re.M)

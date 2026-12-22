@@ -35,10 +35,13 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
   python tools/docmap.py pack QUERY... [--files PATH...] [--budget TOKENS]
                                        one budgeted orientation brief for a topic: files, signatures, field flow, live
                                        decisions/results/facts, tests, recent commits; never over the budget
-  python tools/docmap.py get ID...     print only these entries: D12 (DECISIONS), R5 (RESULTS), or a WORKLOG date; an entry
-                                       a later one corrects (`Corrects: R5`, "Correction to RESULTS 5") says so first
-  python tools/docmap.py find WORDS    doc entries (decisions, results, worklog, docs) containing all the words;
-                                       live docs first, retired docs, kept records and the archive last
+  python tools/docmap.py get ID...     print only these entries: D12 (DECISIONS), R5 (RESULTS), B3 (a belief, with its
+                                       evidence), a WORKLOG date, or a name from NAMES.md (its ancestors and children);
+                                       an entry a later one corrects (`Corrects: R5`, "Correction to RESULTS 5") says so first
+  python tools/docmap.py find WORDS [--all | --code | --docs]
+                                       do we already have this? Code ranked by purpose, workflows and commands, names,
+                                       decisions and results, other docs (all the words, else the most; live first, then
+                                       retired docs, kept records and the archive) and sibling repositories
   python tools/docmap.py depends [WORDS]  live decisions with a **Depends on:** line (matching the words): what to re-check after a model, platform or library switch
   python tools/docmap.py stats         what an agent reads: token estimates of the files it reads whole
   python tools/docmap.py stats --accept   record today's session-start total; check then warns only on growth past it
@@ -108,13 +111,14 @@ from .archive import cmd_archive
 from .check import cmd_check
 from .code_cmds import cmd_calls, cmd_deps, cmd_field, cmd_map, cmd_show, cmd_tests_for, cmd_uses, cmd_where
 from .ctx import self_cmd
-from .docs import cmd_depends, cmd_find, cmd_get, cmd_local, cmd_stats
+from .docs import cmd_depends, cmd_local, cmd_stats
 from .git_ops import cmd_merge_driver, cmd_merge_fix, cmd_next, cmd_rotate, cmd_update, cmd_why, cmd_worklog, cmd_worktrees
 from .ids import cmd_ids
 from .lifecycle import cmd_docs
 from .pack import cmd_pack
 from .public import cmd_export
 from .runs import cmd_results, cmd_runs
+from .search import cmd_find, cmd_get
 from .triage import cmd_tests_triage
 
 
