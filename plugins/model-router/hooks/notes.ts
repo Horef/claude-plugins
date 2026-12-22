@@ -5,9 +5,9 @@ export const TAGS: readonly ModelTag[] = ['code', 'review', 'research', 'judgmen
 
 const SEED_DAY = '2026-11-19'
 
-const seed = (n: Omit<ModelNote, 'checked' | 'by' | 'sources'> & { sources?: ModelNote['sources'] }): ModelNote => ({ sources: [], ...n, checked: SEED_DAY, by: 'seed' })
+const seed = (n: Omit<ModelNote, 'checked' | 'by' | 'sources'> & { sources?: ModelNote['sources']; checked?: string }): ModelNote => ({ sources: [], checked: SEED_DAY, ...n, by: 'seed' })
 
-/** The notes the router ships with (dated 2026-11-19); a note in model-notes.json for the same id wins. */
+/** The notes the router ships with (dated 2026-11-19 unless a note says otherwise); a note in model-notes.json for the same id wins. */
 export const SEED_NOTES: readonly ModelNote[] = [
   seed({
     id: 'gemini-4-neon',
@@ -93,6 +93,38 @@ export const SEED_NOTES: readonly ModelNote[] = [
     fits: [{ tier: 'deep', effort: 'high', why: 'open judgment' }],
   }),
   seed({
+    id: 'claude-sonnet-5-6',
+    name: 'Claude Sonnet 5.6',
+    providers: ['claude'],
+    released: '2026-12-21',
+    checked: '2026-12-22',
+    summary: 'Code to a spec, summaries and research at a middle price; its own default level is medium, so high must be asked for',
+    strengths: ['index 54 at high, 49 at medium (Artificial Analysis)', 'following detailed instructions'],
+    weaknesses: ['reports can leave out details', 'more tokens per task than Sonnet 5.5'],
+    tags: ['code', 'research', 'agentic'],
+    fits: [{ tier: 'standard', effort: 'high', why: 'writing code to a spec, summaries, web research' }],
+    sources: [
+      { title: "What's new in Claude Sonnet 5.6", url: 'https://platform.claude.com/docs/en/models/sonnet-5-6/whats-new-sonnet-5-6', date: '2026-12-21' },
+      { title: 'Artificial Analysis: Claude Sonnet 5.6', url: 'https://artificialanalysis.ai/models/claude-sonnet-5-6' },
+    ],
+  }),
+  seed({
+    id: 'claude-opus-5-6',
+    name: 'Claude Opus 5.6',
+    providers: ['claude'],
+    released: '2026-12-21',
+    checked: '2026-12-22',
+    summary: 'Open judgment: research and design decisions, debugging unclear failures, reviewing reasoning',
+    strengths: ['index 61 at high, 65 at max (Artificial Analysis)', 'judgment', 'hard debugging'],
+    weaknesses: ['price', 'reads more than a document task needs'],
+    tags: ['judgment', 'review', 'research', 'code', 'agentic', 'long-context'],
+    fits: [{ tier: 'deep', effort: 'high', why: 'open judgment' }],
+    sources: [
+      { title: "What's new in Claude Opus 5.6", url: 'https://platform.claude.com/docs/en/models/opus-5-6/whats-new-opus-5-6', date: '2026-12-21' },
+      { title: 'Artificial Analysis: Claude Opus 5.6', url: 'https://artificialanalysis.ai/models/claude-opus-5-6' },
+    ],
+  }),
+  seed({
     id: 'claude-fable-5-2',
     name: 'Claude Fable 5.2',
     providers: ['claude'],
@@ -107,8 +139,8 @@ export const SEED_NOTES: readonly ModelNote[] = [
 /** Aliases the router uses for the Claude models, to the id their notes are kept under. */
 export const ALIASES: Record<string, string> = {
   haiku: 'claude-haiku-5-5',
-  sonnet: 'claude-sonnet-5-5',
-  opus: 'claude-opus-5-5',
+  sonnet: 'claude-sonnet-5-6',
+  opus: 'claude-opus-5-6',
   fable: 'claude-fable-5-2',
 }
 

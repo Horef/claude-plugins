@@ -2,6 +2,15 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-22 - model-router 0.52.1: opus and sonnet mean 5.6
+
+Owner: research the two models Anthropic released on 2026-12-21 and make Opus 5.6 high the deep default and Sonnet 5.6 high the standard one everywhere.
+- The three Claude accounts already resolve `opus` and `sonnet` to 5.6 (one print-mode call per account and alias, `modelUsage` read); the router tiers and the account templates use the aliases at high, so nothing changed there.
+- Kiro 3.13.0, Copilot CLI 1.0.129 and agy 1.6.1 refuse 5.6 (asked directly), so `helpers.default.json` and the owner's templates keep 5.5 for them; GitHub announced both for Copilot on 2026-12-21 with a gradual rollout.
+- model-router 0.52.1: the shipped aliases and notes say 5.6; notes for both models stored in the owner's `model-notes.json`.
+Commands: `loop.py eval model-router`, `claude plugin test` 284 pass, `loop.py check --base origin/main`, `docmap.py check`.
+Next: `helpers.py models` when Copilot, Kiro or agy list 5.6, then `helpers.py set <provider> deep|standard`.
+
 ## 2026-12-20 (evening) - project-foundations 6.10.0 (tests-triage) and a new skill, docs-for-people 0.1.0
 
 Owner: build O92 (test triage from `Serves:` lines; job scripts as live uses if simple; not coverage) and O93 (a docs-for-people skill with a newcomer reader loop) on Kiro, overage accepted, before leaving at 16:45; finish after.
