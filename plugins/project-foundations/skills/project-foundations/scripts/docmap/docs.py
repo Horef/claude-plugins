@@ -391,8 +391,13 @@ def dig(d, dotted: str):
     return d
 
 
+STARTS = re.compile(r"docmap\.py\s+start\b")   # AGENTS.md tells sessions to run `start`
+START = "docmap.py start (output)"
+
+
 def read_whole_costs():
-    """(path, tokens, hint) for the files the session-start routine reads whole."""
+    """(path, tokens, hint) for what the session-start routine reads: the files read whole, and, when AGENTS.md says to run
+    `docmap.py start`, the output of that command instead of STATUS and the WORKLOG."""
     hints = {"AGENTS.md": "move detail into folder READMEs or docs/",
              ctx.CFG["status"]: "STATUS is a snapshot: keep it to what is true now (history goes to WORKLOG)",
              ctx.CFG["worklog"]: "run `rotate` (or `rotate --keep N`), and keep entries to commands and results",
@@ -400,10 +405,17 @@ def read_whole_costs():
                              "collapse folders (`map_files_max`, `map_depth`) only while most files stay listed"}
     if short := shorter_map_hint():
         hints[ctx.CFG["map"]] = f"the map grows with the project: trim the other files first; {short}"
+    agents = ctx.ROOT / "AGENTS.md"
+    through_start = agents.exists() and bool(STARTS.search(agents.read_text(encoding="utf-8", errors="replace")))
+    paths = ["AGENTS.md", ctx.CFG["local"], *([START] if through_start else [ctx.CFG["status"], ctx.CFG["worklog"]]), ctx.CFG["map"]]
     out = []
-    for path in ("AGENTS.md", ctx.CFG["local"], ctx.CFG["status"], ctx.CFG["worklog"], ctx.CFG["map"]):
-        p = ctx.ROOT / path
-        if p.exists():
+    for path in paths:
+        if path == START:
+            from .start import start_text
+            out.append((path, tokens(start_text(ctx.CFG["start_max_tokens"], tracked_files())),
+                        "it prints what is always kept in full: trim the plan headers, STATUS's In flight and Blockers and the open "
+                        "questions, or lower start_max_tokens"))
+        elif (p := ctx.ROOT / path).exists():
             out.append((path, tokens(p.read_text(encoding="utf-8", errors="replace")), hints.get(path, "")))
     return out
 

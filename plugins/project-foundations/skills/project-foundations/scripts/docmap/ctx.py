@@ -63,6 +63,7 @@ DEFAULTS = {
     "lifecycle_strict": False,          # True: missing or stale Status lines are errors, not warnings
     "verify_max_days": 60,              # warn when a "current" doc was last verified longer ago
     "proposal_max_days": 30,            # warn when a "proposal" is older (decided since? then supersede or mark current)
+    "corrections_ignore": [],           # pairs "R30 by R33": R33 names R30 (in a range, say) without correcting it; left out everywhere
     "facts": {},                        # {name = {file, key | pattern, note}} or {files = glob, keys = regex} -> generated facts table
     "facts_out": "docs/FACTS.md",
     "map_files_max": 150,               # MAP.md lists at most this many code files; beyond, the largest folders collapse to one line each
@@ -102,10 +103,13 @@ DEFAULTS = {
     "general_paths": [],                # globs of general (not task-specific) code: `check --base REF` lists new numeric defaults and constants there; empty: off
     # direction and work (work.py, status_block.py, start.py)
     "brief": "docs/BRIEF.md",           # its Purpose section and ranked Goals (G1, G2, ...); questions may be asked there too
+    "goal_prefix": "G",                 # the letters of a goal id (G1, G2, ...): change it where G<n> already means something else
     "plans_dir": "docs/plans",          # the plans' folder: its .md files and folder READMEs are plans, besides plan_globs
     "plan_globs": ["docs/plans/*.md", "docs/plans/*/README.md", "docs/research/*/README.md"],   # plan docs; here `*` stays inside one folder
     "plan_field_max": 200,              # characters of a plan header's State or Next, above which `check` warns (the detail belongs in the plan)
-    "start_max_tokens": 2500,           # `start` cuts its parts from the end to fit (--budget overrides)
+    "start_max_tokens": 3000,           # `start` shortens, then drops parts from the end, to fit (--budget overrides)
+    "start_cut_min": 60,                # characters below which `start` does not shorten a State, Next or question: about half
+                                        # a printed line, under which a cut sentence no longer says what it is about
     "start_purpose_max": 600,           # characters of the brief's Purpose that `start` prints
     # beliefs, names, `find` and `finish`; all silent in a project that does not use them
     "beliefs": "docs/BELIEFS.md",       # what the project currently thinks and on what evidence (silent when absent)

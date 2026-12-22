@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from . import ctx
 from .ctx import listed, mask_markdown
-from .ids import cited, corrections, entry_label, ledger_refs, ledger_schemes
+from .ids import corrections, entry_label, ledger_refs, ledger_schemes
 from .lang_py import file_summary
 from .lifecycle import results_entries, runs_index_ids
 
@@ -190,7 +190,9 @@ def weigh(all_beliefs: list[Belief], entries: dict) -> dict[str, Weighing]:
     for b in all_beliefs:
         refs = {k: [ledger_label(i.ref, schemes) or i.ref for i in items(b.fields.get(k, ""))] for k in EVIDENCE}
         used = [r for k in EVIDENCE for r in refs[k]]
-        named = set(used) | {prefix + n for _s, prefix, nums, _q in cited(b.text, schemes) for n in nums}
+        # a correction is named when its id stands anywhere in the entry: in prose, in `code`, or as "RESULTS 59"
+        named = set(used) | {prefix + n for _s, _e, prefix, nums in ledger_refs(b.text, schemes) for n in nums}
+        named |= {c for r in used for c in found.get(r, {}) if re.search(r"(?<![A-Za-z0-9_-])" + re.escape(c) + r"(?![A-Za-z0-9_-])", b.text)}
         out[b.ident] = Weighing(
             unweighed=list(dict.fromkeys(x for x in bearing.get(b.ident, []) if x not in used)),
             corrected=[(r, c) for r in dict.fromkeys(used) for c in found.get(r, {}) if c not in named],
@@ -223,7 +225,8 @@ def belief_warnings(every: bool) -> list[str]:
         seen.add(b.ident)
         if b.label not in LABELS:
             label.append(f"{b.ident} ({b.label or 'no Label'})")
-        required = ["holds for"] + (["overturned by"] if b.label == "overturned" else ["would change it"])
+        # an overturned belief holds for nothing any more: it needs what overturned it, not its scope
+        required = ["overturned by"] if b.label == "overturned" else ["holds for", "would change it"]
         hollow += [f"{b.ident} {k.capitalize()}" for k in required if stock(b.fields.get(k, ""))]
         for key in EVIDENCE:
             for item in items(b.fields.get(key, "")):

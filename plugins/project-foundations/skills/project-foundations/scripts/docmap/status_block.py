@@ -12,7 +12,7 @@ from pathlib import Path
 from . import ctx
 from .ctx import BEGIN, END, git_run, replace_block
 from .variants import accepted_roots, variants
-from .work import cut, goals, live_plans, open_questions
+from .work import QUESTION_ID, cut, goal_id, goals, is_plan_path, live_plans, open_questions
 
 QUESTION_CUT = 200   # characters of a question's text in the block
 
@@ -33,10 +33,12 @@ def pipes(text: str) -> str:
 
 
 def work_rows(files: list[str]) -> list:
-    """The plans with a header, by the rank of the first goal each names (none or unknown last), then title."""
+    """The plans with a header, by the rank of the first goal each names (none or unknown last), then current before
+    proposal, then `Order` (plans without one after those with), then title."""
     rank = {g: i for i, g in enumerate(goals()[0])}
     return sorted((p for p in live_plans(files) if p.header),
-                  key=lambda p: (rank.get(p.serves[0], len(rank)) if p.serves else len(rank), p.title.casefold(), p.path))
+                  key=lambda p: (rank.get(p.serves[0], len(rank)) if p.serves else len(rank), p.status == "proposal",
+                                 p.order is None, p.order or 0, p.title.casefold(), p.path))
 
 
 def body(files: list[str]) -> str:
@@ -91,15 +93,27 @@ def current() -> list[str]:
     return inside(p.read_text(encoding="utf-8")) if p.is_file() else []
 
 
+def generated_shape(line: str) -> bool:
+    """True for a line that only `update` writes: the block's headings and table head, a row that links to a plan, a goal,
+    question or variant bullet. An earlier update, from a header not committed yet, can have left it."""
+    if line in ("## Goals", "## Work", "## Questions waiting for an answer", "## Variants to merge") \
+            or line.startswith("| Work | Serves | Question | State | Next |"):
+        return True
+    if row := re.match(r"^\| \[[^\]]*\]\(([^)\s]+)\)", line):
+        return is_plan_path(os.path.normpath(Path(ctx.CFG["status"]).parent / row.group(1)).replace(os.sep, "/"))
+    return bool(re.match(rf"^- (?:\*\*{QUESTION_ID}\*\* \(|{goal_id()}(?:\. |$)|`[^`]+`: variant of `[^`]+`)", line))
+
+
 def report_dropped(before: list[str]) -> None:
     """After `update`: when the block held text that is neither the committed block nor what was generated now (someone
-    typed in it), print the lines that were replaced and where they belong."""
+    typed in it), print the lines that a person typed and that were replaced, and where they belong."""
     after = current()
     r = git_run("show", f"HEAD:./{ctx.CFG['status']}")
     committed = inside(r.stdout) if r is not None and r.returncode == 0 else []
     if before == after or before == committed:
         return
-    lost = [ln for ln in before if ln not in after and ln not in committed and not re.fullmatch(r"[\s:|-]+", ln)]
+    lost = [ln for ln in before if ln not in after and ln not in committed and not re.fullmatch(r"[\s:|-]+", ln)
+            and not generated_shape(ln)]
     if lost:
         print(f"{ctx.CFG['status']}: the generated block held lines that are neither committed nor generated now; update replaced them.\n"
               "If you typed them, move each to its source (State, Next, Question: the plan's header; goals: the brief; a question:\n"
