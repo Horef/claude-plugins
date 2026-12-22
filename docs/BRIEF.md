@@ -27,4 +27,4 @@ Sergiy Horef: owner; approves major versions, kernel changes and anything that r
 The repository is public: no user-specific absolute paths, account addresses, credentials or private project content. Skills must work in harnesses without plugins or hooks (D5).
 
 ## Open questions
-None.
+- Ask GENOME-Q1 (Sergiy, 2026-12-22): does this Purpose hold for the whole repository, and is the order G1 to G5 right? (answered: D16)

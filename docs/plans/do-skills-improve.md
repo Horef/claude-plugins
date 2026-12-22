@@ -5,7 +5,9 @@ Status: current (verified 2026-12-22)
 - **State:** Open. Blind comparison of the restructured units only (2026-11-15, 33 cases, model judges): new better 14, old better 6, tie 13. No whole-genome comparison with a frozen version.
 - **Next:** design the pilot: two skills, current against frozen versions, held-out tasks, graded blind. If current is no better, it ends as a short negative report.
 
-The owner approved the pilot on 2026-12-22 (D16). The scope names an industry track that closes on 2027-01-23.
+Ask PAPER-Q1 (Sergiy, 2026-12-22): run the pilot, or drop the paper? (answered: run it, D16)
+
+The scope names an industry track that closes on 2027-01-23.
 
 ## What exists
 - The baseline is the tag `phase-1` (2026-11-14). The scope document, the outputs of the 81 judged cases and their grades are in the owner's work folder, outside this repository.
