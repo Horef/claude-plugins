@@ -15,7 +15,7 @@ Why it exists and where it is going: `docs/BRIEF.md`. How we maintain it, in ful
 4. [compute] Check every row of STATUS's In-flight table with its command before other work; report successes and failures, not file counts.
 
 ## Before you build, run or change something
-- **Look first.** `python tools/docmap.py find <what it should do>` searches code by purpose, workflows, names, decisions, results and the sibling projects. What exists is used or extended; what was tried and failed is not repeated without new evidence.
+- **Look first.** `python tools/docmap.py find <what it should do>` searches code by purpose, workflows, names, decisions, results and the sibling projects. It matches words, so give other words for each idea: `find "reuse|cache|repeat response|answer"`. What exists is used or extended; what was tried and failed is not repeated without new evidence.
 - Behaviour covered by a decision: read it with `get D<n>` first. An entry marked CORRECTED or superseded no longer says what we think: read the one it names. Never read `docs/DECISIONS.md` [experiments] or `docs/RESULTS.md` whole.
 - [code-map] Find your way with `docs/MAP.md`, then the folder's `README.md`, then the file's header (`show <path>`).
 - [python-graph] Before changing a function or class: `where <Name>` (definition, importers, uses), `calls <Name>`.

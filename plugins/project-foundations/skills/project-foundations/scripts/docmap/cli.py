@@ -39,8 +39,9 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
                                        evidence), a WORKLOG date, or a name from NAMES.md (its ancestors and children);
                                        an entry a later one corrects (`Corrects: R5`, "Correction to RESULTS 5") says so first
   python tools/docmap.py find WORDS [--all | --code | --docs]
+                                       (say what it should do, with other words for an idea: find "reuse|cache response|answer")
                                        do we already have this? Code ranked by purpose, workflows and commands, names,
-                                       decisions and results, other docs (all the words, else the most; live first, then
+                                       decisions and results, other docs (best first; live ones, then
                                        retired docs, kept records and the archive) and sibling repositories
   python tools/docmap.py finish [--base REF] [--staged]
                                        what this change still owes: runs `update`, lists what only the author can do, shows
