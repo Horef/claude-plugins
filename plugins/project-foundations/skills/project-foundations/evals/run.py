@@ -3748,6 +3748,233 @@ def o108_citations_of_results_that_do_not_exist():
         expect("R141" not in line and "RESULTS 140" in line, "O108: R<n> counts only when the log itself cites entries that way", p)
 
 
+def warning_with(out: str, phrase: str) -> str:
+    """The `check` warning line that holds `phrase`, or ""."""
+    return next((ln for ln in out.splitlines() if ln.startswith("warning:") and phrase in ln), "")
+
+
+BELIEF_FILES = {
+    "docs/RESULTS.md": "# Results\n\nThe log.\n\n## 1. Gradient is small (2026-11-02)\ntext\n\n"
+                       "## 2. A second start trains (2026-11-03)\n- **Bears on:** B1 (weakens), B2\n\n"
+                       "## 3. Correction to RESULTS 1: the norm was wrong (2026-11-04)\n- Bears on: none\n\n"
+                       "## 4. Other (2026-11-05)\nBears on: B9\n",
+    "docs/BELIEFS.md": "# Beliefs\nStatus: current (verified 2999-01-01)\n\n## B1. Gradients are too small to train\n"
+                       "- **Label:** established\n- **Holds for:** the two-compartment cell\n"
+                       "- **For:** R1 (8 runs, one start)\n- **Against:** none\n"
+                       "- **Would change it:** more data\n- **Checked:** 2026-01-01\n\n"
+                       "## B2. The plateau matters\nlabel: plausible\nHOLDS FOR: the basal tree\n"
+                       "For: R7, demo/gone.py (every commit), demo/core.py (every commit)\n"
+                       "Would change it: a lesion run without it\nChecked: 2999-01-01\n",
+}
+
+
+@case("lifecycle", "7.0")
+def beliefs_are_checked_for_structure_and_shown_with_their_evidence():
+    """beliefs: check reports dangling, unweighed, corrected and hollow entries; get shows the evidence; results add wants Bears on"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, BELIEF_FILES)
+        docmap(root, "update")
+        p = docmap(root, "check", "--all")
+        out = p.stdout
+        gone = warning_with(out, "that do not exist (name a ledger id")
+        expect("B2 For: R7" in gone and "demo/gone.py" in gone and "demo/core.py" not in gone, "beliefs: a dangling reference is named", p)
+        expect("B2 For: R7" in warning_with(out, "without their extent"), "beliefs: evidence without its extent is named", p)
+        expect("B1 R1 corrected by R3" in warning_with(out, "citing evidence that a later entry corrects"),
+               "beliefs: corrected evidence the belief does not name", p)
+        line = warning_with(out, "are not in its For/Against")
+        expect("B1 R2" in line and "B2 R2" in line, "beliefs: an entry that bears on a belief and is not weighed", p)
+        expect("B1" in warning_with(out, "no uncorrected For evidence"), "beliefs: established with no uncorrected support", p)
+        expect("B1 Would change it" in warning_with(out, "missing or stock value"), "beliefs: a stock phrase says nothing", p)
+        expect("B1 (" in warning_with(out, "not checked for more than"), "beliefs: an overdue check", p)
+        expect("B9" in warning_with(out, "naming a belief that does not exist"), "beliefs: Bears on an unknown belief", p)
+        expect("RESULTS.md" in warning_with(out, "neither a belief nor"), "beliefs: `none` needs a reason", p)
+        expect(not warning_with(out, "without naming the correction in the same") and p.returncode == 0,
+               "beliefs: the beliefs file is held to its own rule, and nothing fails CI", p)
+        (root / "docmap.toml").write_text("beliefs_max = 1\n", encoding="utf-8")
+        p = docmap(root, "check")
+        expect("2 live beliefs, over beliefs_max = 1" in p.stdout.split("-- review")[0], "beliefs: too many is for the owner", p)
+        p = docmap(root, "get", "B1")
+        expect("## B1. Gradients" in p.stdout and "R1 (8 runs, one start): Gradient is small [corrected by R3]" in p.stdout
+               and "not yet weighed: R2: A second start trains" in p.stdout, "get B1 shows each piece of evidence with its mark", p)
+        before = (root / "docs/RESULTS.md").read_text(encoding="utf-8")
+        draft = root / "draft.md"
+        draft.write_text("## Five (2026-12-18)\ntext\n", encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode != 0 and p.stderr.startswith("REFUSED, nothing written:") and "Bears on" in p.stderr
+               and (root / "docs/RESULTS.md").read_text(encoding="utf-8") == before, "results add refuses a draft without Bears on", p)
+        draft.write_text("## Five (2026-12-18)\n- **Bears on:** none (a timing run)\n", encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode == 0, "results add takes a draft that says what it bears on", p)
+        (root / "docs/BELIEFS.md").unlink()
+        p = docmap(root, "check", "--all")
+        expect("belief" not in p.stdout.lower() and "Bears on" not in p.stdout, "no beliefs file: nothing about beliefs", p)
+
+
+@case("lifecycle", "7.0")
+def names_have_one_meaning_and_a_known_origin():
+    """names: duplicates, unknown parents, cycles and missing records are reported; get shows ancestors and children"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        table = ("# Names\nStatus: current (verified 2999-01-01)\n\n| Name | What it is | From | Recorded in |\n|---|---|---|---|\n"
+                 '| base twin | the first twin | "the paper cell" | D1 |\n| floor twin | a twin with a floor | base twin | D2, demo/core.py |\n'
+                 "| floor twin 2 | its successor | floor twin | |\n")
+        fixture(root, {"docs/NAMES.md": table})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("NAMES.md" not in p.stdout, "names: a sound table is silent", p)
+        p = docmap(root, "get", "floor twin")
+        expect('floor twin <- base twin <- "the paper cell"' in p.stdout and "children: floor twin 2" in p.stdout,
+               "get NAME prints the chain of ancestors and the children", p)
+        p = docmap(root, "find", "floor", "twin")
+        expect("docs/NAMES.md:7 floor twin" in p.stdout.split("floor twin 2")[0], "find puts the matching name first", p)
+        (root / "docs/NAMES.md").write_text(table + "| Base Twin | again | ghost | docs/nope.md, D9 |\n| a | x | b | |\n| b | y | a | |\n",
+                                            encoding="utf-8")
+        p = docmap(root, "check", "--all")
+        expect("Base Twin" in warning_with(p.stdout, "used twice"), "names: one name, one thing, whatever its case", p)
+        expect("from ghost" in warning_with(p.stdout, "no row names"), "names: an unknown parent", p)
+        expect("a <- b <- a" in warning_with(p.stdout, "cycle(s) in From"), "names: a cycle", p)
+        line = warning_with(p.stdout, "`Recorded in`")
+        expect("docs/nope.md" in line and "D9" in line, "names: a record that does not exist", p)
+
+
+FIND_FILES = {
+    "AGENTS.md": "# Demo\n\n## Commands\n- Replay the recorded plateau: `python -m sim.replay`\n",
+    "sim/__init__.py": '"""Simulation."""\n',
+    "sim/README.md": "# sim/\n\nSimulation.\n",
+    "sim/replay.py": '"""Replay recordings."""\n\n\ndef replay_plateau(trace):\n    """Play a recorded plateau potential back on the cell."""\n'
+                     '    return trace\n\n\ndef plateau(x):\n    """A step."""\n    return x\n',
+    "web/view.js": "// Draw the voltage trace of a cell.\nexport function drawTrace(el) {}\n",
+    "tools/docmap/ctx.py": '"""Installed docmap: plateau replay words that are not the project\'s code."""\n',
+    "docs/workflows/replay.md": "# Replaying a plateau\nStatus: current (verified 2999-01-01)\n\nRun the replay.\n",
+    "docs/note.md": "# Note\nStatus: current (verified 2999-01-01)\n\n## Cells\nThe plateau needs calcium.\n",
+}
+
+
+@case("core", "7.0")
+def find_looks_for_code_first_and_in_sibling_repositories():
+    """find: code ranked by purpose with exact names first, then workflows and docs; partial matches said; siblings read-only"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, other = Path(tmp) / "main", Path(tmp) / "other"
+        (other / "lib").mkdir(parents=True)
+        (other / "lib/shd.py").write_text('"""Convert spike recordings into event files."""\n', encoding="utf-8")
+        sh(other, "git", "init", "-q")
+        root.mkdir()
+        fixture(root, FIND_FILES)
+        p = docmap(root, "find", "plateau")
+        out = p.stdout
+        expect(out.index("sim/replay.py:9 plateau") < out.index("sim/replay.py:4 replay_plateau"), "find: the exact name first", p)
+        expect(out.index("-- Code") < out.index("-- Workflows") < out.index("docs/note.md:4"), "find: code, then workflows, then docs", p)
+        expect("Replaying a plateau" in out and "python -m sim.replay" in out, "find: workflow cards and commands", p)
+        expect("tools/docmap/ctx.py" not in out, "find: the installed docmap is not offered for reuse", p)
+        p = docmap(root, "find", "voltage", "trace")
+        expect("web/view.js:1 view" in p.stdout or "web/view.js:2 drawTrace" in p.stdout, "find: other languages by header and exported names", p)
+        p = docmap(root, "find", "calcium", "zebra")
+        expect("no doc entry has all of: calcium, zebra; showing those with 1 of 2" in p.stdout and "docs/note.md:4" in p.stdout,
+               "find: without a doc holding every word, those with the most, said so", p)
+        p1, p2 = docmap(root, "find", "plateau", "--code"), docmap(root, "find", "plateau", "--docs")
+        expect("docs/note.md" not in p1.stdout and "sim/replay.py:4" not in p2.stdout and "docs/note.md" in p2.stdout,
+               "find --code and --docs each show their part", p1)
+        (root / "docmap.toml").write_text('siblings = [{name = "other", purpose = "data tools"}]\n', encoding="utf-8")
+        p = docmap(root, "find", "spike", "recordings")
+        expect("sibling other (data tools): no path in AGENTS.local.md" in p.stdout, "find: a sibling without a path says so", p)
+        (root / "AGENTS.local.md").write_text(f"# Local\n\n- sibling_other: `{other}`\n", encoding="utf-8")
+        p = docmap(root, "find", "spike", "recordings")
+        expect("other:lib/shd.py:1 shd — Convert spike recordings" in p.stdout, "find: a sibling's code, prefixed with its name", p)
+        expect(sh(other, "git", "status", "--porcelain").stdout == "?? lib/\n", "find: the sibling is only read")
+
+
+@case("git", "7.0")
+def finish_lists_what_the_change_still_owes():
+    """finish: renamed and new files, citations of a superseded decision, the worklog, nearest code; exit 1 until paid"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {
+            "sim/README.md": "# sim/\n\nSimulation.\n",
+            "sim/clip.py": '"""Gradient clipping."""\n\n\ndef clip_grad_norm(grads, limit):\n'
+                           '    """Scale gradients so their norm is at most the limit."""\n    return grads\n',
+            "docs/clipping.md": "# Clipping\nStatus: current (verified 2999-01-01)\n\nSee `sim/clip.py`.\n",
+            "docs/note.md": "# Note\nStatus: current (verified 2999-01-01)\n\nWe use the stdlib (D1).\n",
+        })
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-q", "-m", "generated")
+        p = docmap(root, "finish")
+        expect(p.returncode == 0 and p.stdout.startswith("finish: nothing changed since") and "Three questions" not in p.stdout,
+               "finish: a clean tree with nothing new says so in one line", p)
+        sh(root, "git", "checkout", "-q", "-b", "feature")
+        sh(root, "git", "mv", "sim/clip.py", "sim/clipping.py")
+        sh(root, "git", "commit", "-q", "-m", "rename")
+        (root / "net").mkdir()
+        (root / "net/clip2.py").write_text('def clip_gradients(grads, limit):\n    """Scale gradients so that their norm is at most the limit."""\n'
+                                           "    return grads\n", encoding="utf-8")
+        log = root / "docs/DECISIONS.md"
+        log.write_text(log.read_text(encoding="utf-8") + "\n## D3. Allow numpy (2026-10-30; status: accepted)\n- **Supersedes:** D1\n",
+                       encoding="utf-8")
+        p = docmap(root, "finish")
+        out = p.stdout
+        expect(p.returncode == 1 and "merge base with main" in out.splitlines()[0], "finish: states its base; something owed exits 1", p)
+        expect("sim/clip.py renamed to sim/clipping.py but still named in docs/clipping.md:4" in out, "finish: a renamed file still named", p)
+        expect("net/clip2.py: new code file without a header" in out and "net/README.md: the folder of new code" in out,
+               "finish: an untracked file without a header, in a folder without a description", p)
+        expect("docs/note.md:4 D1 without D3" in out, "finish: a live doc citing what the change supersedes", p)
+        expect("no entry for today" in out, "finish: code changed, no WORKLOG entry", p)
+        expect("update wrote" in out and (root / "net/README.md").exists(), "finish: runs update", p)
+        expect("new net/clip2.py:1 clip_gradients is close to" in out and "sim/clipping.py:4 clip_grad_norm" in out,
+               "finish: shows the nearest existing code to a new function", p)
+        expect("Three questions" in out, "finish: asks what a diff cannot answer", p)
+        (root / "net/clip2.py").write_text('"""Value clipping for the net."""\n', encoding="utf-8")
+        (root / "net/README.md").write_text((root / "net/README.md").read_text(encoding="utf-8").replace(
+            "TODO(docmap): one paragraph on what this folder is for and when to look here.", "The network."), encoding="utf-8")
+        (root / "docs/clipping.md").write_text("# Clipping\nStatus: current (verified 2999-01-01)\n\nSee `sim/clipping.py`.\n", encoding="utf-8")
+        (root / "docs/note.md").write_text("# Note\nStatus: current (verified 2999-01-01)\n\nWe use the stdlib (D1; D3 allows numpy).\n",
+                                           encoding="utf-8")
+        docmap(root, "worklog", "rename", "-", "--no-rotate", input="done")
+        p = docmap(root, "finish")
+        expect(p.returncode == 0 and "Still owed: nothing" in p.stdout, "finish: nothing owed once each item is done", p)
+
+
+@case("git", "7.0")
+def finish_staged_judges_the_index_alone():
+    """finish --staged: what is fixed but not staged is still owed; deleted files and workflow cards count"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {
+            "demo/old.py": '"""An old helper."""\n',
+            "docs/workflows/run.md": "# Run\nStatus: current (verified 2999-01-01)\n\nRead `demo/core.py`.\n",
+            "docs/how.md": "# How\nStatus: current (verified 2999-01-01)\n\nUse `demo/old.py`.\n",
+        })
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-q", "-m", "generated")
+        (root / "demo/core.py").write_text('"""Pure arithmetic core."""\n\n\ndef add(a: int, b: int) -> int:\n    return b + a\n', encoding="utf-8")
+        sh(root, "git", "rm", "-q", "demo/old.py")
+        (root / "demo/new.py").write_text("x = 1\n", encoding="utf-8")
+        sh(root, "git", "add", "demo/core.py", "demo/new.py")
+        (root / "demo/new.py").write_text('"""Fixed, not staged."""\nx = 1\n', encoding="utf-8")
+        status = sh(root, "git", "status", "--porcelain").stdout
+        p = docmap(root, "finish", "--staged")
+        out = p.stdout
+        expect(p.returncode == 1 and "the index (staged)" in out and "demo/new.py: new code file without a header" in out,
+               "finish --staged: an unstaged fix does not clear what the index owes", p)
+        expect("demo/old.py deleted but still named in docs/how.md:4" in out, "finish: a deleted file still named", p)
+        expect("docs/workflows/run.md: names changed demo/core.py" in out, "finish: a workflow card that names changed code", p)
+        expect(sh(root, "git", "status", "--porcelain").stdout == status and len(sh(root, "git", "worktree", "list").stdout.splitlines()) == 1,
+               "finish --staged: writes nothing in the repository", p)
+
+
+@case("core", "7.0")
+def a_big_agents_file_is_for_the_owner():
+    """AGENTS.md over agents_max_bytes: a warning for the owner, never an error"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"AGENTS.md": "# Demo\n\n" + "A long rule that every prompt carries. " * 250, "docmap.toml": "fix_as_errors = true\n"})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 0 and "agents_max_bytes" in p.stdout.split("-- review")[0] and "for the owner" in p.stdout,
+               "a big AGENTS.md is the owner's call and never fails CI", p)
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 
