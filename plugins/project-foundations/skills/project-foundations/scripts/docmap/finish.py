@@ -344,16 +344,21 @@ def worklog_owed(diff: list[Change]) -> list[str]:
     return [f"{log}: code changed and there is no entry for today: `python {self_cmd()} worklog \"TITLE\" BODY_FILE|-`"]
 
 
-def check_owed(diff: list[Change], said: list[str]) -> list[str]:
+def authored(base: str, c: Change) -> bool:
+    """False for a file whose only change is inside generated blocks: its old warnings are not this change's."""
+    return not (c.status == "M" and c.path.endswith(".md") and strip_block(text_at(base, c.old)) == strip_block(text_now(c.path)))
+
+
+def check_owed(base: str, diff: list[Change], said: list[str]) -> list[str]:
     """Every `check` error or fix-group warning about a file in the diff (a stale generated file always counts, and so
     does a link this change broke); what the lines above already say is left out."""
     r = subprocess.run([sys.executable, str(LAUNCHER), "check", "--all"], capture_output=True, text=True, cwd=ctx.ROOT)
     lines = r.stdout.splitlines()
     if not any(ln.startswith("docmap check:") for ln in lines):
         sys.exit(f"finish: `check` did not run to its end:\n{(r.stdout + r.stderr)[-2000:]}")
-    paths = sorted({p for c in diff for p in (c.path, c.old) if p})
+    paths = sorted({p for c in diff if authored(base, c) for p in (c.path, c.old) if p})
     gone = {Path(c.old).name for c in diff if c.status in "DR" and c.old}
-    named = re.compile(r"(?<![\w./-])(?:" + "|".join(map(re.escape, paths)) + r")(?![\w/-])")
+    named = re.compile(r"(?<![\w./-])(?:" + "|".join(map(re.escape, paths)) + r")(?![\w/-])" if paths else r"(?!)")
     out, group = [], ""
     for ln in lines:
         if ln.startswith("-- "):
@@ -488,7 +493,7 @@ def cmd_finish(args):
     new = new_entries(base, diff)
     owed = (header_owed(diff, files) + gone_owed(base, diff, files) + named_by_pages(diff, files) + entry_owed(new)
             + replaced_owed(new, files) + status_owed(base, diff, files) + worklog_owed(diff))
-    owed += check_owed(diff, owed)
+    owed += check_owed(base, diff, owed)
     print("Still owed:" if owed else "Still owed: nothing")
     for line in owed:
         print(f"  - {line}")

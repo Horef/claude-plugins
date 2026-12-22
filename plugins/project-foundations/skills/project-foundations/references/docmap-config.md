@@ -60,7 +60,7 @@ belief_stock_phrases = ["more data", "new evidence", "further work", "tbd", "n/a
 names = "docs/NAMES.md"               # first table headed `Name` with a `From` column: Name | What it is | From | Recorded in
 siblings = []                         # e.g. [{name = "engine", purpose = "the simulator"}]: `find` searches it too; its checkout is
                                       # `- sibling_engine: /path` in AGENTS.local.md, never in a tracked file
-nearest_min = 0.5                     # `finish` shows existing code at least this similar (cosine of purpose words, 0-1) to anything new
+nearest_min = 0.45                    # `finish` shows existing code at least this similar (cosine of purpose words, 0-1) to anything new
 agents_max_bytes = 8192               # warn (owner) when AGENTS.md is bigger: it is in every prompt
 
 [tool.docmap.facts]                   # generated docs/FACTS.md: one row per key value, read from its source

@@ -107,10 +107,10 @@ DEFAULTS = {
                              "current runs"],   # a `Holds for`, `Would change it` or extent made of only these says nothing
     "names": "docs/NAMES.md",           # table: Name | What it is | From | Recorded in (silent when absent)
     "siblings": [],                     # [{name, purpose}] repositories `find` also searches; path: `sibling_<name>` in AGENTS.local.md
-    "nearest_min": 0.5,                 # `finish` shows existing code this similar to a new module, class or function (cosine, 0-1).
+    "nearest_min": 0.45,                # `finish` shows existing code this similar to a new module, class or function (cosine, 0-1).
                                         # Chosen on a 410-file research repo: the nearest other-file neighbour of a function or class
-                                        # has median 0.40 and 75th percentile 0.52; sampled pairs from 0.5 up mostly share a purpose,
-                                        # those below mostly only a topic's words
+                                        # has median 0.40 and 75th percentile 0.52. In a small hand sample, pairs above 0.45 mostly
+                                        # shared a purpose; at 0.5 a real neighbour of a new gradient clip (0.47) was missed
     "agents_max_bytes": 8192,           # warn (for the owner) when AGENTS.md is bigger: it is in every prompt
 }
 STATUS_LINE = re.compile(r"^(?:>\s*|<!--\s*)?\**Status\**:?\**:?\s*(current|proposal|superseded|historical)\b(.*?)\s*(?:-->)?\s*$", re.I)
