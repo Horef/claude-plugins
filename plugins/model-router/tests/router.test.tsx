@@ -3290,12 +3290,14 @@ test('notes: the seed has the facts, a note is found by id, alias or normalised 
   expect(findNote(notes, 'gemini-3.8-flash')!.fits[0]!.tier).toBe('light')
   expect(findNote(notes, 'GEMINI-3-8-FLASH')?.id).toBe('gemini-3.8-flash')
   // The Claude models by alias, by full id and by Kiro's or Copilot's spelling.
-  for (const id of ['sonnet', 'claude-sonnet-5-5', 'claude-sonnet-5.5', 'Claude-Sonnet-5.5']) expect(findNote(notes, id)?.id).toBe('claude-sonnet-5-5')
+  for (const id of ['claude-sonnet-5-5', 'claude-sonnet-5.5', 'Claude-Sonnet-5.5']) expect(findNote(notes, id)?.id).toBe('claude-sonnet-5-5')
+  for (const id of ['sonnet', 'claude-sonnet-5-6', 'claude-sonnet-5.6', 'Claude-Sonnet-5.6']) expect(findNote(notes, id)?.id).toBe('claude-sonnet-5-6')
+  expect(findNote(notes, 'opus')).toMatchObject({ id: 'claude-opus-5-6', fits: [{ tier: 'deep', effort: 'high' }] })
   expect(findNote(notes, 'haiku')?.fits[0]!.tier).toBe('light')
   expect(findNote(notes, 'fable')?.id).toBe('claude-fable-5-2')
   expect(findNote(notes, 'constructor')).toBeUndefined()
   expect(findNote(notes, 'gemini-9')).toBeUndefined()
-  expect(SEED_NOTES.every(n => n.by === 'seed' && n.checked === '2026-11-19')).toBe(true)
+  expect(SEED_NOTES.every(n => n.by === 'seed' && n.checked === (n.released === '2026-12-21' ? '2026-12-22' : '2026-11-19'))).toBe(true)
 
   // The file wins for the same id.
   const file = parseNotesFile(JSON.stringify({ models: { 'gemini-4-neon': { name: 'Mine', summary: 'mine', by: 'person', checked: '2026-11-20' }, junk: 5 } }))
@@ -4023,13 +4025,13 @@ test('Try suggestions for Claude: the tier\'s own rung, when the kind runs on a 
   const base = { set, notes: mergeNotes(undefined), helpersOn: false, dismissed: [] as string[], kinds: ['write-code'] }
   const h = (n: number) => Array.from({ length: n }, (_, i) => run(i + 1, { tier: 'standard', kind: 'write-code', verdict: 'ok' }))
   const [t] = trySuggestions({ ...base, history: h(2) })
-  expect(t).toMatchObject({ text: 'Try Claude Sonnet 5.5 medium for write-code (code)', provider: 'claude', model: 'sonnet', effort: 'medium', key: 'write-code|claude|sonnet|medium' })
+  expect(t).toMatchObject({ text: 'Try Claude Sonnet 5.6 medium for write-code (code)', provider: 'claude', model: 'sonnet', effort: 'medium', key: 'write-code|claude|sonnet|medium' })
   // Without a default of its own the kind already runs on the tier's rung: nothing to suggest.
   expect(trySuggestions({ ...base, set: mergeSettings({}), history: h(2) })).toEqual([])
   // Five runs on the default it has: the history owns it.
   expect(trySuggestions({ ...base, history: h(5) })).toEqual([])
   // The tier's model has no fit for the tier (a note that says deep only): nothing.
-  const deepOnly = mergeNotes({ 'claude-sonnet-5-5': { ...mergeNotes(undefined)['claude-sonnet-5-5']!, fits: [{ tier: 'deep', why: 'z' }] } })
+  const deepOnly = mergeNotes({ 'claude-sonnet-5-6': { ...mergeNotes(undefined)['claude-sonnet-5-6']!, fits: [{ tier: 'deep', why: 'z' }] } })
   expect(trySuggestions({ ...base, notes: deepOnly, history: h(2) })).toEqual([])
   // Runs mostly on helpers: a helper's business, not Claude's.
   expect(trySuggestions({ ...base, history: [hrun(1, { kind: 'write-code' }), hrun(2, { kind: 'write-code' }), run(3, { tier: 'standard', kind: 'write-code' })] })).toEqual([])
@@ -4062,8 +4064,8 @@ test('the pane suggests a Claude model for a kind, applies it as the kind\'s def
   const kinds = { 'write-code': { model: 'haiku', effort: 'low' }, research: { model: 'haiku', effort: 'low' } }
   const { store } = await boot($, on, [['settings', { kinds }], ['history', past], ['modelNews', { dismissedTries: ['old|claude|x|low'] }]])
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
-  expect(await pane.find(text(/^Try Claude Sonnet 5\.5 medium for write-code \(code\)$/))).toBeTruthy()
-  expect(await pane.find(text(/^Try Claude Sonnet 5\.5 medium for research \(research\)$/))).toBeTruthy()
+  expect(await pane.find(text(/^Try Claude Sonnet 5\.6 medium for write-code \(code\)$/))).toBeTruthy()
+  expect(await pane.find(text(/^Try Claude Sonnet 5\.6 medium for research \(research\)$/))).toBeTruthy()
   expect(await pane.find(text(/^History: 4 runs; advice below\.$/))).toBeTruthy()
   // Nothing has changed routing yet.
   expect((store.get('settings') as { kinds: unknown }).kinds).toEqual(kinds)
