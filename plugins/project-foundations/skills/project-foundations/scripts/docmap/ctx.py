@@ -106,7 +106,9 @@ DEFAULTS = {
     "plans_dir": "docs/plans",          # the plans' folder: its .md files and folder READMEs are plans, besides plan_globs
     "plan_globs": ["docs/plans/*.md", "docs/plans/*/README.md", "docs/research/*/README.md"],   # plan docs; here `*` stays inside one folder
     "plan_field_max": 200,              # characters of a plan header's State or Next, above which `check` warns (the detail belongs in the plan)
-    "start_max_tokens": 2500,           # `start` cuts its parts from the end to fit (--budget overrides)
+    "start_max_tokens": 3000,           # `start` shortens, then drops parts from the end, to fit (--budget overrides)
+    "start_cut_min": 60,                # characters below which `start` does not shorten a State, Next or question: about half
+                                        # a printed line, under which a cut sentence no longer says what it is about
     "start_purpose_max": 600,           # characters of the brief's Purpose that `start` prints
     # beliefs, names, `find` and `finish`; all silent in a project that does not use them
     "beliefs": "docs/BELIEFS.md",       # what the project currently thinks and on what evidence (silent when absent)
