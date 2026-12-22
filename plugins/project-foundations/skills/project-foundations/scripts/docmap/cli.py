@@ -42,6 +42,10 @@ Installed by the project-foundations skill (source: its scripts/docmap.py; see D
                                        do we already have this? Code ranked by purpose, workflows and commands, names,
                                        decisions and results, other docs (all the words, else the most; live first, then
                                        retired docs, kept records and the archive) and sibling repositories
+  python tools/docmap.py finish [--base REF] [--staged]
+                                       what this change still owes: runs `update`, lists what only the author can do, shows
+                                       existing code close to anything new, asks three questions; exit 1 when something is
+                                       owed. --staged judges the index alone
   python tools/docmap.py depends [WORDS]  live decisions with a **Depends on:** line (matching the words): what to re-check after a model, platform or library switch
   python tools/docmap.py stats         what an agent reads: token estimates of the files it reads whole
   python tools/docmap.py stats --accept   record today's session-start total; check then warns only on growth past it
@@ -112,6 +116,7 @@ from .check import cmd_check
 from .code_cmds import cmd_calls, cmd_deps, cmd_field, cmd_map, cmd_show, cmd_tests_for, cmd_uses, cmd_where
 from .ctx import self_cmd
 from .docs import cmd_depends, cmd_local, cmd_stats
+from .finish import cmd_finish
 from .git_ops import cmd_merge_driver, cmd_merge_fix, cmd_next, cmd_rotate, cmd_update, cmd_why, cmd_worklog, cmd_worktrees
 from .ids import cmd_ids
 from .lifecycle import cmd_docs
@@ -126,7 +131,8 @@ COMMANDS = {"export": cmd_export, "pack": cmd_pack, "field": cmd_field, "why": c
             "calls": cmd_calls, "deps": cmd_deps, "map": cmd_map,
             "get": cmd_get, "find": cmd_find, "depends": cmd_depends, "stats": cmd_stats, "worklog": cmd_worklog,
             "local": cmd_local, "docs": cmd_docs, "ids": cmd_ids, "worktrees": cmd_worktrees, "archive": cmd_archive,
-            "next": cmd_next, "merge-fix": cmd_merge_fix, "merge-driver": cmd_merge_driver}
+            "next": cmd_next, "merge-fix": cmd_merge_fix, "merge-driver": cmd_merge_driver,
+            "finish": cmd_finish}
 
 
 def main() -> None:

@@ -18,4 +18,5 @@ from .nearest import *
 from .names import *
 from .beliefs import *
 from .search import *
+from .finish import *
 from .cli import *
