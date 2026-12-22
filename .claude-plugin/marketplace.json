@@ -14,7 +14,7 @@
     {
       "name": "project-foundations",
       "source": "./plugins/project-foundations",
-      "description": "Set up, retrofit, upgrade or audit a repo so agents and humans can maintain and share it: AGENTS.md, status, decisions, generated map and checks",
+      "description": "Set up, retrofit, upgrade or audit a repo so agents and humans can maintain and share it: purpose and goals, status from plans, decisions, beliefs, generated map and checks",
       "category": "general"
     },
     {
