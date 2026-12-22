@@ -11,7 +11,9 @@ Gather, then ask the person to judge each item. Write everything to the review d
 1. **Drift from the aims.** Read `docs/BRIEF.md` (goal, non-goals, success criteria) and list the workstreams and results of the period. For each: does it serve the goal, does it touch a non-goal, did the success criteria move without a decision?
 2. **Results a later fix may have touched.** List fix commits since the last consolidation (`git log --oneline -i -E --grep='fix|bug|wrong|correct'`), and for each the files it changed. For each result in `docs/RESULTS.md` whose provenance commit is older than the fix, ask: did that result's code path go through the changed lines? Use `docmap.py why <file>` and `tests-for` to see what the change reached. List only the results where the answer is yes or unclear. Never mark a result invalid yourself: write "may be affected by <commit>: <why>" and let the person decide (rerun, annotate, or leave).
 3. **Directions on weak evidence.** Decisions whose evidence is one run, one seed, a smoke test or "looked better": list them with their D id and what would settle them.
-4. **Open threads.** Plans with no commits for a month, proposals never decided, hypotheses never tested.
+4. **Open threads.** Plans with no commits for a month, proposals never decided, hypotheses never tested, questions (`Ask`) nobody answered.
+5. **Beliefs.** Read each entry of `docs/BELIEFS.md` against its evidence: does the extent carry the wording? Merge, retire or lower the label; a script cannot do this part.
+6. **Undeclared copies.** For each area that grew, `docmap.py find <what it does>`: several modules for one purpose are one owed merge, declared or not.
 
 ## Part 2: flags and variants (O53)
 1. **Inventory.** For each entry point (CLI scripts, `python -m` modules, cluster job scripts), dump the options (`--help`) and the other knobs (config keys, environment variables the job scripts read). One table row per option: name, default, values seen in use, the D/RESULTS ids that mention it.

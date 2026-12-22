@@ -369,9 +369,31 @@ def field_targets(value: str, schemes) -> list[tuple[list[str], str]]:
     return out
 
 
+IGNORED_PAIR = re.compile(r"\s*(\S+)\s+by\s+(\S+)\s*")   # a `corrections_ignore` item: "R30 by R33"
+
+
 def corrections() -> tuple[dict[str, dict[str, str]], list[str]]:
-    """({corrected entry: {correcting entry: its words about it}}, problems) over every ledger in `indexes`. The one place
-    this is read (`get`, `find`, `pack`, the index rows and `check` all use it). Two forms: a field line in the later
+    """({corrected entry: {correcting entry: its words about it}}, problems) over every ledger in `indexes`, without the
+    pairs of `corrections_ignore`. The one place this is read (`get`, `find`, `pack`, the index rows and `check` all use it)."""
+    found, problems = stated_corrections()
+    for item in ctx.CFG["corrections_ignore"]:
+        if m := IGNORED_PAIR.fullmatch(str(item)):
+            found.get(m.group(1), {}).pop(m.group(2), None)
+    return {t: s for t, s in found.items() if s}, problems
+
+
+def unknown_ignores() -> list[str]:
+    """The `corrections_ignore` items that are no "<entry> by <entry>" pair that the ledgers state (a typo, or an entry
+    that no longer names the other)."""
+    if not ctx.CFG["corrections_ignore"]:
+        return []
+    found = stated_corrections()[0]
+    return [str(item) for item in ctx.CFG["corrections_ignore"]
+            if not ((m := IGNORED_PAIR.fullmatch(str(item))) and m.group(2) in found.get(m.group(1), {}))]
+
+
+def stated_corrections() -> tuple[dict[str, dict[str, str]], list[str]]:
+    """What the ledgers say, as `corrections` returns it, nothing left out. Two forms: a field line in the later
     entry (`- **Corrects:** R54 (what changed)`; Weakens, Supersedes), and wording that starts a title, subheading, list
     item or emphasised paragraph with "Correction(s) to|of|from ... RESULTS 50 and 54". An entry corrects only an earlier
     one (across ledgers: not one dated after it); a field that names anything else is reported in `problems`."""
@@ -540,6 +562,10 @@ def uncorrected_citations(files: list[str], found: dict) -> list[str]:
         return []
     schemes, out = ledger_schemes(), []
     for f in live_docs(files):
+        if f == ctx.CFG["beliefs"]:   # its own, stricter rule: the belief must name the correction (beliefs.py)
+            continue
+        if re.search(r"\d{4}-\d{2}-\d{2}", Path(f).name):   # a record of a day ("review_2026-12-22.md"): it is not rewritten
+            continue
         local = None
         for first, text in doc_blocks(f):
             refs = [r for r in cited(text, schemes) if r[3] is None]

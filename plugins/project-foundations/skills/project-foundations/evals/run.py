@@ -66,6 +66,17 @@ def install_docmap(dest: Path) -> None:
         shutil.copytree(pkg, dest / "docmap", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
 
 
+def rules_text() -> str:
+    """The rules a project gets: templates/agents.md (always loaded) and, when it exists, templates/maintenance.md (read on demand)."""
+    return "\n".join((SKILL_DIR / "templates" / n).read_text(encoding="utf-8") for n in ("agents.md", "maintenance.md")
+                     if (SKILL_DIR / "templates" / n).exists())
+
+
+def rules_section(name: str) -> str:
+    """Every `## <name>` section of those templates, one after the other: a rule may stand in either file."""
+    return "\n".join(part.split("\n", 1)[-1] for part in re.split(r"(?m)^## ", rules_text()) if part.startswith(name))
+
+
 def sh(cwd: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(list(args), cwd=cwd, capture_output=True, text=True)
 
@@ -2009,7 +2020,7 @@ def o40_workflow_cards_checked_by_docmap_start():
                "O40: workflow card warns when a referenced file changed significantly since the card's date", p)
         wf_tpl = SKILL_DIR / "templates/workflow-card.md"
         sh_tpl = SKILL_DIR / "templates/start-here.md"
-        ag_tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+        ag_tpl = rules_text()
         expect(wf_tpl.exists() and all(s in wf_tpl.read_text(encoding="utf-8") for s in ("Files to read", "Commands", "Expected outputs", "Rough cost", "Failure signs")),
                "O40: templates/workflow-card.md exists with all required sections")
         expect(sh_tpl.exists() and "What breaks" in sh_tpl.read_text(encoding="utf-8") and "How to tell" in sh_tpl.read_text(encoding="utf-8")
@@ -3176,13 +3187,12 @@ def o60_the_read_budget_is_a_tripwire_once_accepted():
 @case("core", "6.7.0")
 def o63_o64_general_designs_and_pipelines_in_the_template():
     """O63, O64: the owner asked that every project's AGENTS.md carry the general-designs default and the pipeline rule"""
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
-    conv = tpl.split("## Conventions", 1)[1].split("\n## ", 1)[0]
-    expect("**General designs that take their numbers from the data.**" in conv
-           and "General code takes its numbers from outside" not in conv,
-           "O64: Conventions has the general-designs rule in place of the old numbers-from-outside line")
-    expect("measured quantities" in conv and "only when the person asks" in conv and "task's own code" in conv,
-           "O64: data-derived numbers, task knowledge in the task's code, a fitted design only on request")
+    tpl = rules_text()
+    conv = rules_section("Conventions")
+    expect("**Simplest first, general at the second case.**" in conv and "General designs that take their numbers from the data" not in conv,
+           "O98 (owner, 2026-12-22): the simplest version first, general when the second real case arrives; it replaces O64's general by default")
+    expect("measured quantities" in conv and "Variant of:" in conv and "own code" in conv,
+           "O64, O98: numbers from measured quantities from the start, what is specific to a case in its own code, a second version declared")
     line = next((l for l in conv.splitlines() if "is a pipeline.**" in l), "")
     expect(all(k in line for k in ("one entry command", "previous stage's outputs", "health check", "friction log", "second time")),
            "O63: the pipeline rule names entry command, chained stages, per-stage health check, trigger and friction log")
@@ -3220,7 +3230,7 @@ print("env", os.environ.get("PF_EVAL_VAR"))
         env.pop("CI_BLOCK_IMPORTS"); env.pop("CI_UNSET_ENV")
         r = subprocess.run([sys.executable, str(f)], capture_output=True, text=True, env=env)
         expect("imported" in r.stdout and "env set" in r.stdout, "O62: without the variables, the snippet changes nothing", r)
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    tpl = rules_text()
     expect("Before pushing code, run the tests under CI's conditions" in tpl and "section 5" in tpl, "O62: the template's Git section has the pre-push line")
 
 
@@ -3319,7 +3329,7 @@ def changes_catalogue_covers_every_release():
                                  "**Changed in your files**", "**You could ask for**", "**Declined earlier**", "references/changes.md")),
            "upgrade.md: foundations record, ask points and the four-part report")
     st = (SKILL_DIR / "templates/status.md").read_text(encoding="utf-8")
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    tpl = rules_text()
     expect("## Waiting for the owner" in st and "carried forward" in st, "the STATUS template has Waiting for the owner, carried forward")
     expect("**Fail loudly; no silent fallbacks.**" in tpl and "belong to the project, not to whoever caused them" in tpl
            and "never re-date a doc or a Works row you did not verify" in tpl, "the AGENTS template has fail-loudly and warning ownership")
@@ -3329,12 +3339,12 @@ def changes_catalogue_covers_every_release():
 def o76_template_git_and_ci_rules_learned_the_hard_way():
     """O76: pull with --rebase=merges (plain --rebase flattens a local --no-ff merge); run check after the last STATUS/WORKLOG
     edit (a per-clone pre-commit hook); pytest.importorskip before any import that pulls the blocked package in"""
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    tpl = rules_text()
     skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     start = tpl.split("## Start of every session", 1)[1].split("\n## ", 1)[0]
     expect("git pull --rebase=merges" in start and "git pull --rebase=merges" in skill and "`git pull --rebase`" not in start + skill,
            "O76(1): the session start and SKILL.md's Defaults pull with --rebase=merges")
-    git = tpl.split("\n## Git", 1)[1]
+    git = rules_section("Git")
     expect("pre-commit" in git and "working tree" in git and "STATUS" in git, "O76(2): the Git section runs check after the last STATUS edit, hook optional")
     expect("importorskip` before any import" in git, "O76(3): the pre-push line puts importorskip before the imports")
     testing = (SKILL_DIR / "references/testing.md").read_text(encoding="utf-8").split("## 5.", 1)[1]
@@ -3346,8 +3356,8 @@ def o72_paired_components_agree_by_record():
     """O72: two components that must compute the same object drifted for days through a flag on one side and an exclusion list;
     the template carries the rule and testing.md section 6 the safeguards (contract record, justified exclusions, D entry
     for an option with an effect, paired agreement with a direction test, legacy key values)"""
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
-    conv = tpl.split("## Conventions", 1)[1].split("\n## ", 1)[0]
+    tpl = rules_text()
+    conv = rules_section("Conventions")
     expect("**Two sides of one computation agree by record.**" in conv and "section 6" in conv, "O72: the Conventions rule, pointing at testing.md")
     text = (SKILL_DIR / "references/testing.md").read_text(encoding="utf-8")
     sec = text.split("## 6.", 1)[1] if "## 6." in text else ""
@@ -3361,7 +3371,7 @@ def o72_paired_components_agree_by_record():
 def o78_resolved_reviews_and_dated_records_retire_at_once():
     """O78: resolved reviews, dated one-off records and done plans stayed in docs/ for weeks because archive ran only at
     milestones; the template retires them in the commit that finishes them, and the plan of a merged branch is archived at merge"""
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    tpl = rules_text()
     row = next((l for l in tpl.splitlines() if l.startswith("| resolve the last open finding of a review")), "")
     expect("historical (resolved" in row and "historical (record of" in row and "not at the next milestone" in row,
            "O78: a maintenance row retires a resolved review or a dated record in the same commit and archives it that session")
@@ -3396,7 +3406,7 @@ def o83_test_tiers_are_an_offer_when_the_suite_is_a_gate():
 def o90_tests_retire_with_their_subject_and_get_triaged():
     """O90 (owner, 2026-12-20): tests accumulate and many outlive the tool, diagnostic or experiment they guarded; retiring a
     subject retires its tests, and the consolidation checkpoint triages the backlog into contract/regression/scaffolding/duplicate"""
-    tpl = (SKILL_DIR / "templates/agents.md").read_text(encoding="utf-8")
+    tpl = rules_text()
     row = next((l for l in tpl.splitlines() if l.startswith("| retire a tool, diagnostic")), "")
     expect("tests-for" in row and "regression test" in row and "Part 3" in row, "O90: a maintenance row takes the tests with their subject")
     cons = (SKILL_DIR / "references/consolidation.md").read_text(encoding="utf-8")
@@ -3748,8 +3758,704 @@ def o108_citations_of_results_that_do_not_exist():
         expect("R141" not in line and "RESULTS 140" in line, "O108: R<n> counts only when the log itself cites entries that way", p)
 
 
+def warning_with(out: str, phrase: str) -> str:
+    """The `check` warning line that holds `phrase`, or ""."""
+    return next((ln for ln in out.splitlines() if ln.startswith("warning:") and phrase in ln), "")
+
+
+BELIEF_FILES = {
+    "docs/RESULTS.md": "# Results\n\nThe log.\n\n## 1. Gradient is small (2026-11-02)\ntext\n\n"
+                       "## 2. A second start trains (2026-11-03)\n- **Bears on:** B1 (weakens), B2\n\n"
+                       "## 3. Correction to RESULTS 1: the norm was wrong (2026-11-04)\n- Bears on: none\n\n"
+                       "## 4. Other (2026-11-05)\nBears on: B9\n",
+    "docs/BELIEFS.md": "# Beliefs\nStatus: current (verified 2999-01-01)\n\n## B1. Gradients are too small to train\n"
+                       "- **Label:** established\n- **Holds for:** the two-compartment cell\n"
+                       "- **For:** R1 (8 runs, one start)\n- **Against:** none\n"
+                       "- **Would change it:** more data\n- **Checked:** 2026-01-01\n\n"
+                       "## B2. The plateau matters\nlabel: plausible\nHOLDS FOR: the basal tree\n"
+                       "For: R7, demo/gone.py (every commit), demo/core.py (every commit)\n"
+                       "Would change it: a lesion run without it\nChecked: 2999-01-01\n",
+}
+
+
+@case("lifecycle", "7.0")
+def beliefs_are_checked_for_structure_and_shown_with_their_evidence():
+    """beliefs: check reports dangling, unweighed, corrected and hollow entries; get shows the evidence; results add wants Bears on"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, BELIEF_FILES)
+        docmap(root, "update")
+        p = docmap(root, "check", "--all")
+        out = p.stdout
+        gone = warning_with(out, "that do not exist (name a ledger id")
+        expect("B2 For: R7" in gone and "demo/gone.py" in gone and "demo/core.py" not in gone, "beliefs: a dangling reference is named", p)
+        expect("B2 For: R7" in warning_with(out, "without their extent"), "beliefs: evidence without its extent is named", p)
+        expect("B1 R1 corrected by R3" in warning_with(out, "citing evidence that a later entry corrects"),
+               "beliefs: corrected evidence the belief does not name", p)
+        line = warning_with(out, "are not in its For/Against")
+        expect("B1 R2" in line and "B2 R2" in line, "beliefs: an entry that bears on a belief and is not weighed", p)
+        expect("B1" in warning_with(out, "no uncorrected For evidence"), "beliefs: established with no uncorrected support", p)
+        expect("B1 Would change it" in warning_with(out, "missing or stock value"), "beliefs: a stock phrase says nothing", p)
+        expect("B1 (" in warning_with(out, "not checked for more than"), "beliefs: an overdue check", p)
+        expect("B9" in warning_with(out, "naming a belief that does not exist"), "beliefs: Bears on an unknown belief", p)
+        expect("RESULTS.md" in warning_with(out, "neither a belief nor"), "beliefs: `none` needs a reason", p)
+        expect(not warning_with(out, "without naming the correction in the same") and p.returncode == 0,
+               "beliefs: the beliefs file is held to its own rule, and nothing fails CI", p)
+        (root / "docmap.toml").write_text("beliefs_max = 1\n", encoding="utf-8")
+        p = docmap(root, "check")
+        expect("2 live beliefs, over beliefs_max = 1" in p.stdout.split("-- review")[0], "beliefs: too many is for the owner", p)
+        p = docmap(root, "get", "B1")
+        expect("## B1. Gradients" in p.stdout and "R1 (8 runs, one start): Gradient is small [corrected by R3]" in p.stdout
+               and "not yet weighed: R2: A second start trains" in p.stdout, "get B1 shows each piece of evidence with its mark", p)
+        before = (root / "docs/RESULTS.md").read_text(encoding="utf-8")
+        draft = root / "draft.md"
+        draft.write_text("## Five (2026-12-18)\ntext\n", encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode != 0 and p.stderr.startswith("REFUSED, nothing written:") and "Bears on" in p.stderr
+               and (root / "docs/RESULTS.md").read_text(encoding="utf-8") == before, "results add refuses a draft without Bears on", p)
+        draft.write_text("## Five (2026-12-18)\n- **Bears on:** none (a timing run)\n", encoding="utf-8")
+        p = docmap(root, "results", "add", str(draft))
+        expect(p.returncode == 0, "results add takes a draft that says what it bears on", p)
+        (root / "docs/BELIEFS.md").unlink()
+        p = docmap(root, "check", "--all")
+        expect("belief" not in p.stdout.lower() and "Bears on" not in p.stdout, "no beliefs file: nothing about beliefs", p)
+
+
+@case("lifecycle", "7.0")
+def names_have_one_meaning_and_a_known_origin():
+    """names: duplicates, unknown parents, cycles and missing records are reported; get shows ancestors and children"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        table = ("# Names\nStatus: current (verified 2999-01-01)\n\n| Name | What it is | From | Recorded in |\n|---|---|---|---|\n"
+                 '| base twin | the first twin | "the paper cell" | D1 |\n| floor twin | a twin with a floor | base twin | D2, demo/core.py |\n'
+                 "| floor twin 2 | its successor | floor twin | |\n")
+        fixture(root, {"docs/NAMES.md": table})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("NAMES.md" not in p.stdout, "names: a sound table is silent", p)
+        p = docmap(root, "get", "floor twin")
+        expect('floor twin <- base twin <- "the paper cell"' in p.stdout and "children: floor twin 2" in p.stdout,
+               "get NAME prints the chain of ancestors and the children", p)
+        p = docmap(root, "find", "floor", "twin")
+        expect("docs/NAMES.md:7 floor twin" in p.stdout.split("floor twin 2")[0], "find puts the matching name first", p)
+        (root / "docs/NAMES.md").write_text(table + "| Base Twin | again | ghost | docs/nope.md, D9 |\n| a | x | b | |\n| b | y | a | |\n",
+                                            encoding="utf-8")
+        p = docmap(root, "check", "--all")
+        expect("Base Twin" in warning_with(p.stdout, "used twice"), "names: one name, one thing, whatever its case", p)
+        expect("from ghost" in warning_with(p.stdout, "no row names"), "names: an unknown parent", p)
+        expect("a <- b <- a" in warning_with(p.stdout, "cycle(s) in From"), "names: a cycle", p)
+        line = warning_with(p.stdout, "`Recorded in`")
+        expect("docs/nope.md" in line and "D9" in line, "names: a record that does not exist", p)
+
+
+FIND_FILES = {
+    "AGENTS.md": "# Demo\n\n## Commands\n- Replay the recorded plateau: `python -m sim.replay`\n",
+    "sim/__init__.py": '"""Simulation."""\n',
+    "sim/README.md": "# sim/\n\nSimulation.\n",
+    "sim/replay.py": '"""Replay recordings."""\n\n\ndef replay_plateau(trace):\n    """Play a recorded plateau potential back on the cell."""\n'
+                     '    return trace\n\n\ndef plateau(x):\n    """A step."""\n    return x\n',
+    "web/view.js": "// Draw the voltage trace of a cell.\nexport function drawTrace(el) {}\n",
+    "tools/docmap/ctx.py": '"""Installed docmap: plateau replay words that are not the project\'s code."""\n',
+    "docs/workflows/replay.md": "# Replaying a plateau\nStatus: current (verified 2999-01-01)\n\nRun the replay.\n",
+    "docs/note.md": "# Note\nStatus: current (verified 2999-01-01)\n\n## Cells\nThe plateau needs calcium.\n",
+}
+
+
+@case("core", "7.0")
+def find_looks_for_code_first_and_in_sibling_repositories():
+    """find: code ranked by purpose with exact names first, then workflows and docs; partial matches said; siblings read-only"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, other = Path(tmp) / "main", Path(tmp) / "other"
+        (other / "lib").mkdir(parents=True)
+        (other / "lib/shd.py").write_text('"""Convert spike recordings into event files."""\n', encoding="utf-8")
+        sh(other, "git", "init", "-q")
+        root.mkdir()
+        fixture(root, FIND_FILES)
+        p = docmap(root, "find", "plateau")
+        out = p.stdout
+        expect(out.index("sim/replay.py:9 plateau") < out.index("sim/replay.py:4 replay_plateau"), "find: the exact name first", p)
+        expect(out.index("-- Code") < out.index("-- Workflows") < out.index("docs/note.md:4"), "find: code, then workflows, then docs", p)
+        expect("Replaying a plateau" in out and "python -m sim.replay" in out, "find: workflow cards and commands", p)
+        expect("tools/docmap/ctx.py" not in out, "find: the installed docmap is not offered for reuse", p)
+        p = docmap(root, "find", "voltage", "trace")
+        expect("web/view.js:1 view" in p.stdout or "web/view.js:2 drawTrace" in p.stdout, "find: other languages by header and exported names", p)
+        p = docmap(root, "find", "calcium", "zebra")
+        expect("no doc entry has all of: calcium, zebra; showing the closest" in p.stdout and "docs/note.md:4" in p.stdout,
+               "find: without a doc holding every word, the closest, said so", p)
+        p1, p2 = docmap(root, "find", "plateau", "--code"), docmap(root, "find", "plateau", "--docs")
+        expect("docs/note.md" not in p1.stdout and "sim/replay.py:4" not in p2.stdout and "docs/note.md" in p2.stdout,
+               "find --code and --docs each show their part", p1)
+        (root / "docmap.toml").write_text('siblings = [{name = "other", purpose = "data tools"}]\n', encoding="utf-8")
+        p = docmap(root, "find", "spike", "recordings")
+        expect("sibling other (data tools): no path in AGENTS.local.md" in p.stdout, "find: a sibling without a path says so", p)
+        (root / "AGENTS.local.md").write_text(f"# Local\n\n- sibling_other: `{other}`\n", encoding="utf-8")
+        p = docmap(root, "find", "spike", "recordings")
+        expect("other:lib/shd.py:1 shd — Convert spike recordings" in p.stdout, "find: a sibling's code, prefixed with its name", p)
+        expect(sh(other, "git", "status", "--porcelain").stdout == "?? lib/\n", "find: the sibling is only read")
+
+
+@case("git", "7.0")
+def finish_lists_what_the_change_still_owes():
+    """finish: renamed and new files, citations of a superseded decision, the worklog, nearest code; exit 1 until paid"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {
+            "sim/README.md": "# sim/\n\nSimulation.\n",
+            "sim/clip.py": '"""Gradient clipping."""\n\n\ndef clip_grad_norm(grads, limit):\n'
+                           '    """Scale gradients so their norm is at most the limit."""\n    return grads\n',
+            "docs/clipping.md": "# Clipping\nStatus: current (verified 2999-01-01)\n\nSee `sim/clip.py`.\n",
+            "docs/note.md": "# Note\nStatus: current (verified 2999-01-01)\n\nWe use the stdlib (D1).\n",
+        })
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-q", "-m", "generated")
+        p = docmap(root, "finish")
+        expect(p.returncode == 0 and p.stdout.startswith("finish: nothing changed since") and "Three questions" not in p.stdout,
+               "finish: a clean tree with nothing new says so in one line", p)
+        sh(root, "git", "checkout", "-q", "-b", "feature")
+        sh(root, "git", "mv", "sim/clip.py", "sim/clipping.py")
+        sh(root, "git", "commit", "-q", "-m", "rename")
+        (root / "net").mkdir()
+        (root / "net/clip2.py").write_text('def clip_gradients(grads, limit):\n    """Scale gradients so that their norm is at most the limit."""\n'
+                                           "    return grads\n", encoding="utf-8")
+        log = root / "docs/DECISIONS.md"
+        log.write_text(log.read_text(encoding="utf-8") + "\n## D3. Allow numpy (2026-10-30; status: accepted)\n- **Supersedes:** D1\n",
+                       encoding="utf-8")
+        p = docmap(root, "finish")
+        out = p.stdout
+        expect(p.returncode == 1 and "merge base with main" in out.splitlines()[0], "finish: states its base; something owed exits 1", p)
+        expect("sim/clip.py renamed to sim/clipping.py but still named in docs/clipping.md:4" in out, "finish: a renamed file still named", p)
+        expect("net/clip2.py: new code file without a header" in out and "net/README.md: the folder of new code" in out,
+               "finish: an untracked file without a header, in a folder without a description", p)
+        expect("docs/note.md:4 D1 without D3" in out, "finish: a live doc citing what the change supersedes", p)
+        expect("no entry for today" in out, "finish: code changed, no WORKLOG entry", p)
+        expect("update wrote" in out and (root / "net/README.md").exists(), "finish: runs update", p)
+        expect("new net/clip2.py:1 clip_gradients is close to" in out and "sim/clipping.py:4 clip_grad_norm" in out,
+               "finish: shows the nearest existing code to a new function", p)
+        expect("Three questions" in out, "finish: asks what a diff cannot answer", p)
+        (root / "net/clip2.py").write_text('"""Value clipping for the net."""\n', encoding="utf-8")
+        (root / "net/README.md").write_text((root / "net/README.md").read_text(encoding="utf-8").replace(
+            "TODO(docmap): one paragraph on what this folder is for and when to look here.", "The network."), encoding="utf-8")
+        (root / "docs/clipping.md").write_text("# Clipping\nStatus: current (verified 2999-01-01)\n\nSee `sim/clipping.py`.\n", encoding="utf-8")
+        (root / "docs/note.md").write_text("# Note\nStatus: current (verified 2999-01-01)\n\nWe use the stdlib (D1; D3 allows numpy).\n",
+                                           encoding="utf-8")
+        docmap(root, "worklog", "rename", "-", "--no-rotate", input="done")
+        p = docmap(root, "finish")
+        expect(p.returncode == 0 and "Still owed: nothing" in p.stdout, "finish: nothing owed once each item is done", p)
+
+
+@case("git", "7.0")
+def finish_staged_judges_the_index_alone():
+    """finish --staged: what is fixed but not staged is still owed; deleted files and workflow cards count"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {
+            "demo/old.py": '"""An old helper."""\n',
+            "docs/workflows/run.md": "# Run\nStatus: current (verified 2999-01-01)\n\nRead `demo/core.py`.\n",
+            "docs/how.md": "# How\nStatus: current (verified 2999-01-01)\n\nUse `demo/old.py`.\n",
+        })
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-q", "-m", "generated")
+        (root / "demo/core.py").write_text('"""Pure arithmetic core."""\n\n\ndef add(a: int, b: int) -> int:\n    return b + a\n', encoding="utf-8")
+        sh(root, "git", "rm", "-q", "demo/old.py")
+        (root / "demo/new.py").write_text("x = 1\n", encoding="utf-8")
+        sh(root, "git", "add", "demo/core.py", "demo/new.py")
+        (root / "demo/new.py").write_text('"""Fixed, not staged."""\nx = 1\n', encoding="utf-8")
+        status = sh(root, "git", "status", "--porcelain").stdout
+        p = docmap(root, "finish", "--staged")
+        out = p.stdout
+        expect(p.returncode == 1 and "the index (staged)" in out and "demo/new.py: new code file without a header" in out,
+               "finish --staged: an unstaged fix does not clear what the index owes", p)
+        expect("demo/old.py deleted but still named in docs/how.md:4" in out, "finish: a deleted file still named", p)
+        expect("docs/workflows/run.md: names changed demo/core.py" in out, "finish: a workflow card that names changed code", p)
+        expect(sh(root, "git", "status", "--porcelain").stdout == status and len(sh(root, "git", "worktree", "list").stdout.splitlines()) == 1,
+               "finish --staged: writes nothing in the repository", p)
+
+
+@case("core", "7.0")
+def a_big_agents_file_is_for_the_owner():
+    """AGENTS.md over agents_max_bytes: a warning for the owner, never an error"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"AGENTS.md": "# Demo\n\n" + "A long rule that every prompt carries. " * 250, "docmap.toml": "fix_as_errors = true\n"})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 0 and "agents_max_bytes" in p.stdout.split("-- review")[0] and "for the owner" in p.stdout,
+               "a big AGENTS.md is the owner's call and never fails CI", p)
+
+
+@case("git", "7.0")
+def nothing_owed_is_lost_when_two_branches_merge():
+    """The handoff test of the 7.0 design, on a service, not a research project: one branch corrects a decision, starts a job and
+    asks a question; the other adds a plan that cites the old decision, asks its own question and declares a variant. After the
+    merge every obligation is still listed, and the plan that finishes cannot take its question with it"""
+    plan = lambda title, goal, state, more="": (f"# {title}\nStatus: current (verified {today})\n- **Serves:** {goal}\n- **Question:** q\n"
+                                                f"- **State:** {state}\n- **Next:** n\n{more}")
+    mailer = '"""Send order mails, retrying when the mail server is down."""\n\n\ndef send_with_retry(message):\n    """Send one mail, retrying."""\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {
+            "docs/BRIEF.md": f"# Brief\nStatus: current (verified {today})\n\n## Purpose\n> No order lost. (Dana)\n\n## Goals\n- **G1. No order lost.**\n- **G2. Fast start.**\n",
+            "docs/STATUS.md": (f"# Status\nUpdated {today}.\n\n<!-- docmap:begin (generated by tools/docmap.py; do not edit) -->\n<!-- docmap:end -->\n\n"
+                               "## In flight\n| What | Started | Health check | Expected end |\n|---|---|---|---|\n"),
+            "docs/plans/move.md": plan("Move payments", "G1", "schema merged"), "demo/mailer.py": mailer})
+        git = lambda *a: sh(root, "git", "-c", "user.name=T", "-c", "user.email=t@example.com", *a)
+        git("init", "-qb", "main"), docmap(root, "update"), git("add", "-A"), git("commit", "-qm", "start")
+        write = lambda f, text: (root / f).write_text(text, encoding="utf-8")
+        read = lambda f: (root / f).read_text(encoding="utf-8")
+        git("checkout", "-qb", "one")
+        write("docs/plans/move.md", plan("Move payments", "G1", "backfill running", f"\nAsk PAY-Q1 (Dana, {today}): delete the old table?\n"))
+        write("docs/STATUS.md", read("docs/STATUS.md").rstrip() + f"\n| payments backfill | {today}, job 77 | `make status` | 2999-01-02 |\n")
+        write("docs/DECISIONS.md", read("docs/DECISIONS.md").rstrip() + f"\n\n## D3. Json too ({today}; status: accepted)\n- **Corrects:** D1 (json is needed)\n")
+        docmap(root, "update"), git("add", "-A"), git("commit", "-qm", "one")
+        git("checkout", "-q", "main"), git("checkout", "-qb", "two")
+        write("docs/plans/sign.md", plan("Sign up", "G2", "built as D1 says", f"\nAsk SIGN-Q1 (Dana, {today}): which country?\n"))
+        write("demo/sms.py", mailer.replace("mails", "texts").replace('down."""', 'down.\n\nVariant of: demo/mailer.py (SMS; until the provider is chosen)\n"""', 1))
+        p = docmap(root, "finish")
+        expect("demo/mailer.py" not in p.stdout.split("Did you know", 1)[-1] or "Did you know" not in p.stdout,
+               "finish: a variant that is declared is not suggested again", p)
+        git("add", "-A"), git("commit", "-qm", "two")
+        git("checkout", "-q", "main"), git("merge", "-q", "--no-edit", "one")
+        git("merge", "--no-edit", "two")
+        docmap(root, "merge-fix"), git("add", "-A"), git("commit", "-qm", "merge")
+        p, status = docmap(root, "start"), read("docs/STATUS.md")
+        expect("<<<<<<<" not in status and all(k in p.stdout for k in ("PAY-Q1", "SIGN-Q1", "job 77", "backfill running", "Sign up")),
+               "after the merge, both questions, the job and both plans are still there", p)
+        expect("Variant" in status and "demo/sms.py" in status, "and the declared variant is listed as owed")
+        p = docmap(root, "check")
+        expect("docs/plans/sign.md" in p.stdout and "D1 without D3" in p.stdout, "a plan resting on a decision the other branch corrected is named", p)
+        write("docs/plans/move.md", read("docs/plans/move.md").replace(f"current (verified {today})", f"historical (done {today})"))
+        p = docmap(root, "archive", "--apply")
+        expect((root / "docs/plans/move.md").exists() and "PAY-Q1" in p.stdout, "a finished plan cannot take its open question into the archive", p)
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
+
+
+# ---------------------------------------------------------------- 7.0: direction, plans, questions, variants, start
+BLOCK_BEGIN, BLOCK_END = "<!-- docmap:begin (generated by tools/docmap.py; do not edit) -->", "<!-- docmap:end -->"
+LIVE = "Status: current (verified " + today.isoformat() + ")\n"
+BLOCK_STATUS = f"# Status\nUpdated {today}.\n\n{BLOCK_BEGIN}\n{BLOCK_END}\n\n## Next actions\n1. Ship it.\n"
+BRIEF = ("# Brief\n" + LIVE + "\n## Purpose\nIn the owner's words (2026-12-01):\n\n> Bills that nobody has to check twice.\n\n"
+         "## Goals\n- **G1. Correct bills.** How we will know: no dispute in a month.\n"
+         "- **G2. Fast runs.** How we will know: under a minute.\n")
+
+
+def plan(title: str, serves: str, status: str = "current", extra: str = "", state: str = "half done", nxt: str = "the other half") -> str:
+    line = LIVE if status == "current" else f"Status: proposal ({today})\n"
+    return (f"# {title}\n{line}\n- **Serves:** {serves}\n- **Question:** does {title.lower()} work?\n- **State:** {state}\n"
+            f"- **Next:** {nxt}\n\n## Details\n{extra}\n")
+
+
+def status_block(root: Path) -> str:
+    return (root / "docs/STATUS.md").read_text().split(BLOCK_BEGIN)[1].split(BLOCK_END)[0]
+
+
+def warnings_of(p: subprocess.CompletedProcess, phrase: str) -> str:
+    return next((ln for ln in p.stdout.splitlines() if phrase in ln), "")
+
+
+@case("core", "7.0")
+def plan_headers_fill_the_status_block_in_goal_order():
+    """goals and plan headers"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docs/BRIEF.md": BRIEF, "docs/STATUS.md": BLOCK_STATUS,
+                       "docs/plans/speed.md": plan("Speed", "G2", state="a | b"),
+                       "docs/plans/zeta.md": plan("Zeta", "G1", status="proposal", extra="See [notes](zeta/notes.txt)."),
+                       "docs/plans/zeta/notes.txt": "n\n", "docs/plans/old.md": "# Old\n" + LIVE + "\nProse only.\n",
+                       "docs/plans/gone.md": "# Gone\nStatus: historical\n\n- **Serves:** G1\n"})
+        docmap(root, "update")
+        block = status_block(root)
+        expect("## Goals\n- G1. Correct bills\n- G2. Fast runs" in block, "block: goals in rank order")
+        expect(block.find("[Zeta](plans/zeta.md) (proposal)") < block.find("[Speed](plans/speed.md)") and "Zeta" in block,
+               "block: work ordered by goal rank, a proposal marked")
+        expect("a \\| b" in block and "Old" not in block and "Gone" not in block, "block: pipes escaped, no old-style or retired plan")
+        expect("| Who |" not in block and "## Questions" not in block and "## Variants" not in block, "block: empty parts are left out")
+        p = docmap(root, "check")
+        expect(p.returncode == 0 and "plans/old.md" in warnings_of(p, "have no header"), "check: green, the old-style plan is named", p)
+        expect("no live plan serves" not in p.stdout, "check: every goal is served", p)
+        (root / "docs/plans/speed.md").write_text(plan("Speed", "G7", state="x" * 201, nxt=""), encoding="utf-8")
+        p = docmap(root, "check")
+        expect(p.returncode == 1 and "STATUS.md: generated content is stale" in p.stdout, "check: a changed header makes the block stale", p)
+        expect("speed.md (G7)" in warnings_of(p, "unknown goal") and "G2 Fast runs" in warnings_of(p, "no live plan serves"),
+               "check: unknown goal and unserved goal", p)
+        line = warnings_of(p, "over plan_field_max")
+        expect("State 201 characters" in line and "Next missing" in line, "check: State and Next missing or too long", p)
+        (root / "docs/plans/speed.md").write_text(plan("Speed", "G2").replace("- **Serves:** G2\n", "- **Who:** Dana\n"), encoding="utf-8")
+        docmap(root, "update")
+        first = (root / "docs/STATUS.md").read_text()
+        p = docmap(root, "update")
+        expect("0 file(s) updated" in p.stdout and (root / "docs/STATUS.md").read_text() == first, "update is idempotent", p)
+        p = docmap(root, "check")
+        expect("speed.md" in warnings_of(p, "without a Serves line") and "| Who |" in status_block(root), "check: no Serves; Who column", p)
+        (root / "docs/STATUS.md").write_text("# Status\nUpdated 2026-10-30.\n", encoding="utf-8")
+        docmap(root, "update")
+        expect((root / "docs/STATUS.md").read_text() == "# Status\nUpdated 2026-10-30.\n", "no markers: STATUS is left alone")
+
+
+@case("core", "7.0")
+def a_project_without_goals_or_plans_sees_nothing_new():
+    """upgrade: old content stays green"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"pyproject.toml": FILES["pyproject.toml"] + "\n[tool.docmap]\nfix_as_errors = true\n"})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 0 and not any(x in p.stdout for x in ("goal", "plan", "Ask", "question", "Variant")),
+               "no brief, plans or variants: nothing is said", p)
+        (root / "docs/plans").mkdir()
+        (root / "docs/plans/a.md").write_text("# A\n" + LIVE + "\nNext: write it.\nAsk Q3 of the finance team: numbers.\n", encoding="utf-8")
+        (root / "demo/old.py").write_text('"""Old copy.\n\nVariant of: the legacy loader\n"""\n', encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 0 and "over plan_field_max" in p.stdout and "Variant of line" in p.stdout,
+               "text that was there before the upgrade only warns, even under fix_as_errors", p)
+
+
+@case("core", "7.0")
+def questions_are_closed_only_by_an_accepted_decision():
+    """questions with ids"""
+    decisions = "# Decision log\nDecisions.\n\n"
+    entry = lambda n, status, body="": f"## D{n}. Choice {n} (2026-12-02; status: {status})\n- **Decision:** yes.\n{body}\n"
+    asks = ("- Ask BILL-Q1 (Dana, 2026-12-01): which rounding? See [the file](../x.txt).\n"
+            "- **Ask BILL-Q2** (Sam (ops), 2026-12-02): which day\n  do we bill?\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docs/BRIEF.md": BRIEF, "docs/STATUS.md": BLOCK_STATUS, "docs/x.txt": "x\n",
+                       "docs/plans/bill.md": plan("Billing", "G1, G2", extra=asks), "docs/DECISIONS.md": decisions + entry(1, "accepted")})
+        docmap(root, "update")
+        block = status_block(root)
+        expect("**BILL-Q1** (Dana, since 2026-12-01): which rounding? See [the file](x.txt)." in block,
+               "block: an open question, its link re-aimed", None)
+        expect("**BILL-Q2** (Sam (ops), since 2026-12-02): which day do we bill?" in block, "a wrapped question is read whole")
+        log = root / "docs/DECISIONS.md"
+        log.write_text(decisions + entry(1, "accepted") + entry(2, "provisional - confirm with owner", "- **Answers:** BILL-Q1"), encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 0 and "D2 answers it provisionally: Dana must confirm" in p.stdout, "a provisional answer does not close", p)
+        expect("D2 answers it provisionally" in status_block(root), "and the block says so")
+        log.write_text(decisions + entry(3, "accepted", "Answers: BILL-Q1, BILL-Q2"), encoding="utf-8")
+        docmap(root, "update")
+        expect("## Questions" not in status_block(root), "an accepted decision closes both")
+        log.write_text(decisions + entry(3, "superseded by D4", "Answers: BILL-Q1, BILL-Q2") + entry(4, "accepted", "Answers: BILL-Q2"), encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("D3 answered it, and D4, which supersedes it, does not" in p.stdout and "BILL-Q2" not in status_block(root)
+               and "open again" in status_block(root), "a superseding decision without Answers reopens the question", p)
+        (root / "docs/BRIEF.md").write_text(BRIEF + "\nAsk BILL-Q1 (Dana, 2026-12-01): again?\nAsk Q7 (Dana, 2026-12-01): no family?\n"
+                                            "Ask the owner first: not a question line.\n", encoding="utf-8")
+        log.write_text(decisions + entry(5, "accepted", "Answers: NOPE-Q9"), encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 1 and "BILL-Q1 is asked in two places" in p.stdout, "one id asked twice is an error", p)
+        expect("D5 answers NOPE-Q9" in warnings_of(p, "nobody asked"), "an answer to an unknown id warns", p)
+        line = warnings_of(p, "Ask line(s) without")
+        expect("1 Ask line(s)" in line and "docs/BRIEF.md:" in line, "an unreadable Ask line warns; prose does not", p)
+
+
+@case("lifecycle", "7.0")
+def a_doc_with_an_open_question_is_not_archived():
+    """archive keeps open questions"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        retired = "# Old\nStatus: historical\n\n"
+        fixture(root, {"docs/asks.md": retired + "Ask OLD-Q1 (Dana, 2026-12-01): still open?\n", "docs/done.md": retired + "text\n",
+                       "docs/dir/plan.md": "# P\n" + LIVE + "\nAsk DIR-Q1 (Dana, 2026-12-01): open?\n"})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("asks.md (OLD-Q1)" in warnings_of(p, "holding an open question") and "1 retired docs" in p.stdout,
+               "check names the retired doc that still asks", p)
+        p = docmap(root, "archive", "--apply")
+        expect("not moved: docs/asks.md" in p.stdout and (root / "docs/asks.md").exists() and not (root / "docs/done.md").exists(),
+               "archive moves the rest and says what to do about this one", p)
+        p = docmap(root, "archive", "--dir", "docs/dir")
+        expect(p.returncode != 0 and "DIR-Q1" in p.stderr, "--dir refuses a folder that asks", p)
+
+
+@case("core", "7.0")
+def a_second_variant_of_one_file_fails():
+    """declared variants"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        v = lambda of, more="": f'"""A copy.\n\nVariant of: {of} (adds a prior; until{more} the review ends)\n"""\n'
+        fixture(root, {"docs/STATUS.md": BLOCK_STATUS, "demo/v1.py": v("demo/core.py:add", "\n")})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 0 and "Variant of" not in p.stdout and "`demo/v1.py`: variant of `demo/core.py:add`: adds a prior "
+               "(until the review ends)" in status_block(root), "one variant is listed, nothing fails", p)
+        (root / "demo/v2.py").write_text(v("demo/v1.py"), encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 1 and "demo/core.py:add has 2 variants (demo/v1.py, demo/v2.py)" in p.stdout,
+               "a variant of a variant counts against the chain's root: a second one is an error", p)
+        (root / "demo/v3.sh").write_text("#!/bin/sh\n# A runner.\n# Variant of: demo/core.py:add (shell; until 2020-01-01)\n", encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 1 and "demo/core.py:add has 3 variants" in p.stdout, "two or more variants of one root, any depth: error", p)
+        expect("demo/v3.sh (until 2020-01-01)" in warnings_of(p, "past their until date"), "a past until date warns", p)
+        log = root / "docs/DECISIONS.md"
+        log.write_text(FILES["docs/DECISIONS.md"] + "\n## D3. Keep them (2026-12-02; status: accepted)\n- **Accepts variants of:** "
+                       "`demo/core.py:add`\n", encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect(p.returncode == 0 and "accepted by D3" in status_block(root), "an accepted decision lifts the error", p)
+        for name, of in (("v4", "demo/v5.py"), ("v5", "demo/v4.py"), ("v6", "demo/none.py"), ("v7", "demo/core.py:nope")):
+            (root / f"demo/{name}.py").write_text(v(of), encoding="utf-8")
+        (root / "demo/v8.py").write_text('"""A copy.\n\nVariant of: demo/__init__.py\n"""\n', encoding="utf-8")
+        docmap(root, "update")
+        line = warnings_of(docmap(root, "check", "--all"), "Variant of line")
+        expect(all(x in line for x in ("cycle", "demo/none.py does not exist", "demo/core.py defines no nope", "no difference, no until")),
+               "cycle, missing target, missing difference and until", None)
+
+
+@case("git", "7.0")
+def update_says_which_typed_lines_it_replaced_and_merge_fix_heals_the_block():
+    """hand edits and merges of the STATUS block"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docs/BRIEF.md": BRIEF, "docs/STATUS.md": BLOCK_STATUS, "docs/plans/a.md": plan("Alpha", "G1")})
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-qm", "block")
+        status = root / "docs/STATUS.md"
+        (root / "docs/plans/a.md").write_text(plan("Alpha", "G1", state="moved on"), encoding="utf-8")
+        p = docmap(root, "update")
+        expect("replaced" not in p.stdout, "a regeneration from changed sources says nothing", p)
+        status.write_text(status.read_text().replace(BLOCK_END, "Remember the invoices.\n" + BLOCK_END), encoding="utf-8")
+        p = docmap(root, "update")
+        expect("-Remember the invoices." in p.stdout and "moved on" in status.read_text() and "invoices" not in status.read_text(),
+               "update replaces a typed line and prints it", p)
+        sh(root, "git", "commit", "-qam", "state")
+        for branch, state in (("one", "from one"), ("two", "from two")):
+            sh(root, "git", "checkout", "-q", "-b", branch, "main")
+            (root / "docs/plans/a.md").write_text(plan("Alpha", "G1", state=state), encoding="utf-8")
+            docmap(root, "update")
+            sh(root, "git", "commit", "-qam", branch)
+        sh(root, "git", "merge", "-q", "one")
+        (root / "docs/plans/a.md").write_text(plan("Alpha", "G1", state="from both"), encoding="utf-8")
+        p = docmap(root, "merge-fix")
+        expect("staged: docs/STATUS.md" in p.stdout and "<<<<<<<" not in status.read_text() and "from both" in status.read_text(),
+               "merge-fix resolves a conflict inside the block", p)
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-qm", "merged")
+        for branch, word in (("three", "Sell it."), ("four", "Keep it.")):
+            sh(root, "git", "checkout", "-q", "-b", branch, "two")
+            status.write_text(status.read_text().replace("Ship it.", word), encoding="utf-8")
+            sh(root, "git", "commit", "-qam", branch)
+        sh(root, "git", "merge", "-q", "three")
+        p = docmap(root, "merge-fix")
+        expect("left untouched" in p.stdout and "docs/STATUS.md" in p.stdout.split("left untouched")[1] and "<<<<<<<" in status.read_text(),
+               "a conflict outside the block is left and listed", p)
+
+
+@case("git", "7.0")
+def start_prints_the_session_start_within_its_budget():
+    """start"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "repo"
+        root.mkdir()
+        local = ("# Machine\n\n## Standing permissions\n| What | Limit | Until | Given by |\n|---|---|---|---|\n"
+                 "| submit jobs | 10 a day | 2020-01-01 | Dana |\n| merge fixes | - | until withdrawn | Dana |\n| deploy | - | soon | Sam |\n")
+        flight = "\n## In flight\n| What | Health check |\n|---|---|\n| sweep 7 | `count sweep7` |\n\n## Blockers\n- Waiting for data.\n"
+        fixture(root, {"docs/BRIEF.md": BRIEF, "docs/STATUS.md": BLOCK_STATUS + flight, ".gitignore": "*.local.md\n",
+                       "docs/plans/a.md": plan("Alpha", "G1", extra="Ask A-Q1 (Dana, 2026-12-01): ready?")})
+        (root / "AGENTS.local.md").write_text(local, encoding="utf-8")
+        sh(root, "git", "worktree", "add", "-q", "-b", "side", "../side")
+        (root.parent / "side/docs/plans/a.md").write_text(plan("Alpha", "G1", state="on the side"), encoding="utf-8")
+        sh(root.parent / "side", "git", "commit", "-qam", "side")
+        p = docmap(root, "start")
+        order = ["Bills that nobody has to check twice", "G1. Correct bills", "| sweep 7 | `count sweep7` |", "- Waiting for data.", "submit jobs",
+                 "A-Q1 for Dana", "Alpha (docs/plans/a.md): half done", "1. Ship it.", "- side (worktree", "## Last work log",
+                 "D2. Pure core", "find WORDS"]
+        at = [p.stdout.find(x) for x in order]
+        expect(p.returncode == 0 and -1 not in at and at == sorted(at), "start: every part, in order", p)
+        expect("plans: docs/plans/a.md" in p.stdout, "start: the plan a branch touches", p)
+        expect("EXPIRED 2020-01-01: ask again (submit jobs" in p.stdout and "merge fixes" in p.stdout and "NO READABLE END" in p.stdout,
+               "start: permissions, expired and unreadable ones marked", p)
+        expect("Cut to fit" not in p.stdout and "Missing:" not in p.stdout, "start: nothing cut or missing here", p)
+        p = docmap(root, "start", "--budget", "290")
+        expect("Cut to fit --budget 290: " in p.stdout and "Bills that nobody" in p.stdout and "count sweep7" in p.stdout
+               and "Newest decisions" in p.stdout.split("Cut to fit")[1], "start: cut from the end, naming what was cut", p)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {})
+        p = docmap(root, "start")
+        expect(p.returncode == 0 and "no Purpose in docs/BRIEF.md: ask the owner" in p.stdout and "none recorded: ask before" in p.stdout
+               and "## Goals" not in p.stdout and "D2. Pure core" in p.stdout, "start: a project with none of it", p)
+
+
+@case("git", "7.0")
+def start_never_drops_what_is_urgent():
+    """start over budget: shortens work, then questions, then drops from the end; grants nothing that was not confirmed"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        local = ("# Machine\n\n## Standing permissions\n| What | Limit | Until | Given by |\n|---|---|---|---|\n"
+                 "| read files | - | until withdrawn | Dana (list not confirmed) |\n| push | - | to confirm | Dana |\n"
+                 "| test | - | until withdrawn | inferred from notes |\n| merge | - | until withdrawn | Dana, confirmed 2026-12-01 |\n")
+        flight = ("\n## In flight\n| What | Health check |\n|---|---|\n| sweep 7 | `count sweep7` |\n\nScore them when all are done.\n\n"
+                  "## Blockers\n- Waiting for data.\n")
+        long = "a long sentence about where this stands " * 5
+        plans = {f"docs/plans/p{i}.md": plan(f"Plan {i}", "G1", state=long, nxt=long, extra=f"Ask P-Q{i} (Dana, 2026-12-01): {long}?")
+                 for i in range(1, 4)}
+        fixture(root, {"docs/BRIEF.md": BRIEF, "docs/STATUS.md": BLOCK_STATUS + flight, ".gitignore": "*.local.md\n", **plans})
+        (root / "AGENTS.local.md").write_text(local, encoding="utf-8")
+        p = docmap(root, "start", "--budget", "100000")
+        order = ["## Purpose", "## Goals", "## In flight", "Score them when all are done.", "## Blockers", "## Standing permissions",
+                 "## Open questions", "## Work", "## Next actions", "## Last work log", "## Newest decisions"]
+        at = [p.stdout.find(x) for x in order]
+        expect(-1 not in at and at == sorted(at) and "Cut to fit" not in p.stdout, "start: the order, In flight's paragraph too", p)
+        expect(p.stdout.count("UNCONFIRMED: ask first (") == 3 and "- merge; limit: -; given by Dana, confirmed 2026-12-01; until withdrawn" in p.stdout,
+               "start: an inferred or unconfirmed permission is never printed as granted", p)
+        full = len(p.stdout) // 4
+        p = docmap(root, "start", "--budget", str(full - 60))
+        expect("work State shortened to" in p.stdout and "left out" not in p.stdout and "question texts" not in p.stdout
+               and len(p.stdout) // 4 <= full - 60, "start: the State of the work lines is shortened before anything else", p)
+        p = docmap(root, "start", "--budget", "60")
+        kept = ["Bills that nobody", "G1. Correct bills", "| sweep 7 |", "Waiting for data.", "UNCONFIRMED", "P-Q1", "P-Q2", "P-Q3"]
+        expect(all(x in p.stdout for x in kept) and "## Work" not in p.stdout and "questions as ids only" in p.stdout
+               and "Still about" in p.stdout, "start: the urgent parts and the question ids survive any budget, and it says so", p)
+
+
+@case("core", "7.0")
+def goal_ids_and_work_order_can_be_set():
+    """goal_prefix, Order, a title ending in a bracket, and a goal id another doc defines too"""
+    brief = BRIEF.replace("**G1. Correct bills.**", "**M1. Correct bills (all of them)**").replace("**G2. Fast runs.**", "**M2. Fast runs.**")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        numbered = lambda title, n: plan(title, "M1").replace("- **State:**", f"- **Order:** {n}\n- **State:**")
+        fixture(root, {"docs/BRIEF.md": brief, "docs/STATUS.md": BLOCK_STATUS, "docmap.toml": 'goal_prefix = "M"\nfix_as_errors = true\n',
+                       "docs/plans/a.md": plan("Aaa", "M1"), "docs/plans/b.md": numbered("Bbb", 2), "docs/plans/c.md": numbered("Ccc", 1),
+                       "docs/plans/d.md": plan("Ddd", "M1", status="proposal"), "docs/plans/e.md": plan("Eee", "M2")})
+        docmap(root, "update")
+        block = status_block(root)
+        at = [block.find(f"[{x}]") for x in ("Ccc", "Bbb", "Aaa", "Ddd", "Eee")]
+        expect(-1 not in at and at == sorted(at), "work: goal rank, current before proposal, Order, then title")
+        expect("- M1. Correct bills (all of them)" in block, "a title keeps its closing bracket")
+        p = docmap(root, "start")
+        expect("M1. Correct bills (all of them)" in p.stdout, "start: so does the printed goal", p)
+        p = docmap(root, "check")
+        expect(p.returncode == 0 and "also defined outside" not in p.stdout and "Order that is no number" not in p.stdout,
+               "nothing to say while ids are unique", p)
+        (root / "docs/note.md").write_text("# Note\n" + LIVE + "\n- **M2.** The second refactor.\n- M9 is a part number.\n", encoding="utf-8")
+        (root / "docs/plans/a.md").write_text(plan("Aaa", "M1").replace("- **State:**", "- **Order:** soon\n- **State:**"), encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check")
+        line = warnings_of(p, "also defined outside")
+        expect("docs/note.md:4 M2" in line and "M9" not in line and "goal_prefix" in line, "a goal id another doc defines is named", p)
+        expect(p.returncode == 0 and "docs/plans/a.md" in warnings_of(p, "Order that is no number"),
+               "an unreadable Order warns; neither fails CI", p)
+
+
+@case("git", "7.0")
+def update_reports_only_lines_a_person_typed():
+    """a row left by an earlier uncommitted header is not typed text"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ask = "Ask A-Q1 (Dana, 2026-12-01): first wording?"
+        fixture(root, {"docs/BRIEF.md": BRIEF, "docs/STATUS.md": BLOCK_STATUS, "docs/plans/a.md": plan("Alpha", "G1")})
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-qm", "block")
+        (root / "docs/plans/a.md").write_text(plan("Alpha", "G1", state="draft", extra=ask), encoding="utf-8")
+        docmap(root, "update")
+        (root / "docs/BRIEF.md").write_text(BRIEF.replace("Fast runs", "Quick runs"), encoding="utf-8")
+        (root / "docs/plans/a.md").write_text(plan("Alpha", "G1", state="final", extra=ask.replace("first", "second")), encoding="utf-8")
+        p = docmap(root, "update")
+        expect("replaced" not in p.stdout, "rows and bullets of an earlier uncommitted update are not reported", p)
+        status = root / "docs/STATUS.md"
+        status.write_text(status.read_text().replace(BLOCK_END, "- call the bank\n" + BLOCK_END), encoding="utf-8")
+        p = docmap(root, "update")
+        expect("-- call the bank" in p.stdout, "a typed bullet still is", p)
+
+
+@case("git", "7.0")
+def finish_does_not_ask_to_re_date_a_doc():
+    """a changed verified doc is a note, not owed; a change of paths alone says nothing"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        old = "Status: current (verified 2020-01-01)\n\n"
+        fixture(root, {"docs/said.md": "# Said\n" + old + "It takes a minute.\n",
+                       "docs/moved.md": "# Moved\n" + old + "See [the code](../demo/core.py) and demo/core.py:4.\n"})
+        docmap(root, "update")
+        sh(root, "git", "add", "-A")
+        sh(root, "git", "commit", "-qm", "docs")
+        (root / "docs/said.md").write_text("# Said\n" + old + "It takes an hour.\n", encoding="utf-8")
+        (root / "docs/moved.md").write_text("# Moved\n" + old + "See [the code](../demo/adapter.py) and demo/adapter.py:9.\n", encoding="utf-8")
+        p = docmap(root, "finish")
+        expect(p.returncode == 0 and "Still owed: nothing" in p.stdout, "a date is never owed", p)
+        expect("info: docs/said.md: verified 2020-01-01, changed since: re-date it only if you checked the whole doc" in p.stdout,
+               "the changed doc is noted", p)
+        expect("docs/moved.md: verified" not in p.stdout, "a change of link targets and paths alone is not", p)
+
+
+@case("core", "7.0")
+def records_of_a_day_and_ignored_pairs_are_not_nagged():
+    """corrections: dated records, corrections_ignore; beliefs: overturned without Holds for, a correction named anywhere"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {
+            "docs/RESULTS.md": "# Results\n\nThe log.\n\n## 1. One (2026-11-01)\ntext\n\n## 2. Two (2026-11-02)\ntext\n\n"
+                               "## 3. Correction to RESULTS 1-2: a unit (2026-11-03)\ntext\n",
+            "docs/note.md": "# Note\n" + LIVE + "\nAs R1 and R2 found.\n",
+            "docs/review_2026-11-02.md": "# Review\n" + LIVE + "\nAs R1 found.\n",
+            "docs/BELIEFS.md": "# Beliefs\n" + LIVE + "\n## B1. It was so\n- **Label:** overturned\n- **Overturned by:** R2 (one run)\n"
+                               "- **Checked:** 2999-01-01\n\nSee `R3` for the unit.\n"})
+        docmap(root, "update")
+        p = docmap(root, "check", "--all")
+        line = warnings_of(p, "without naming the correction")
+        expect("docs/note.md:4 R1" in line and "review_2026" not in line, "a doc with a date in its name is a record", p)
+        expect("B1 Holds for" not in p.stdout and "B1 R2 corrected" not in p.stdout,
+               "an overturned belief needs no Holds for, and a correction named anywhere in the entry counts", p)
+        (root / "docmap.toml").write_text('corrections_ignore = ["R2 by R3", "R9 by R3"]\n', encoding="utf-8")
+        docmap(root, "update")
+        p = docmap(root, "check", "--all")
+        line = warnings_of(p, "without naming the correction")
+        expect("R1 without R3" in line and "R2 without" not in line, "an ignored pair is left out", p)
+        expect("R9 by R3" in warnings_of(p, "corrections_ignore item(s)") and p.returncode == 0, "an unknown pair is reported", p)
+        p = docmap(root, "get", "R2")
+        expect("CORRECTED by" not in p.stdout, "and get says nothing about it either", p)
+
+
+@case("core", "7.0")
+def a_names_cell_holds_several_names():
+    """names: comma-separated names, part of a name"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docs/NAMES.md": "# Names\n" + LIVE + "\n| Name | What it is | From | Recorded in |\n|---|---|---|---|\n"
+                                        "| Ada, RTX PRO | two GPUs | \"the lab\" | |\n| floor twin | a cell | Ada | |\n"
+                                        "| uniform twin | another | rtx pro | |\n"})
+        docmap(root, "update")
+        p = docmap(root, "check")
+        expect("NAMES.md" not in p.stdout, "a From may name any of the names", p)
+        p = docmap(root, "get", "rtx pro")
+        expect("Ada, RTX PRO \u2014 two GPUs" in p.stdout and "children: floor twin, uniform twin" in p.stdout,
+               "each name finds the row, in any case", p)
+        p = docmap(root, "get", "twin")
+        expect(p.returncode == 0 and "floor twin" in p.stdout and "uniform twin" in p.stdout and "no name is exactly" in p.stdout,
+               "part of a name lists the rows that hold it", p)
+        p = docmap(root, "find", "Ada")
+        expect("NAMES.md:6 Ada, RTX PRO" in p.stdout, "find ranks one of the names", p)
+
+
+@case("core", "7.0")
+def the_reading_cost_is_that_of_start_when_sessions_run_it():
+    """stats: AGENTS.md says `docmap.py start`, so STATUS and the WORKLOG are not read whole"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docs/STATUS.md": "# Status\nUpdated 2026-10-30.\n\n" + "word " * 9000})
+        docmap(root, "update")
+        p = docmap(root, "stats")
+        expect("docs/STATUS.md" in p.stdout and "docmap.py start (output)" not in p.stdout, "without the line, the files whole", p)
+        (root / "AGENTS.md").write_text("# Demo\n\nRun `python tools/docmap.py start` first.\n", encoding="utf-8")
+        p = docmap(root, "stats")
+        before = p.stdout.split("Read by entry")[0]
+        expect("docmap.py start (output)" in before and "docs/STATUS.md" not in before and "docs/WORKLOG.md" not in before,
+               "with it, what start prints", p)
+        p = docmap(root, "check")
+        expect("docs/STATUS.md: about" not in p.stdout and "session start total" not in p.stdout, "and check counts the same", p)
 
 
 def select(tiers: set[str] | None, since: str | None, only: str | None, external: bool):

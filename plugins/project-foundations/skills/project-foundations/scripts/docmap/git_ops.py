@@ -9,7 +9,7 @@ import time
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
 
-from . import ctx
+from . import ctx, status_block
 from .archive import relink
 from .ctx import BEGIN, MONTHS, git_out, git_run, limit_opt, parse_flags, self_cmd, strip_block, tokens, tracked_files
 from .docs import doc_entries, generated
@@ -77,10 +77,13 @@ def _regenerate() -> set[str]:
 
 def cmd_update(_args):
     healed, left = heal_generated_conflicts(tracked_files())
+    block = status_block.current()
     written = _regenerate()
     for path in sorted(written):
         print(f"updated {path}")
     print(f"{len(written)} file(s) updated")
+    if ctx.CFG["status"] in written and ctx.CFG["status"] not in healed:
+        status_block.report_dropped(block)
     if healed:
         print("resolved merge conflicts in generated content (now regenerated; `git add` them): " + ", ".join(healed))
     if left:

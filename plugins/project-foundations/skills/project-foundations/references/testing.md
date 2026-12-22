@@ -42,11 +42,12 @@ Bugs of omission (a gradient never zeroed, a buffer never reset, a running mean 
 
 Other cheap checks worth having where they apply: a known analytic case; conservation, units and shapes; seed determinism; monotonicity in a parameter that must be monotone.
 
-## 3. General designs take their numbers from the data
-A task-specific value (a threshold chosen for one task, a bar from a decision) inside code meant to be general silently specialises it. The AGENTS.md rule "General designs that take their numbers from the data" makes general the default; this is how to hold code to it.
+## 3. Simple first, general at the second case, numbers from the data
+A first version may serve one case only, and should be simple. What makes the second case cheap is that the first one hid nothing: a value chosen for one task, buried in code, silently ties the code to that task. This is how to hold the AGENTS.md rule "Simplest first, general at the second case".
 
 - Prefer a number measured from the data (noise, drift, rates, sizes) to a constant: a stop rule that waits until a decision is resolved at a stated confidence carries over to the next task, a fixed trial count does not.
-- General functions take the task-scale quantities that remain as **required arguments with no default**; the values live in config or the variant registry, next to the decision that set them, and are recorded with the run. Numerical constants of the method itself (epsilons, `0.5` in a formula) stay in code.
+- When the second real case arrives, write the shared version against both, with a test for each; a copy that must wait is declared (`Variant of:`), and `check` stops a third. Do not build for cases nobody has.
+- Shared functions take the task-scale quantities that remain as **required arguments with no default**; the values live in config or the variant registry, next to the decision that set them, and are recorded with the run. Numerical constants of the method itself (epsilons, `0.5` in a formula) stay in code.
 - Task knowledge (the loss, the evaluator, what counts as success) lives in the task's own code and is passed to the general machinery (trainer, pipeline), never written inside it.
 - Set `general_paths` in the docmap config to the general modules: `docmap.py check --base main` then lists new numeric defaults and module-level constants added there (info only, `references/docmap-config.md`).
 - For modules that threshold or adapt, a test with inputs concentrated at the extremes (all low, all high) shows a baked-in threshold where rescaling would not (a bar on a normalised index is scale-free).

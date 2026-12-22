@@ -8,15 +8,17 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from . import ctx
+from . import ctx, variants, work
+from .beliefs import belief_warnings
+from .names import name_warnings
 from .ctx import (
     CODE_EXT, DOCMAP_VERSION, HOME_PATH, LAUNCHER, MONTHS, git_out, git_run, mask_markdown, matches, self_cmd,
     listed, tracked_files, under,
 )
-from .docs import code_dirs, generated, read_total_limit, read_whole_costs, readme_description, shorter_map_hint
+from .docs import START, code_dirs, generated, read_total_limit, read_whole_costs, readme_description, shorter_map_hint
 from .git_ops import conflicted, merged_worktrees, numbered_prefix, old_worklog_entries, worktrees_lacking_links
 from .hints import diff_hints
-from .ids import corrections, id_warnings, missing_result_citations, typed_id_warnings, uncorrected_citations
+from .ids import corrections, id_warnings, missing_result_citations, typed_id_warnings, uncorrected_citations, unknown_ignores
 from .lang_py import file_summary
 from .lifecycle import (
     decided_by_warnings, lifecycle_findings, max_retired_age, result_run_warnings, results_provenance_warnings, retired_docs,
@@ -101,12 +103,19 @@ def newer_docmap() -> str | None:
 REVIEW = re.compile(r"no Status line in its first lines|Status current without a verified date|last verified \d+ days ago"
                     r"|, superseded by .+; update the claim|Works row\(s\) last verified|was expected to end"
                     r"|last changed \d+ commits ago|changed by \d+ lines since|has entries from earlier months"
-                    r"|without naming the correction|not in the RESULTS log|naming no earlier entry")
+                    r"|without naming the correction|not in the RESULTS log|naming no earlier entry"
+                    r"|citing evidence that a later entry corrects|a belief and are not in its For/Against"
+                    r"|with no uncorrected For evidence|missing or stock value|not checked for more than verify_max_days")
 OWNER = re.compile(r"proposal open for \d+ days|agents read it whole every time|files agents read whole at session start"
                    r"|AGENTS\.md is over \d+ lines|public export would leak|provenance; set results_provenance_since"
-                   r"|has no Decided by line|no Decided by line and \d+ people|set results_title_since")
+                   r"|has no Decided by line|no Decided by line and \d+ people|set results_title_since"
+                   r"|over beliefs_max|AGENTS\.md is over \d+ bytes")
 NOT_PROMOTED = re.compile(r" is missing; create it from | lacks .+ \(see |retired docs in live folders|which is merged into"
                           r"|lacking configured worktree_links|over readme_description_max|longer than results_title_max")   # an upgrade must not turn CI red over old text
+# goals, plans, questions and variants (7.0): their key phrases live beside the messages
+REVIEW = re.compile(f"{REVIEW.pattern}|{work.REVIEW_TEXT}")
+OWNER = re.compile(f"{OWNER.pattern}|{work.OWNER_TEXT}|{variants.OWNER_TEXT}")
+NOT_PROMOTED = re.compile(f"{NOT_PROMOTED.pattern}|{work.KEPT_TEXT}|{variants.KEPT_TEXT}")
 
 
 def warning_class(msg: str) -> str:
@@ -211,6 +220,9 @@ def ledger_warnings(files: list[str], every: bool) -> list[str]:
     if problems:
         out.append(f"{len(problems)} Corrects/Weakens/Supersedes reference(s) naming no earlier entry (fix the id in a new "
                    f"entry, or the draft before committing): {listed(problems, every)}")
+    if unknown := unknown_ignores():
+        out.append(f"{len(unknown)} corrections_ignore item(s) that name no correction in the ledgers (write \"R30 by R33\": the "
+                   f"corrected entry, then the one that names it; or remove the item): {listed(unknown, every)}")
     if bare := uncorrected_citations(files, found):
         out.append(f"{len(bare)} citation(s) of a corrected entry without naming the correction in the same paragraph, row "
                    f"or item (`get` the entry, then say what still holds): {listed(bare, every)}")
@@ -309,6 +321,13 @@ def cmd_check(args):
     for w in results_title_warnings(every) + long_description_warnings(files, every):
         warn(3, w)
     for w in results_provenance_warnings() + decided_by_warnings() + workflow_card_warnings(files) + readme_status_warnings(files) + guide_warnings(files):  # O25, O40, O56, O57
+        warn(3, w)
+    for module in (work, variants):   # goals, plan headers, questions, declared variants
+        more_errors, more_warnings = module.findings(files, every)
+        errors += more_errors
+        for w in more_warnings:
+            warn(3, w)
+    for w in belief_warnings(every) + name_warnings(every):   # both silent unless the project has the file
         warn(3, w)
     public_errors, public_warnings = public_check()   # the public module: silent unless [tool.docmap.public] exists
     errors += public_errors
@@ -413,7 +432,9 @@ def cmd_check(args):
         errors.append(x) if ctx.CFG["lifecycle_strict"] else warn(3, x)
     for x in notes:
         warn(3, x)
-    if retired := retired_docs(files):  # one line, not one per file; strict: an error once the grace period is over
+    gone = retired_docs(files)
+    held = work.held_docs(files, gone)   # an open question keeps its doc out of `archive`; warned above
+    if retired := [f for f in gone if f not in held]:  # one line, not one per file; strict: an error once the grace period is over
         msg = f"{len(retired)} retired docs in live folders: `python {cmd} archive` lists them and where they would go"
         age = max_retired_age(retired, ctx.CFG["archive_grace_days"]) if ctx.CFG["lifecycle_strict"] else 0
         if age > ctx.CFG["archive_grace_days"]:
@@ -431,14 +452,18 @@ def cmd_check(args):
         since = (f"grew more than read_growth_max = {ctx.CFG['read_growth_max']} past the accepted {acc}" if acc
                  else f"read_total_max_tokens = {ctx.CFG['read_total_max_tokens']}, all files together")
         short = shorter_map_hint()
+        trim = (f"AGENTS.md, {ctx.CFG['local']} and what `start` prints"
+                if any(p == START for p, _n, _h in costs) else f"AGENTS.md, {ctx.CFG['local']}, STATUS and the WORKLOG (`rotate --keep N`)")
         warn(1, f"files agents read whole at session start total about {total} tokens ({since}); "
-                        f"`python {cmd} stats` shows each: trim AGENTS.md, {ctx.CFG['local']}, STATUS and the WORKLOG "
-                        f"(`rotate --keep N`) first; " + (f"then: {short}" if short else
+                        f"`python {cmd} stats` shows each: trim {trim} first; " + (f"then: {short}" if short else
                         f"when they are lean, accept the size with `python {cmd} stats --accept` "
                         f"rather than collapsing the map below about half the files listed"))
     agents = ctx.ROOT / "AGENTS.md"
     if agents.exists() and len(agents.read_text(encoding="utf-8").splitlines()) > ctx.CFG["agents_max_lines"]:
         warn(1, f"AGENTS.md is over {ctx.CFG['agents_max_lines']} lines; move detail into folder READMEs or docs/")
+    if agents.exists() and (size := len(agents.read_bytes())) > ctx.CFG["agents_max_bytes"]:
+        warn(1, f"AGENTS.md is over {ctx.CFG['agents_max_bytes']} bytes ({size}; agents_max_bytes): it is in every prompt, so keep "
+                "the rules needed before acting and move the rest to docs/MAINTENANCE.md")
     if (ctx.ROOT / ctx.CFG["worklog"]).exists() and old_worklog_entries():
         warn(1, f"{ctx.CFG['worklog']} has entries from earlier months; run `python {cmd} rotate`")
     try:

@@ -9,7 +9,20 @@ Produces `CHANGELOG.md`, `docs/RESULTS.md`, `docs/plans/<slug>.md` and `docs/rev
   - **Output:** `<output path or artifact>`
   ```
 - **Variant registry** (experiments with several arms or variants, e.g. `v8`, `v81`, `v84p`): suggest it up front, before the second variant exists. One table that every run, plot and report script reads (`variants.json`, a `VARIANTS` dict or a CSV), one row per variant: id, the flags or config it sets, what it pairs with or is compared to, its role in the report (baseline, ablation, headline). Adding a variant is one row; scripts iterate over the table and never test `if variant == "v81"`. A variant a script does not know fails loudly. `[tool.docmap.facts]` can project the table into `docs/FACTS.md`, so docs cite it instead of copying it.
-- `docs/plans/<slug>.md`: a `Status:` line in the first lines, in the forms `check` reads: `Status: proposal (<date>)`, `Status: current (verified <date>; in progress)`, `Status: historical (done <date>; results <ids>)`, `Status: historical (abandoned <date>: <why>)`; then Objective, Non-goals, Steps, Verification, Risks.
+- `docs/plans/<slug>.md`: the one home of a line of work. Its header is what STATUS and `docmap.py start` show, so write it for someone who knows nothing about it, each line under 200 characters:
+  ```markdown
+  # <What this is, in plain words>
+  Status: current (verified <YYYY-MM-DD>)
+  - **Serves:** G1
+  - **Question:** <what it will tell us or deliver>
+  - **State:** <where it stands, with the label and extent of what was found>
+  - **Next:** <the next step, and what decides between the options>
+  - **Who:** <person or branch, when several work at once>
+
+  Ask <TAG>-Q1 (<who>, <YYYY-MM-DD>): <question; what happens meanwhile>
+  ```
+  These lines are read in STATUS and `start`, away from the plan: write no "see below" and no name a newcomer cannot look up. Several plans under one goal: an optional `- **Order:** 1` puts the most important first.
+  `<TAG>` is a short name for the plan, unique in the project. A `Status:` line in the first lines, in the forms `check` reads: `Status: proposal (<date>)`, `Status: current (verified <date>; in progress)`, `Status: historical (done <date>; results <ids>)`, `Status: historical (abandoned <date>: <why>)`; then Objective, Non-goals, Steps, Verification, Risks.
 - `docs/reviews/…`: findings B/Q/M with severity, evidence, fix; a resolution log at the top; `Status: current (verified <date>)` until every finding is resolved, then `Status: historical (resolved <date>)` in the commit that resolves the last one, and archive it that session (`docmap.py archive --apply`): a resolved review left in `docs/reviews/` reads as open work, and in a public export as clutter.
 - Dated one-off records (a test log, a smoke check, a one-time measurement, `docs/<topic>_YYYY-MM-DD.md`): `Status: historical (record of <date>)` from the start, so `check` lists them as retired and `archive` moves them once read; a record that a live folder must keep goes under `archive_keep` instead.
 - **Consolidation review** (`docs/reviews/YYYY-MM-DD-consolidation.md`; procedure: `references/consolidation.md`):
