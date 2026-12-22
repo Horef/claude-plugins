@@ -4,16 +4,16 @@ Earlier months: `docs/worklog/YYYY-MM.md`.
 
 ## 2026-12-22 (night) - this repository upgraded to project-foundations 7.1 (from 6.8.0)
 
-Owner: approved the upgrade in principle; the pull request shows him what moved out of `AGENTS.md`.
-- `docs/BRIEF.md` (his words as Purpose, five goals in a draft order: GENOME-Q1), two live plans (`foundations-in-use`, `do-skills-improve` with PAPER-Q1), STATUS's work table generated, `foundations-7` archived, the WORKLOG rotated to its six newest entries.
+Owner: approved the upgrade, and the merge after a summary of what moved out of `AGENTS.md`.
+- `docs/BRIEF.md` (his words as Purpose, five goals; he confirmed the order, D16), two live plans (`foundations-in-use`, `do-skills-improve`: he approved the pilot, D16), STATUS's work table generated, `foundations-7` archived, the WORKLOG rotated to its six newest entries.
 - `AGENTS.md` 9,403 to under 6,700 bytes; the rest in `docs/MAINTENANCE.md`; each sentence of the old file compared with the two new ones: only the old generality rule is gone (D15). Module workstreams added.
 - Dropped from STATUS: the 3-D/pie and DEVONthink osascript questions (settled 2026-11-15), "grade the 2026-11-14 outputs once" (graded that evening by Opus, 61/17/3 of 81, not blind) with the audit's proposals (done 2026-11-15), and the "Open obs" column (`loop.py status` has it; three cells checked were out of date).
 - Cold start (Sonnet 5.6, a fresh agent): ten of ten answers right as the lead reads them (not checked by the owner), five of them at medium confidence; about 20,000 characters before a reasoned choice of work; two contradictions that hold (plugin count, the marker's script path) and one arguable.
 - Claims check, short form: 4 claims checked, 3 weakened (the trial's 9.7 without its first try, `find` 20 of 22 without its condition, the harm of self-written changes in the brief); the unit rows of STATUS not checked against the source.
 - What was awkward: project-foundations O109-O113.
-- Not installed: `AGENTS.local.md` (no machine facts are needed here). Offers open for the owner: beliefs, names, sibling search.
+- Not installed: `AGENTS.local.md` (no machine facts are needed here). Offers declined for now: beliefs, names, sibling search.
 Commands: `docmap.py check` 0 errors, 1 warning for the owner; `loop.py check --base origin/main` 0/0. No code changed, so no evals run.
-Next: the owner's review.
+Next: design the pilot; DendroGrad's upgrade in its own session.
 
 ## 2026-12-22 (night) - project-foundations 7.1.0: the claims check
 

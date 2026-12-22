@@ -13,11 +13,7 @@ Updated 2026-12-22. What is true now; history is in `docs/WORKLOG.md`, per-versi
 | Work | Serves | Question | State | Next | Who |
 |---|---|---|---|---|---|
 | [project-foundations 7 in real use, and a check on overclaiming](plans/foundations-in-use.md) | G1 | Does version 7 make projects a shared mind outside the trial, and can summaries be kept from claiming more than their sources? | 7.1.0 released. 7's one trial (1 repository, 3 readers each): 8.2 of 10 right against 8.7 at first, 9.7 against 9.0 once corrected, which is weaker evidence. Overclaiming did not fall. | DendroGrad's upgrade; then a reflection pass on what the two upgrades noted (this repository's: project-foundations' LEARNINGS). | the lead here; DendroGrad upgrades in its own session, started by Sergiy |
-| [Do the skills get better? The evidence, and a possible paper](plans/do-skills-improve.md) | G2 | Are current versions of the skills better than frozen earlier ones, and is the record of this loop worth a paper? | Open. Blind comparison of the restructured units only (2026-11-15, 33 cases, model judges): new better 14, old better 6, tie 13. No whole-genome comparison with a frozen version. | the owner decides whether the pilot runs: two skills, current against frozen versions, graded blind. If current is no better, it ends as a short negative report. | waits for Sergiy |
-
-## Questions waiting for an answer
-- **GENOME-Q1** (Sergiy, since 2026-12-22): does this Purpose hold for the whole repository, and is the order G1 to G5 right? The draft order is used meanwhile. [BRIEF.md](BRIEF.md)
-- **PAPER-Q1** (Sergiy, since 2026-12-22): run the pilot, or drop the paper? Until then only the weekly transcript archive runs. The scope names an industry track that closes on 2027-01-23. [do-skills-improve.md](plans/do-skills-improve.md)
+| [Do the skills get better? The evidence, and a possible paper](plans/do-skills-improve.md) | G2 | Are current versions of the skills better than frozen earlier ones, and is the record of this loop worth a paper? | Open. Blind comparison of the restructured units only (2026-11-15, 33 cases, model judges): new better 14, old better 6, tie 13. No whole-genome comparison with a frozen version. | design the pilot: two skills, current against frozen versions, held-out tasks, graded blind. If current is no better, it ends as a short negative report. |  |
 <!-- docmap:end -->
 
 ## Next actions

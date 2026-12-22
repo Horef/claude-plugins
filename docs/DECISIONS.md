@@ -19,6 +19,7 @@ Every choice between alternatives about the genome itself, and every gap we fill
 | D13 | A guide website for newcomers, with updates checked from inside the mods (2026-11-23; status: accepted) |
 | D14 | gemini-consult: one consult CLI, three backends (2026-12-05; status: accepted) |
 | D15 | The genome as a shared mind: project-foundations 7, and general at the second case (2026-12-22; status: accepted) |
+| D16 | The purpose and order of goals are confirmed; the paper's pilot runs (2026-12-22; status: accepted) |
 <!-- docmap:end -->
 
 ## D1. This repository is the genome (2026-10-30; status: accepted, confirmed by owner 2026-10-30)
@@ -141,6 +142,14 @@ Every choice between alternatives about the genome itself, and every gap we fill
 - **Context:** project-foundations 7.0.0 changed what a project's docs hold: the owner's purpose and ranked goals, a STATUS generated from plans, a short AGENTS.md. This repository runs the skill on itself (D6) and was at 6.8.0. Its conventions still said that every method is general from the start.
 - **Decision:** the genome follows 7.0.0. `AGENTS.md` keeps what must be known before acting, prohibitions and "ask first" rules included; the rest moved to `docs/MAINTENANCE.md`. The rule on generality is now: the simplest version first, its numbers from the data or as arguments; one general version when the second real case arrives, or a declared `Variant of:`, and `check` stops a third.
 - **Alternatives:** keep "general by default" here (two rules for agents who move between his projects); keep the long AGENTS.md (it is in every prompt).
-- **Consequences:** STATUS's work table is not edited by hand. Copies that D12 asks for, so that each skill installs alone, are not variants. The order of the goals stays a draft until GENOME-Q1 is answered.
+- **Consequences:** STATUS's work table is not edited by hand. Copies that D12 asks for, so that each skill installs alone, are not variants.
 - **Decided by:** Sergiy Horef (2026-12-22): the upgrade ("yes to both of your questions") and the rule on generality ("Agree with your suggestion. We just need to fold it correctly as I am afraid to be in a case where the generalization never happens."). What moved out of `AGENTS.md`: an agent's proposal, shown to him in the pull request.
 - **Evidence / source:** `docs/archive/plans/foundations-7.md` (the design, its trial and the trial's limits).
+
+## D16. The purpose and order of goals are confirmed; the paper's pilot runs (2026-12-22; status: accepted)
+- **Context:** the brief written in the upgrade (D15) quoted the owner's words about one skill and put five goals in a draft order. The question whether the record of this loop is worth a paper had waited since 2026-11-14.
+- **Decision:** the repository collects plugins made for the owner and others; project-foundations and strange-loop carry the two larger purposes, in his words in `docs/BRIEF.md`. The order G1 to G5 stands. The pilot runs: two skills, current against frozen versions, graded blind (`docs/plans/do-skills-improve.md`). The optional pages of 7.0 (beliefs, names) and the search in sibling repositories are not taken for now.
+- **Alternatives:** drop the paper; one purpose for the whole repository.
+- **Consequences:** the pilot's result decides whether the paper goes on or ends as a short negative report.
+- **Decided by:** Sergiy Horef (2026-12-22, in the session of the upgrade).
+- **Answers:** GENOME-Q1, PAPER-Q1

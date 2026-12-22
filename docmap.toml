@@ -17,4 +17,4 @@ decided_by_since = "2026-12-13"                 # decisions from here on name wh
 [foundations]                                   # this repo's scaffolding record (project-foundations references/upgrade.md)
 version = "7.1.0"
 modules = ["core", "workstreams", "lifecycle", "releases", "reviews"]
-declined = {}
+declined = { beliefs = "2026-12-22: owner, skip for now", names = "2026-12-22: owner, skip for now", siblings = "2026-12-22: owner, skip for now" }
