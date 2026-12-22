@@ -75,6 +75,7 @@ def docmap(cwd: Path, *args: str, input: str | None = None) -> subprocess.Comple
 
 
 FAILURES: list[str] = []
+SKIPPED: list[str] = []   # checks not run for a missing tool, by reason: the summary names them (O94)
 CASES: list[tuple[str, str, str, object]] = []   # (tier, since, name, function), in run order
 
 
@@ -92,6 +93,12 @@ def expect(cond: bool, what: str, proc: subprocess.CompletedProcess | None = Non
         FAILURES.append(what)
         if proc is not None:
             print((proc.stdout + proc.stderr)[-1500:])
+
+
+def skip(reason: str) -> None:
+    """A check that cannot run on this machine: said where it happens and again in the summary line."""
+    print(f"    ({reason}: skipped)")
+    SKIPPED.append(reason)
 
 
 today = datetime.date.today()
@@ -2567,7 +2574,7 @@ def package_passes_pyflakes_rules():
     """Projects lint their tools/ folder (ruff, pyflakes rules): the copied docmap package must pass `ruff check --select F` (skipped when ruff is missing)"""
     probe = subprocess.run([sys.executable, "-m", "ruff", "--version"], capture_output=True, text=True)
     if probe.returncode != 0:
-        print("    (ruff not installed: skipped)")
+        skip("ruff not installed")
         return
     p = subprocess.run([sys.executable, "-m", "ruff", "check", "--no-cache", "--select", "F", str(DOCMAP.parent / "docmap"), str(DOCMAP)], capture_output=True, text=True)
     expect(p.returncode == 0, "the docmap package passes ruff's pyflakes rules", p)
@@ -3477,6 +3484,19 @@ def o92_tests_triage_reads_the_grammar_and_stays_quiet_when_all_is_live():
         expect(p.returncode != 0 and "usage" in (p.stdout + p.stderr), "arguments are refused loudly, not ignored", p)
 
 
+@case("python-impl", "6.11")
+def o94_the_summary_names_checks_skipped_for_a_missing_tool():
+    """O94: "(ruff not installed: skipped)" scrolled past under "0 failure(s)" and an unused import reached CI"""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "ruff").mkdir()
+        (Path(tmp) / "ruff/__init__.py").write_text("", encoding="utf-8")   # a regular package, so it shadows an installed ruff
+        (Path(tmp) / "ruff/__main__.py").write_text("raise SystemExit(1)\n", encoding="utf-8")   # a ruff that cannot run
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--only", "package_passes_pyflakes_rules"],
+                           capture_output=True, text=True, env={**os.environ, "PYTHONPATH": tmp})
+        expect(p.returncode == 0 and "0 failure(s), 1 skipped: ruff not installed" in p.stdout,
+               "O94: the summary line counts and names the skipped check, and an optional skip still exits 0", p)
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))[:3] + (0,) * (3 - len(re.findall(r"\d+", v)))
 
@@ -3532,7 +3552,8 @@ def main(argv: list[str] | None = None) -> int:
     if not ran:
         print("project-foundations evals: no case selected")
         return 2
-    print(f"project-foundations evals: {len(FAILURES)} failure(s)" + (f" ({ran} case(s) run)" if len(chosen) != len(CASES) else ""))
+    missed = f", {len(SKIPPED)} skipped: {'; '.join(dict.fromkeys(SKIPPED))}" if SKIPPED else ""
+    print(f"project-foundations evals: {len(FAILURES)} failure(s){missed}" + (f" ({ran} case(s) run)" if len(chosen) != len(CASES) else ""))
     return 1 if FAILURES else 0
 
 
