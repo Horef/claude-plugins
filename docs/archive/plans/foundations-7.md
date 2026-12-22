@@ -1,6 +1,6 @@
 # project-foundations 7: from a log of events to a shared mind
 
-Status: current (verified 2026-12-22; approved by the owner that day; built, waiting for the review of its pull request)
+Status: historical (done 2026-12-22; released as project-foundations 7.0.0; what it left open: `docs/plans/foundations-in-use.md`)
 
 ## The problem, measured
 | Source | What it shows |
