@@ -33,10 +33,12 @@ def pipes(text: str) -> str:
 
 
 def work_rows(files: list[str]) -> list:
-    """The plans with a header, by the rank of the first goal each names (none or unknown last), then title."""
+    """The plans with a header, by the rank of the first goal each names (none or unknown last), then current before
+    proposal, then `Order` (plans without one after those with), then title."""
     rank = {g: i for i, g in enumerate(goals()[0])}
     return sorted((p for p in live_plans(files) if p.header),
-                  key=lambda p: (rank.get(p.serves[0], len(rank)) if p.serves else len(rank), p.title.casefold(), p.path))
+                  key=lambda p: (rank.get(p.serves[0], len(rank)) if p.serves else len(rank), p.status == "proposal",
+                                 p.order is None, p.order or 0, p.title.casefold(), p.path))
 
 
 def body(files: list[str]) -> str:

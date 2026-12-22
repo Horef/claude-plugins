@@ -1,29 +1,31 @@
 """Direction and work: the brief's purpose and goals, plan headers, questions with ids, and what `check` says about them.
 
-The brief (`brief`) holds a `Purpose` section and ranked `Goals` (`G1`, `G2`; the order in the file is the rank). A plan (a
+The brief (`brief`) holds a `Purpose` section and ranked `Goals` (`G1`, `G2`, the letter from `goal_prefix`; the order in the
+file is the rank). A plan (a
 live doc matching `plan_globs`) says in the lines before its first `## ` what it serves and where it stands: `Serves`,
-`Question`, `State`, `Next`, `Who`. A question is asked on a line of its own in a live plan or the brief (`Ask <ID> (<who>,
+`Question`, `State`, `Next`, `Who`, and optionally `Order` (a number that places it among the plans of its goal). A question is asked on a line of its own in a live plan or the brief (`Ask <ID> (<who>,
 <date>): text`) and closed by an accepted entry of a ledger with ids that says `Answers: <ID>`.
 """
 from __future__ import annotations
 
 import fnmatch
 import re
+import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import ctx
 from .ctx import listed, mask_markdown, matches, under
+from .ids import index_ids, live_docs, table_ids
 from .lifecycle import doc_status, lifecycle_docs, results_entries, superseded_ids
 
 
-HEADER_KEYS = ("serves", "question", "state", "next", "who")
+HEADER_KEYS = ("serves", "question", "state", "next", "who", "order")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 LIST_MARK = r"(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)"
 BOLD = r"(?:\*\*|__)?"
 HEADER_LINE = re.compile(rf"^\s*(?:[-*+]\s+)?{BOLD}({'|'.join(HEADER_KEYS)}){BOLD}\s*:{BOLD}\s*(.*)$", re.I)
-GOAL_ID = re.compile(r"(?<![\w-])G\d+(?![\w-])")
 QUESTION_ID = r"[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-Q\d+"
 ASK_START = rf"^\s*{LIST_MARK}?{BOLD}(?i:ask){BOLD}\s+{BOLD}"
 ASK = re.compile(ASK_START + rf"({QUESTION_ID}){BOLD}\s*\((.+?),\s*(\d{{4}}-\d{{2}}-\d{{2}})\){BOLD}\s*:{BOLD}\s*(.*)$")
@@ -39,6 +41,14 @@ def read_masked(path: str) -> list[str]:
     if not p.is_file():
         return []
     return mask_markdown(p.read_text(encoding="utf-8", errors="replace"), fences=True, comments=True).split("\n")
+
+
+def goal_id() -> str:
+    """The pattern of a goal id: `goal_prefix` and a number."""
+    prefix = str(ctx.CFG["goal_prefix"])
+    if not prefix:
+        sys.exit('docmap: goal_prefix is empty; set it to the letters that open a goal id (the default is "G")')
+    return re.escape(prefix) + r"\d+"
 
 
 def cut(text: str, limit: int) -> str:
@@ -90,19 +100,21 @@ def goal_title(text: str) -> str:
 
 def goal_in(line: str) -> tuple[str, str] | None:
     """(id, title) of a line that opens a goal: a list item, a sub-heading or a table row starting with `G<n>`."""
+    gid = goal_id()
     if line.startswith("|"):
         from .check import table_cells
         cells = table_cells(line)
-        m = re.match(r"^(G\d+)(?![\w-])(.*)$", cells[0].strip("*_` ")) if cells else None
+        m = re.match(rf"^({gid})(?![\w-])(.*)$", cells[0].strip("*_` ")) if cells else None
         return (m.group(1), goal_title(m.group(2)) or (goal_title(cells[1]) if len(cells) > 1 else "")) if m else None
     m = re.match(rf"^(?: ?{LIST_MARK}|#{{2,6}}\s+)(.*)$", line)
     if not m:
         return None
     body = m.group(1)
-    if bold := re.match(r"(\*\*|__)(G\d+)(?![\w-])(.*?)\1(.*)$", body):   # "**G1. Title.** How ..." or "**G1.** Title"
-        whole = bold.group(3).strip(" .:;,)*_\u2013\u2014-")   # what is bold is the title, full stops inside it too
+    if bold := re.match(rf"(\*\*|__)({gid})(?![\w-])(.*?)\1(.*)$", body):   # "**G1. Title.** How ..." or "**G1.** Title"
+        # what is bold is the title, full stops inside it too; a ")" is stripped only before it ("**G1)**"), not at its end
+        whole = bold.group(3).lstrip(" .:;,)*_\u2013\u2014-").rstrip(" .:;,*_\u2013\u2014-")
         return bold.group(2), whole or goal_title(bold.group(4))
-    plain = re.match(r"(G\d+)(?![\w-])(.*)$", body)
+    plain = re.match(rf"({gid})(?![\w-])(.*)$", body)
     return (plain.group(1), goal_title(plain.group(2))) if plain else None
 
 
@@ -116,6 +128,29 @@ def goals() -> tuple[dict[str, str], list[str]]:
             else:
                 out[hit[0]] = hit[1]
     return out, twice
+
+
+def redefined_goals(files: list[str], ids: list[str]) -> list[str]:
+    """"path:line G1" (or "path G1") where a live doc or an index, other than the brief and STATUS, also defines one of the
+    goal ids: as a heading, a list item or an id-table row of its own."""
+    if not ids:
+        return []
+    wanted = "|".join(map(re.escape, ids))
+    opens = re.compile(rf"^(?:#{{2,4}}[ \t]+|[-*+][ \t]+|\d+[.)][ \t]+){BOLD}({wanted})(?![\w-]){BOLD}(?=[ \t]*[.:)\u2013\u2014]|[ \t]+-[ \t])")
+    own = {ctx.CFG["brief"], ctx.CFG["status"]}
+    out = []
+    for f in dict.fromkeys(live_docs(files) + [ix["file"] for ix in ctx.CFG["indexes"]]):
+        if f in own or not (ctx.ROOT / f).is_file():
+            continue
+        text = "\n".join(read_masked(f))
+        seen = {}
+        for n, ln in enumerate(text.split("\n"), 1):
+            if m := opens.match(ln):
+                seen.setdefault(m.group(1), f"{f}:{n}")
+        for i in (set(table_ids(text)) | index_ids(f, text)) & set(ids):
+            seen.setdefault(i, f)
+        out += [f"{where} {i}" for i, where in sorted(seen.items())]
+    return out
 
 
 # ---------------------------------------------------------------- plans
@@ -142,7 +177,13 @@ class Plan:
 
     @property
     def serves(self) -> list[str]:
-        return list(dict.fromkeys(GOAL_ID.findall(self.header.get("serves", ""))))
+        return list(dict.fromkeys(re.findall(rf"(?<![\w-]){goal_id()}(?![\w-])", self.header.get("serves", ""))))
+
+    @property
+    def order(self) -> float | None:
+        """The number of the `Order` line, None without one (or with one that is no number: `check` says so)."""
+        value = self.header.get("order", "").strip(" *_`").rstrip(".")
+        return float(value) if re.fullmatch(r"-?\d+(?:\.\d+)?", value) else None
 
 
 def plan_header(lines: list[str]) -> dict[str, str]:
@@ -158,7 +199,7 @@ def plan_header(lines: list[str]) -> dict[str, str]:
             out[key] = f"{out[key]} {ln.strip()}".strip()
         else:
             key = None
-    return out
+    return out if out.keys() - {"order"} else {}   # `Order` alone does not make a doc a plan with a header
 
 
 def plans(files: list[str]) -> list[Plan]:
@@ -314,7 +355,7 @@ def held_docs(files: list[str], docs: list[str]) -> dict[str, list[str]]:
 OWNER_TEXT = r"no live plan serves|have no header \(Serves|must confirm"
 REVIEW_TEXT = r"open again"
 KEPT_TEXT = (r"naming an unknown goal|without a Serves line|over plan_field_max|goal id\(s\) used twice|Ask line\(s\) without"
-             r"|question nobody asked|but no Status line")   # they can come from text that was there before the upgrade
+             r"|question nobody asked|but no Status line|also defined outside|Order that is no number")   # they can come from text that was there before the upgrade
 
 
 def findings(files: list[str], every: bool) -> tuple[list[str], list[str]]:
@@ -327,6 +368,12 @@ def findings(files: list[str], every: bool) -> tuple[list[str], list[str]]:
     live = [p for p in every_plan if p.status]
     headed = [p for p in live if p.header]
     say(twice, f"{len(twice)} goal id(s) used twice in {brief} (each goal needs its own id)")
+    prefix = ctx.CFG["goal_prefix"]
+    again = redefined_goals(files, list(ranked))
+    say(again, f"{len(again)} goal id(s) of {brief} also defined outside it, so a bare id there is ambiguous (cite the goal "
+               f"there instead of defining it again, or set goal_prefix, now \"{prefix}\", and renumber the goals)")
+    unordered = [f"{p.path} (\"{cut(p.header['order'], 40)}\")" for p in headed if p.header.get("order") and p.order is None]
+    say(unordered, f"{len(unordered)} plan header(s) with an Order that is no number, so ordered as if without one (write `Order: 1`)")
     unknown, no_serves, fields = [], [], []
     for p in headed:
         value = p.header.get("serves", "")
@@ -340,8 +387,8 @@ def findings(files: list[str], every: bool) -> tuple[list[str], list[str]]:
                for k in ("state", "next") if not p.header.get(k) or len(p.header[k]) > limit]
         if bad:
             fields.append(f"{p.path} ({', '.join(bad)})")
-    say(unknown, f"{len(unknown)} plan header(s) naming an unknown goal (name a G<n> listed under Goals in {brief}, or add it there)")
-    say(no_serves, f"{len(no_serves)} plan header(s) without a Serves line while {brief} has goals (add `Serves: G<n>`)")
+    say(unknown, f"{len(unknown)} plan header(s) naming an unknown goal (name a {ctx.CFG['goal_prefix']}<n> listed under Goals in {brief}, or add it there)")
+    say(no_serves, f"{len(no_serves)} plan header(s) without a Serves line while {brief} has goals (add `Serves: {ctx.CFG['goal_prefix']}<n>`)")
     say(fields, f"{len(fields)} plan header(s) with State or Next missing or over plan_field_max = {limit} characters "
                 "(one short line each; the detail belongs in the plan's body)")
     unserved = [f"{g} {t}".strip() for g, t in ranked.items() if not any(g in p.serves for p in headed)]
