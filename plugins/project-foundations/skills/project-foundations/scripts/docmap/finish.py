@@ -27,6 +27,7 @@ from .lifecycle import (
     results_index, supersessions,
 )
 from .nearest import Index, code_files, source_units
+from .variants import declared_in
 from .work import live_plans, plan_header
 
 
@@ -409,7 +410,8 @@ def did_you_know(base: str, diff: list[Change], files: list[str]) -> list[str]:
     found = []
     for u in new:
         # its own file is left out: a near copy there is in front of the author, and shared path words would crowd out the rest
-        near = [(s, v) for s, v in index.rank(Counter(u.bag), skip | {u.path}) if s >= floor and not is_test_file(v.path)][:NEIGHBOURS]
+        declared = {v.path for v in declared_in(u.path)}   # said already, with its reason
+        near = [(s, v) for s, v in index.rank(Counter(u.bag), skip | {u.path} | declared) if s >= floor and not is_test_file(v.path)][:NEIGHBOURS]
         if near:
             found.append((near[0][0], u, near))
     if not found:
