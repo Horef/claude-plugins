@@ -63,6 +63,7 @@ DEFAULTS = {
     "lifecycle_strict": False,          # True: missing or stale Status lines are errors, not warnings
     "verify_max_days": 60,              # warn when a "current" doc was last verified longer ago
     "proposal_max_days": 30,            # warn when a "proposal" is older (decided since? then supersede or mark current)
+    "corrections_ignore": [],           # pairs "R30 by R33": R33 names R30 (in a range, say) without correcting it; left out everywhere
     "facts": {},                        # {name = {file, key | pattern, note}} or {files = glob, keys = regex} -> generated facts table
     "facts_out": "docs/FACTS.md",
     "map_files_max": 150,               # MAP.md lists at most this many code files; beyond, the largest folders collapse to one line each

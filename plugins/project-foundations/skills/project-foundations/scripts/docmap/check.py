@@ -18,7 +18,7 @@ from .ctx import (
 from .docs import code_dirs, generated, read_total_limit, read_whole_costs, readme_description, shorter_map_hint
 from .git_ops import conflicted, merged_worktrees, numbered_prefix, old_worklog_entries, worktrees_lacking_links
 from .hints import diff_hints
-from .ids import corrections, id_warnings, missing_result_citations, typed_id_warnings, uncorrected_citations
+from .ids import corrections, id_warnings, missing_result_citations, typed_id_warnings, uncorrected_citations, unknown_ignores
 from .lang_py import file_summary
 from .lifecycle import (
     decided_by_warnings, lifecycle_findings, max_retired_age, result_run_warnings, results_provenance_warnings, retired_docs,
@@ -220,6 +220,9 @@ def ledger_warnings(files: list[str], every: bool) -> list[str]:
     if problems:
         out.append(f"{len(problems)} Corrects/Weakens/Supersedes reference(s) naming no earlier entry (fix the id in a new "
                    f"entry, or the draft before committing): {listed(problems, every)}")
+    if unknown := unknown_ignores():
+        out.append(f"{len(unknown)} corrections_ignore item(s) that name no correction in the ledgers (write \"R30 by R33\": the "
+                   f"corrected entry, then the one that names it; or remove the item): {listed(unknown, every)}")
     if bare := uncorrected_citations(files, found):
         out.append(f"{len(bare)} citation(s) of a corrected entry without naming the correction in the same paragraph, row "
                    f"or item (`get` the entry, then say what still holds): {listed(bare, every)}")
