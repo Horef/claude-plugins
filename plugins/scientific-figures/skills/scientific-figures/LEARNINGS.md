@@ -5,6 +5,7 @@ One line each: `- O<n> <date> [<kind>] <section>: <what happened, what would hav
 Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen N times; ` → <version>` = resolved there.
 
 ## Open
+- O17 2026-12-23 [friction] on 6 new figure tasks no skill beat 7.6.1 in 3 and lost in 1: results without the skill put more of the message on the figure (drop-outs, a missed visit, exact gains, exclusions and symbols explained in place) and typeset their mathematics, while the skill's were cleaner but left it to the caption. Would have helped: a check 'can the reader get the message and the data's gaps without the caption?', and math text by default (skills pilot 2026-12-23, blind judges)
 
 ## Resolved
 - O16 2026-12-09 [missing] lib: no cyclic (phase) colour map that stays visible on white; had to build a CIELAB one by hand for afferent phase on morphologies; also P.nolint on a text does not exempt a LineCollection crossing it (claude-code, DendroGrad) → 7.6.0
