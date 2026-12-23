@@ -160,5 +160,6 @@ Every choice between alternatives about the genome itself, and every gap we fill
 - **Decision:** it runs as designed, with two changes by the owner: the home account is used up first and then reset by him; the GPT judge is GPT-6.3 Astra through Copilot, because Codex is needed elsewhere.
 - **Alternatives:** the uni account (the first proposal); Codex for the judge.
 - **Consequences:** the stop rules in the plan were fixed before the first run and are not changed after it.
+- **Changed the same day, by the owner:** the GPT judge is GPT-6.2 Sol, not Astra (one comparison cost 83 Copilot credits with Astra and 23 with Sol; 36 with Astra would not have fitted the month). The runs are shared between the home and uni accounts and spread evenly over the 5-hour windows, so that other sessions keep room.
 - **Decided by:** Sergiy Horef (2026-12-23, in the session that designed it).
 - **Answers:** PAPER-Q2

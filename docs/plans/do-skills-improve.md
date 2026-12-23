@@ -20,14 +20,16 @@ Ask PAPER-Q2 (Sergiy, 2026-12-23): start the pilot as designed below? (answered:
 | Tasks | 12, six per skill, each with its files and a rubric of outcomes. Written by a model of another family (Gemini) from a two-line description of what the skill is for; it sees no version of the skill and none of our cases. Committed before the first run; a task is dropped only if it cannot run, and the reason is logged |
 | Runs | Sonnet 5.6 at high in all arms, a clean setup that loads only the one version, whose lesson-writing section is taken out in both so that no run writes into this repository; the agent decides by itself whether to use the skill, as in real use. Per task: current twice, frozen twice, no skill once: 60 runs |
 | Checks | What a script can decide comes first (files exist, figures render, the project's tests still pass, links resolve) |
-| Judges | Gemini 4 Neon and GPT-6.3 Astra (through Copilot), neither the family that wrote the skills. Each sees the task, the rubric and two results in random order, with version numbers and skill names removed: 48 comparisons of current with frozen, 24 of current with no skill |
+| Judges | Gemini 4 Neon and GPT-6.2 Sol (through Copilot), neither the family that wrote the skills. Each sees the task, the rubric and two results in random order, with version numbers and skill names removed: 48 comparisons of current with frozen, 24 of current with no skill |
 | A task's verdict | current or frozen when at least 3 of its 4 judgments agree, else a tie |
 
 **Decided in advance.** Go on to the full experiment if current wins at least twice as many tasks as frozen and frozen wins the majority in neither skill. Stop, with a short negative report, if current wins no more tasks than frozen. Anything between is reported as inconclusive. Twelve tasks can show only a large difference: 10 wins of 12 would be needed for p < 0.05 (two-sided sign test).
 
-**Cost.** Not known yet, so two runs come first as a rehearsal and measure it. The runs use the home account to its limit, then again after the owner's manual reset (D17). A run cut short by the limit is thrown away and repeated from the start.
+**Cost.** Not known yet, so two runs come first as a rehearsal and measure it. Measured on the first 17 runs: $0.27 to $1.01 each. The first 33 ran on the home account, the rest on home and uni at an even pace (D17). A run cut short by the limit is thrown away and repeated from the start.
 
 **Frozen before the first run** (2026-12-23): tasks, both versions and the scripts are commit `bc5db1bcfdff` of the pilot's own repository, kept in the owner's Programming folder (`skills-pilot`); the tasks' tree is `350162c7715d`.
+
+**Changed after the first run, before any judgment that counts.** The judging script damaged the XML header of SVG files and one import in both results alike while hiding names; found by the first trial judgment (Astra, one pair), which was thrown away, then fixed. The second judge changed from Astra to Sol for its price. The judges work without shell commands. No task, arm, repetition count or stop rule changed.
 
 **What it cannot show.** One owner, two of 18 skills, tasks invented by a model, one model doing the work. The editing agent (Claude) builds the setup, so the tasks, judgments and scripts are kept for anyone to recount. The owner grading a few pairs himself, blind, would make it stronger; that can wait.
 
