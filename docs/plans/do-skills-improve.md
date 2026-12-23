@@ -27,6 +27,8 @@ Ask PAPER-Q2 (Sergiy, 2026-12-23): start the pilot as designed below? (answered:
 
 **Cost.** Not known yet, so two runs come first as a rehearsal and measure it. The runs use the home account to its limit, then again after the owner's manual reset (D17). A run cut short by the limit is thrown away and repeated from the start.
 
+**Frozen before the first run** (2026-12-23): tasks, both versions and the scripts are commit `bc5db1bcfdff` of the pilot's own repository, kept in the owner's Programming folder (`skills-pilot`); the tasks' tree is `350162c7715d`.
+
 **What it cannot show.** One owner, two of 18 skills, tasks invented by a model, one model doing the work. The editing agent (Claude) builds the setup, so the tasks, judgments and scripts are kept for anyone to recount. The owner grading a few pairs himself, blind, would make it stronger; that can wait.
 
 ## What exists
