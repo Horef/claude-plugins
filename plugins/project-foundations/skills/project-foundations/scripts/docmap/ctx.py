@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 
-DOCMAP_VERSION = "7.2.0"  # the project-foundations release this copy came from; compare with the skill's copy
+DOCMAP_VERSION = "7.3.0"  # the project-foundations release this copy came from; compare with the skill's copy
 ROOT = Path.cwd()
 LAUNCHER = Path(__file__).resolve().parent.parent / "docmap.py"  # the entry script that sits beside this package
 

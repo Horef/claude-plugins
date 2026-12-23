@@ -11,7 +11,8 @@ The one principle behind the rest: **a person or agent writes a judgment once, i
 
 Modes - pick one in Step 0:
 
-- **Bootstrap**: empty or near-empty repo. Create everything from the templates.
+- **Small** (`references/small.md`): one sitting reads it whole. README, AGENTS.md and one check, nothing more.
+- **Bootstrap**: empty or near-empty repo that will grow. Create everything from the templates.
 - **Retrofit**: existing project without this scaffolding. Inventory, consolidate, fill gaps, never lose content.
 - **Upgrade**: the core docs exist (AGENTS.md, STATUS, WORKLOG, DECISIONS) but not the map layer (`tools/docmap.py`, folder READMEs, docstrings, CI check). Add the layer (see "Upgrade procedure").
 - **Audit**: everything exists. Run the checks, find staleness, contradictions and bloat, propose fixes.
@@ -81,7 +82,9 @@ cat .gitignore 2>/dev/null; python3 --version
 
 Read every instruction file and doc before changing anything. Note: languages, env manager, test command, layout, data/output dirs, sensitive material, what works, and which facts are machine-specific (absolute paths, interpreter, host, memory limits) - those will move to `AGENTS.local.md`. Run the test suite once for a baseline; if the declared env isn't available, use a scratch env outside the repo and say so wherever you report results. `docmap.py` needs Python ≥ 3.11 to read its config (it runs on 3.10 with defaults).
 
-Mode: no meaningful code → Bootstrap. Code but no core docs → Retrofit. Core docs but no `tools/docmap.py` → Upgrade. Everything present → Audit.
+**Size first.** A project that one sitting reads whole (about 40 kB of tracked text without data) and that has one line of work is **small**: follow `references/small.md` instead of Steps 2 to 4 and 7 (a complete README, a short AGENTS.md, one check of behaviour; no `docmap.py`, no status or log files). The full layer costs a small project more than it gives. Asked only for a review: write the review, change nothing else.
+
+Mode, for the rest: no meaningful code → Bootstrap. Code but no core docs → Retrofit. Core docs but no `tools/docmap.py` → Upgrade. Everything present → Audit.
 
 ## Step 1 - Interview (short)
 
@@ -110,7 +113,7 @@ Git-ignored directories that docs mention (`data/`, `outputs/`) don't exist in a
 
 ## Step 3 - Write the files
 
-Fill templates with real, specific facts; delete sections that don't apply; no `<placeholder>` may survive (except in `AGENTS.local.example.md`, which is a template); absolute dates (`2026-10-23`). Tracked files must stay machine-independent: where a template needs a path, interpreter or limit, name its `AGENTS.local.md` key.
+Fill templates with real, specific facts; delete sections that don't apply; no `<placeholder>` may survive (except in `AGENTS.local.example.md`, which is a template); absolute dates (`2026-10-23`). Write for the project's readers, in their words: except the one Scaffolding line in AGENTS.md, no file of the project speaks about this skill. Tracked files must stay machine-independent: where a template needs a path, interpreter or limit, name its `AGENTS.local.md` key.
 
 The templates are not in this file: for each module chosen in Step 2, read its template from `templates/` (next to this file; the Template column of the catalogue) when you write that file, and only those. Keep the template's headings and section order; delete a section only when it does not apply.
 

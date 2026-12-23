@@ -9,6 +9,11 @@ Kinds:
 
 Module: the module the row belongs to (`references/modules.md`); `core` rows apply to every project. Skip the rows of modules the project does not have.
 
+## 7.3.0 (2026-12-23)
+| Kind | Module | Change | How |
+|---|---|---|---|
+| auto | core | New small projects get a complete README, a short AGENTS.md and one check instead of the full layer (`references/small.md`) | nothing; a small project that already has the layer keeps it unless its owner wants it smaller: mention it once |
+
 ## 7.2.0 (2026-12-23)
 | Kind | Module | Change | How |
 |---|---|---|---|

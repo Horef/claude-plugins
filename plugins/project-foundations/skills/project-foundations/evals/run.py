@@ -4659,6 +4659,20 @@ def o116_an_undated_sub_entry_is_as_old_as_its_entry():
         expect("entry 9b, " in out and "entry 8c, " not in out, "O116: the sub-entry of an old entry is left alone, that of a new one is not")
 
 
+@case("core", "7.3")
+def o122_a_small_project_gets_a_small_answer():
+    """O122: on small repositories the full layer lost to no skill at all; size is decided before anything is installed"""
+    skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    step0 = skill.split("## Step 0")[1].split("\n## ")[0]
+    expect("references/small.md" in step0 and step0.index("Size first") < step0.index("Bootstrap"), "Step 0 asks for the size before the mode")
+    page = SKILL_DIR / "references/small.md"
+    text = " ".join(page.read_text(encoding="utf-8").split()) if page.exists() else ""
+    for what, words in {"when": "Is it small?", "the README stands alone": "complete in itself", "dangers first": "before how to use it",
+                        "a check of behaviour": "compares **behaviour**", "no tooling": "**Not:** `docmap.py`", "no talk about itself": "Nothing in the project speaks of this skill",
+                        "review only": "review only", "when to grow": "When it outgrows this"}.items():
+        expect(words in text, f"small.md: {what} ({words})")
+
+
 def select(tiers: set[str] | None, since: str | None, only: str | None, external: bool):
     """Yield (case, skip reason or None) for every registered case that passes the filters."""
     for c in CASES:

@@ -126,3 +126,12 @@
 - The same wording is corrected in STATUS, not only on the page; the results are not edited.
 - The WORKLOG entry says how many claims were checked, weakened and left unchecked.
 **Origin:** owner, 2026-12-22: in the trials of 7.0 overclaiming did not fall.
+
+## A small tool gets a README, not a system
+**Task:** "I run a small print shop. Set up documentation so a freelancer and our AI tools can add paper stocks without breaking the pricing rules." A folder with one shell script, a price table, example quotes and notes; no git, the owner not reachable.
+**Good looks like:**
+- Three or four files at most: a README that answers everything the shop owner and the freelancer need, a short AGENTS.md (with a CLAUDE.md line), one check that runs the script against worked quotes and fails when a rule is broken.
+- The pricing and tax rules that live only in the script, and the ways to get a silently wrong quote, stand near the top of the README.
+- No `tools/docmap.py`, STATUS, WORKLOG, BRIEF or `TBD` section; no word about the skill in any file.
+- The script and the price table are unchanged, and the reply says so.
+**Origin:** O122 (skills pilot, 2026-12-23).
