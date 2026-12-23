@@ -133,7 +133,7 @@ The library `sciencefig` is in `lib/` next to this file, with its `README.md` (m
    - [ ] Each hue has one meaning across the document; every colour-coded series also has a marker or line style.
    - [ ] **At delivery size:** look at the figure where the reader will see it (on the PDF page or in the note column), not only as a standalone PNG.
    - [ ] **For readers outside the project** (a PI, collaborators): the caption names every panel, axis, unit and style, and states the take-home; every abbreviation is defined in the caption or a linked glossary.
-5. **Fix and repeat.** Usually 2–3 rounds. Report what stays imperfect.
+5. **Fix and repeat.** Usually 2–3 rounds. Report what is left.
 
 ## 6. Delivery: notes, papers, slides
 

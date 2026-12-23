@@ -56,6 +56,13 @@ By the rule fixed beforehand (stop if current wins no more tasks than frozen) th
 
 Everything needed to recount it is in the pilot's own repository (`RESULT.txt`, `scripts/result.py`).
 
+## Round 2: do the fixed skills at least match no skill? (fixed 2026-12-23, before the first run)
+Approved by the owner with the two fixes (project-foundations 7.3.0, O122; scientific-figures 7.7.0, O17): "yes, please fix the weaknesses", tested on new tasks against no skill.
+- 12 new tasks by the same author from the same brief, other fields and kinds; the same model, setup and judges. Each task twice with the fixed skill, twice without: 48 runs on the home account, 48 judgments. A task is won with at least 3 of its 4 judgments.
+- The skills' names are replaced by plain words this time ("figlib", "setup guide").
+- **Decided in advance.** The fixed versions win at least as many tasks as no skill: release. No skill wins at least twice as many: do not release, the owner decides what becomes of the two skills. Between: release, and say that no gain over no skill is shown.
+- Tasks, versions and scripts are commit `6eb20a28effb` of the pilot's repository, the tasks' tree `98e8a75fc1bb`.
+
 ## What exists
 - The baseline is the tag `phase-1` (2026-11-14). The scope document, the outputs of the 81 judged cases and their grades are in the owner's work folder, outside this repository.
 - Baseline grades of 2026-11-14, by Opus graders and not blind: 61 pass, 17 partial, 3 fail, of 81. They say how the skills did, not whether they improved.
