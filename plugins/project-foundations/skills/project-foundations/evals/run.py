@@ -1076,7 +1076,7 @@ def d1_the_templates_own_status_lines_pass():
             (root / dest).write_text(body.replace("<YYYY-MM-DD>", "2999-01-01"), encoding="utf-8")
         other = (SKILL_DIR / "templates/other-docs.md").read_text(encoding="utf-8")
         forms = re.findall(r"Status: ([a-z]+)", other)
-        expect(bool(forms) and set(forms) <= {"current", "proposal", "superseded", "historical"},
+        expect(bool(forms) and set(forms) <= {"current", "proposal", "parked", "superseded", "historical"},
                f"other-docs.md uses only Status words that `check` accepts (found: {sorted(set(forms))})")
         for rel, st in {"docs/plans/p1.md": "proposal (2999-01-01)", "docs/plans/p2.md": "current (verified 2999-01-01; in progress)",
                         "docs/plans/p3.md": "historical (done 2999-01-01)", "docs/plans/p4.md": "historical (abandoned 2999-01-01: why)",
