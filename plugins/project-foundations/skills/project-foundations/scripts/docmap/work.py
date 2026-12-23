@@ -130,6 +130,22 @@ def goals() -> tuple[dict[str, str], list[str]]:
     return out, twice
 
 
+def kept_up_goals() -> set[str]:
+    """The goals whose entry in the brief says `Kept up by: <how>`: served by routine work, so no plan is owed (O110)."""
+    out, current = set(), None
+    for _n, ln in section(read_masked(ctx.CFG["brief"]), "goals"):
+        current = hit[0] if (hit := goal_in(ln)) else current
+        if current and re.search(r"\bkept up by\b\W{0,4}:\W{0,4}\w", ln, re.I):
+            out.add(current)
+    return out
+
+
+def said() -> list[str]:
+    """The lines under `Said by the owner` in the brief: remarks not placed yet (O120), a template's placeholder left out."""
+    return [ln.strip() for _n, ln in section(read_masked(ctx.CFG["brief"]), "said by the owner")
+            if re.match(r"\s*[-*+]\s+(?!<)\S", ln)]
+
+
 def redefined_goals(files: list[str], ids: list[str]) -> list[str]:
     """"path:line G1" (or "path G1") where a live doc or an index, other than the brief and STATUS, also defines one of the
     goal ids: as a heading, a list item or an id-table row of its own."""
@@ -172,8 +188,9 @@ def is_plan_path(path: str) -> bool:
 class Plan:
     path: str
     title: str
-    status: str                       # current | proposal | "" (no Status line)
+    status: str                       # current | proposal | parked | "" (no Status line)
     header: dict[str, str] = field(default_factory=dict)
+    reason: str = ""                  # a parked plan: what its Status line says after "parked"
 
     @property
     def serves(self) -> list[str]:
@@ -203,13 +220,13 @@ def plan_header(lines: list[str]) -> dict[str, str]:
 
 
 def plans(files: list[str]) -> list[Plan]:
-    """The plans that are not retired: live ones (Status current or proposal), and those with no Status line."""
+    """The plans that are not retired: live ones (Status current or proposal), parked ones, and those with no Status line."""
     out, plans_readme = [], f"{str(ctx.CFG['plans_dir']).rstrip('/')}/README.md"
     for f in files:
         if not is_plan_path(f):
             continue
         st = doc_status(f)
-        if st and st[0] not in ("current", "proposal"):
+        if st and st[0] in ctx.RETIRED:
             continue
         lines = read_masked(f)
         header = plan_header(lines)
@@ -217,12 +234,19 @@ def plans(files: list[str]) -> list[Plan]:
             continue   # the folder's index, not a plan
         h1 = next((ln[2:].strip() for ln in lines if ln.startswith("# ")), "")
         title = h1 or (Path(f).parent.name if Path(f).name == "README.md" else Path(f).stem)
-        out.append(Plan(f, title, st[0] if st else "", header))
+        reason = re.sub(r"^\((.*)\)$", r"\1", st[1].strip(" .")) if st and st[0] == "parked" else ""
+        out.append(Plan(f, title, st[0] if st else "", header, reason))
     return out
 
 
 def live_plans(files: list[str]) -> list[Plan]:
-    return [p for p in plans(files) if p.status]
+    """The plans being worked on or proposed; a parked one is not (`parked_plans`)."""
+    return [p for p in plans(files) if p.status in ("current", "proposal")]
+
+
+def parked_plans(files: list[str]) -> list[Plan]:
+    """Plans put on hold on purpose, `Status: parked (<date>: waits for <what>)` (O116): out of the work table, not retired."""
+    return sorted((p for p in plans(files) if p.status == "parked"), key=lambda p: (p.title.casefold(), p.path))
 
 
 # ---------------------------------------------------------------- ledger entries with ids
@@ -294,9 +318,9 @@ def asks_in(path: str) -> tuple[list[Question], list[int]]:
 
 
 def asking_docs(files: list[str]) -> list[str]:
-    """Where a question is listed from: the live plans and the brief."""
+    """Where a question is listed from: the live and the parked plans, and the brief."""
     brief = ctx.CFG["brief"]
-    return list(dict.fromkeys([p.path for p in live_plans(files)] + ([brief] if brief in files else [])))
+    return list(dict.fromkeys([p.path for p in live_plans(files) + parked_plans(files)] + ([brief] if brief in files else [])))
 
 
 def answers() -> dict[str, list[Entry]]:
@@ -365,7 +389,8 @@ def findings(files: list[str], every: bool) -> tuple[list[str], list[str]]:
     brief, limit = ctx.CFG["brief"], ctx.CFG["plan_field_max"]
     ranked, twice = goals()
     every_plan = plans(files)
-    live = [p for p in every_plan if p.status]
+    live = [p for p in every_plan if p.status in ("current", "proposal")]
+    held = {g for p in every_plan if p.status == "parked" for g in p.serves} | kept_up_goals()
     headed = [p for p in live if p.header]
     say(twice, f"{len(twice)} goal id(s) used twice in {brief} (each goal needs its own id)")
     prefix = ctx.CFG["goal_prefix"]
@@ -391,8 +416,8 @@ def findings(files: list[str], every: bool) -> tuple[list[str], list[str]]:
     say(no_serves, f"{len(no_serves)} plan header(s) without a Serves line while {brief} has goals (add `Serves: {ctx.CFG['goal_prefix']}<n>`)")
     say(fields, f"{len(fields)} plan header(s) with State or Next missing or over plan_field_max = {limit} characters "
                 "(one short line each; the detail belongs in the plan's body)")
-    unserved = [f"{g} {t}".strip() for g, t in ranked.items() if not any(g in p.serves for p in headed)]
-    say(unserved, f"{len(unserved)} goal(s) that no live plan serves (plan the work, or drop or reorder the goal in {brief})")
+    unserved = [f"{g} {t}".strip() for g, t in ranked.items() if g not in held and not any(g in p.serves for p in headed)]
+    say(unserved, f"{len(unserved)} goal(s) that no live plan serves (plan the work, drop or reorder the goal in {brief}, or say `Kept up by: <how>` in its entry when routine work serves it)")
     old = [p.path for p in live if not p.header] if headed or ranked else []
     say(old, f"{len(old)} live plan(s) have no header (Serves, Question, State, Next); add it so that STATUS lists them")
     listed_docs = set(lifecycle_docs(files))

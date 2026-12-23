@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from . import ctx, status_block
 from .archive import relink
-from .ctx import BEGIN, MONTHS, git_out, git_run, limit_opt, parse_flags, self_cmd, strip_block, tokens, tracked_files
+from .ctx import BEGIN_MARK, MONTHS, git_out, git_run, limit_opt, parse_flags, self_cmd, strip_block, tokens, tracked_files
 from .docs import doc_entries, generated
 from .ids import corrections
 from .lang_py import Graph, analyse, find_defs
@@ -50,7 +50,7 @@ def heal_generated_conflicts(files) -> tuple[list[str], list[str]]:
         text = (ctx.ROOT / f).read_text(encoding="utf-8")
         ours = CONFLICT_RE.sub(lambda m: m.group(1), text)
         theirs = CONFLICT_RE.sub(lambda m: m.group(2), text)
-        if f in whole or (BEGIN in ours and strip_block(ours) == strip_block(theirs)):
+        if f in whole or (BEGIN_MARK.search(ours) and strip_block(ours) == strip_block(theirs)):
             (ctx.ROOT / f).write_text(ours, encoding="utf-8")
             healed.append(f)
         else:

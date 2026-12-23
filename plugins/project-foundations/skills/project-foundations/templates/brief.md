@@ -11,7 +11,7 @@ Status: current (verified <YYYY-MM-DD>)
 
 ## Goals
 In order of importance now. Plans name the goal they serve (`Serves: G1`); an id is never reused.
-- **G1. <Goal>.** Why: <what it gives the purpose>. We will know by: <observable, checkable>.
+- **G1. <Goal>.** Why: <what it gives the purpose>. We will know by: <observable, checkable>. <Only for a goal that routine work serves, with no plan of its own: Kept up by: <how>.>
 - **G2. <Goal>.** Why: <...>. We will know by: <...>.
 
 Later, not now: <directions that must not be started yet, and what they wait for>.
@@ -24,6 +24,10 @@ Later, not now: <directions that must not be started yet, and what they wait for
 
 ## Constraints
 <Data sensitivity, compute, deadlines, platforms.>
+
+## Said by the owner
+<What the person said in passing about aims, preferences or what counts as success, and that has no place yet: word for word, the same day. `start` shows these lines to every session. Once a goal, belief, plan or rule carries it (quoted and dated there), delete the line.>
+- <YYYY-MM-DD> (<who>): "<their words>"
 
 ## Open questions
 - Ask <TAG>-Q1 (<who>, <YYYY-MM-DD>): <question; what it blocks>

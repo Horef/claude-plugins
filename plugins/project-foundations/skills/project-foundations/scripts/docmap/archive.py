@@ -9,7 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import ctx
-from .ctx import BEGIN, END, FENCED_CODE, GENERATED_BLOCK, INLINE_CODE, RETIRED, git_out, matches, self_cmd, tracked_files, under
+from .ctx import BEGIN_MARK, END, FENCED_CODE, GENERATED_BLOCK, INLINE_CODE, RETIRED, git_out, matches, self_cmd, tracked_files, under
 from .docs import build_archive_readme
 from .lifecycle import append_only_log, doc_status, retired_docs
 from .work import held_docs
@@ -211,8 +211,8 @@ def rewrite_paths(f: str, text: str, moved: dict[str, str], record_only: bool = 
         return PATH_TOKEN.sub(fix, ln)
     out, in_block, fence = [], False, None
     for n, ln in enumerate(text.split("\n"), 1):
-        if BEGIN in ln or END in ln:   # generated blocks are left to `update`
-            in_block = BEGIN in ln
+        if BEGIN_MARK.search(ln) or END in ln:   # generated blocks are left to `update`
+            in_block = bool(BEGIN_MARK.search(ln))
             out.append(ln)
             continue
         if in_block:
@@ -277,7 +277,7 @@ def archive_mentions(files: list[str], moved: dict[str, str], texts: dict[str, s
         text = texts[f] if texts and f in texts else text_file(f)   # the same text-file test as the rewriter
         if text is None:
             continue
-        text = re.sub(re.escape(BEGIN) + r".*?" + re.escape(END), lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+        text = GENERATED_BLOCK.sub(lambda m: "\n" * m.group(0).count("\n"), text)
         d = Path(f).parent.as_posix()
 
         def drop_link(m):

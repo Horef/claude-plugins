@@ -33,10 +33,18 @@ from .work import live_plans, plan_header
 
 FINISH_USAGE = "usage: docmap.py finish [--base REF] [--staged]"
 ITEMS, NEIGHBOURS = 5, 3          # "Did you know" shows this many new things, each with this many existing ones
-QUESTIONS = """Three questions a diff cannot answer:
-  - Was a choice made between alternatives? Then it is a D entry.
-  - Did something users see change? Then README, guide or CHANGELOG.
-  - Did a belief or a goal move? Then BELIEFS or BRIEF."""
+
+
+def questions() -> str:
+    """What only the author knows; it names the beliefs page only where the project keeps one (O112), and asks for what the
+    person said in passing, which no file shows (O120)."""
+    kept = beliefs.beliefs_present()
+    return ("Three questions a diff cannot answer:\n"
+            "  - Was a choice made between alternatives? Then it is a D entry.\n"
+            "  - Did something users see change? Then README, guide or CHANGELOG.\n"
+            f"  - Did a goal{' or a belief' if kept else ''} move, or did the person say something about aims, preferences or what "
+            f"counts as success? Then {'BELIEFS or ' if kept else ''}BRIEF; what has no place yet goes there in their words, "
+            "under `Said by the owner`.")
 
 
 class Change(NamedTuple):
@@ -491,7 +499,7 @@ def cmd_finish(args):
     if not diff:
         print(f"finish: nothing changed since {short} ({why})")
         if commits > 0:
-            print(QUESTIONS)
+            print(questions())
         return
     what = "the index (staged)" if snapshot else "the working tree (committed, staged, unstaged, untracked)"
     print(f"finish: {what} against {short} ({why}): {len(diff)} changed file{'' if len(diff) == 1 else 's'}")
@@ -512,5 +520,5 @@ def cmd_finish(args):
         print(line)
     for line in did_you_know(base, diff, files):
         print(line)
-    print(QUESTIONS)
+    print(questions())
     sys.exit(1 if owed else 0)

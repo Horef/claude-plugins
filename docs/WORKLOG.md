@@ -2,6 +2,16 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-23 - project-foundations 7.2.0: what the owner says is kept
+
+Owner: take the notes from the simple_complex_v1 and DendroGrad upgrades first, and the goal warning; then the pilot.
+- All 13 open notes (O109-O121) in one pass. New: `Said by the owner` in the brief, shown by `start`, asked for by `finish`; corrections reach the people who were told the old reading; parked plans; `Kept up by:` for goals. Fixed: a note after a sibling's path hid the sibling, `until <event>` and `re-confirm by <date>`, the block marker's path, undated sub-entries, Python 3.11 syntax, `start` cutting work lines to stumps.
+- Trying it read-only on both projects showed two flaws in the first draft (a path wrong on one machine failed `check` under `fix_as_errors`; `start` dropped worktrees and beliefs too early), fixed before release. simple_complex_v1's search of DendroGrad had been silently broken by a note after the path; 7.2 reads it. In DendroGrad `start` still cuts the State lines, now to 76 instead of 60 characters, for 16 live plans; parking some would help more.
+- This repository: goals 3-5 say how they are kept up, so `docmap.py check` has no warning left.
+Commands: `evals/run.py` 714 ok, 0 failures, nothing skipped, in 37 s with its five groups side by side; the 10 new cases fail on 7.1.0 (20 assertions); `loop.py check --base origin/main` 0/0; `docmap.py check` 0/0.
+Claims check, short form: 3 checked (the two projects' counts, Python 3.12 needed by 7.0 and 7.1, the new cases failing on 7.1.0), all hold; the rest of the change table not checked against the source.
+Next: the pilot, designed in `docs/plans/do-skills-improve.md`, once the owner has looked at it (PAPER-Q2).
+
 ## 2026-12-22 (night) - this repository upgraded to project-foundations 7.1 (from 6.8.0)
 
 Owner: approved the upgrade, and the merge after a summary of what moved out of `AGENTS.md`.

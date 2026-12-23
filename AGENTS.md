@@ -45,7 +45,7 @@ Each in one line; the reasons and details are in `docs/MAINTENANCE.md`. They hol
 ## Before you finish
 - `docmap.py finish` lists what this change still owes; "What to do when" in `docs/MAINTENANCE.md` has the rest (a new skill, a mod's guide page, a decision). Settle it in the same commit.
 - Before every commit: `loop.py check`, `docmap.py update` + `check`, the evals of the units you changed, `git diff --check`.
-- Close the unit of work: the plan's `State` and `Next`, the unit's row in `docs/STATUS.md`, an entry at the top of `docs/WORKLOG.md` with commands and results. A question for the owner gets an id: `Ask <TAG>-Q1 (<who>, <date>): ...` in the plan.
+- Close the unit of work: the plan's `State` and `Next`, the unit's row in `docs/STATUS.md`, an entry at the top of `docs/WORKLOG.md` with commands and results. A question for the owner gets an id: `Ask <TAG>-Q1 (<who>, <date>): ...` in the plan; what the owner said about aims or preferences is written down the same day, in his words.
 
 ## Git
 - One unit, one logical change per commit. Summary ≤ 72 characters, starting with the unit and version when one changes (`project-foundations 5.2.0: templates on demand`); body says why and cites O-ids and D-ids.

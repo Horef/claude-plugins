@@ -25,6 +25,7 @@ from .lifecycle import (
     results_title_warnings, workflow_card_warnings,
 )
 from .public import public_check
+from .search import sibling_warnings
 from .users import guide_warnings, readme_status_warnings
 
 
@@ -106,12 +107,13 @@ REVIEW = re.compile(r"no Status line in its first lines|Status current without a
                     r"|without naming the correction|not in the RESULTS log|naming no earlier entry"
                     r"|citing evidence that a later entry corrects|a belief and are not in its For/Against"
                     r"|with no uncorrected For evidence|missing or stock value|not checked for more than verify_max_days")
-OWNER = re.compile(r"proposal open for \d+ days|agents read it whole every time|files agents read whole at session start"
+OWNER = re.compile(r"proposal open for \d+ days|parked for \d+ days|parked without a date|agents read it whole every time|files agents read whole at session start"
                    r"|AGENTS\.md is over \d+ lines|public export would leak|provenance; set results_provenance_since"
                    r"|has no Decided by line|no Decided by line and \d+ people|set results_title_since"
                    r"|over beliefs_max|AGENTS\.md is over \d+ bytes")
 NOT_PROMOTED = re.compile(r" is missing; create it from | lacks .+ \(see |retired docs in live folders|which is merged into"
-                          r"|lacking configured worktree_links|over readme_description_max|longer than results_title_max")   # an upgrade must not turn CI red over old text
+                          r"|lacking configured worktree_links|over readme_description_max|longer than results_title_max"
+                          r"|`find` does not search it")   # an upgrade must not turn CI red over old text
 # goals, plans, questions and variants (7.0): their key phrases live beside the messages
 REVIEW = re.compile(f"{REVIEW.pattern}|{work.REVIEW_TEXT}")
 OWNER = re.compile(f"{OWNER.pattern}|{work.OWNER_TEXT}|{variants.OWNER_TEXT}")
@@ -328,6 +330,8 @@ def cmd_check(args):
         for w in more_warnings:
             warn(3, w)
     for w in belief_warnings(every) + name_warnings(every):   # both silent unless the project has the file
+        warn(3, w)
+    for w in sibling_warnings():
         warn(3, w)
     public_errors, public_warnings = public_check()   # the public module: silent unless [tool.docmap.public] exists
     errors += public_errors

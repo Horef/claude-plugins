@@ -12,6 +12,7 @@ from pathlib import Path
 from . import ctx
 from . import beliefs
 from .ctx import git_run, self_cmd
+from .ids import CORRECTION_FIELD
 from .docs import dig
 from .lifecycle import PROVENANCE_FIELDS, result_run_warnings, results_entries, results_index, title_parts
 
@@ -330,5 +331,8 @@ def cmd_results(args):
     clean = entry.replace("**", "")
     lacking = [name for name, rx in PROVENANCE_FIELDS if not rx.search(clean)]
     print(f"{path}: added '{heading}' (line {start}); `python {self_cmd()} update` refreshes the index")
+    if corrected := [ln for ln in clean.splitlines() if CORRECTION_FIELD.match(ln)]:   # the records are marked; people are not (O121)
+        print(f"This entry corrects an earlier reading ({corrected[0].strip(' -')[:120]}): tell the person if they were given the old one, "
+              "in a chat or a report, and say how many cases the new one rests on.")
     if lacking:
         print(f"warning: entry {number} lacks provenance field(s): {', '.join(lacking)} (check will warn)", file=sys.stderr)
