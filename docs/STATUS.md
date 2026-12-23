@@ -13,10 +13,7 @@ Updated 2026-12-23. What is true now; history is in `docs/WORKLOG.md`, per-versi
 | Work | Serves | Question | State | Next |
 |---|---|---|---|---|
 | [project-foundations 7 in real use, and a check on overclaiming](plans/foundations-in-use.md) | G1 | Does version 7 make projects a shared mind outside the trial, and can summaries be kept from claiming more than their sources? | 7.2.0 released; 3 projects upgraded, and 2 report many too-strong claims caught by the claims check. Trial of 7.0: worse at first (8.2 against 8.7 of 10), 9.7 against 9.0 once corrected. | watch in real work whether passing remarks and corrections now reach the next session and the owner; a pass when notes ripen. |
-| [Do the skills get better? The evidence, and a possible paper](plans/do-skills-improve.md) | G2 | Are current versions of the skills better than frozen earlier ones, and is the record of this loop worth a paper? | Open. Blind comparison of the restructured units only (2026-11-15, 33 cases, model judges): new better 14, old better 6, tie 13. No whole-genome comparison with a frozen version. | the owner looks at the pilot's design below, then it runs: 2 skills, 12 held-out tasks, current against frozen versions, graded blind. If current is no better, a short negative report. |
-
-## Questions waiting for an answer
-- **PAPER-Q2** (Sergiy, since 2026-12-23): start the pilot as designed below? [do-skills-improve.md](plans/do-skills-improve.md)
+| [Do the skills get better? The evidence, and a possible paper](plans/do-skills-improve.md) | G2 | Are current versions of the skills better than frozen earlier ones, and is the record of this loop worth a paper? | Open. Blind comparison of the restructured units only (2026-11-15, 33 cases, model judges): new better 14, old better 6, tie 13. No whole-genome comparison with a frozen version. | run and grade the pilot (started 2026-12-23): 2 skills, 12 held-out tasks, current against frozen versions, blind. If current is no better, a short negative report. |
 <!-- docmap:end -->
 
 ## Next actions

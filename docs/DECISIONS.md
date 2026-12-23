@@ -20,6 +20,7 @@ Every choice between alternatives about the genome itself, and every gap we fill
 | D14 | gemini-consult: one consult CLI, three backends (2026-12-05; status: accepted) |
 | D15 | The genome as a shared mind: project-foundations 7, and general at the second case (2026-12-22; status: accepted) |
 | D16 | The purpose and order of goals are confirmed; the paper's pilot runs (2026-12-22; status: accepted) |
+| D17 | The skills pilot starts, on the home account, with Astra as the second judge (2026-12-23; status: accepted) |
 <!-- docmap:end -->
 
 ## D1. This repository is the genome (2026-10-30; status: accepted, confirmed by owner 2026-10-30)
@@ -153,3 +154,11 @@ Every choice between alternatives about the genome itself, and every gap we fill
 - **Consequences:** the pilot's result decides whether the paper goes on or ends as a short negative report.
 - **Decided by:** Sergiy Horef (2026-12-22, in the session of the upgrade).
 - **Answers:** GENOME-Q1, PAPER-Q1
+
+## D17. The skills pilot starts, on the home account, with Astra as the second judge (2026-12-23; status: accepted)
+- **Context:** the pilot approved in D16 had a design (`docs/plans/do-skills-improve.md`, "The pilot") that waited for the owner.
+- **Decision:** it runs as designed, with two changes by the owner: the home account is used up first and then reset by him; the GPT judge is GPT-6.3 Astra through Copilot, because Codex is needed elsewhere.
+- **Alternatives:** the uni account (the first proposal); Codex for the judge.
+- **Consequences:** the stop rules in the plan were fixed before the first run and are not changed after it.
+- **Decided by:** Sergiy Horef (2026-12-23, in the session that designed it).
+- **Answers:** PAPER-Q2
