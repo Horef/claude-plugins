@@ -5,6 +5,7 @@ One line each: `- O<n> <date> [<kind>] <section>: <what happened, what would hav
 Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen N times; ` → <version>` = resolved there.
 
 ## Open
+- O122 2026-12-23 [failure] small projects get more than they can carry: on 6 new repositories of at most 15 files, no skill beat 7.2.0 in 4, won by it in 1; judges named docmap copied into a 6-file app (47 new files), the answer spread over many files, a TBD section, session rituals, and the skill's own name and tools mentioned to the client. Would have helped: a size gate (tiny project: README, AGENTS.md and one check, no docmap, no BRIEF/STATUS/WORKLOG) and a rule never to name the skill or its tools in the person's documents (skills pilot 2026-12-23, blind judges)
 
 ## Resolved
 - O121 2026-12-23 [missing] Advice given in chat is never corrected by the records. On 2026-12-22 the lead told the owner, from two checks, that blocks of training change a warm cell too little to test; R139 showed the opposite the next morning. The entry R137 got its CORRECTED mark, but nothing asks 'who was told the old reading?'. Would have helped: 'results add' with 'Corrects:' reminding the agent to tell the person, and a rule that a recommendation in chat names how many cases it rests on. (DendroGrad) → 7.2.0

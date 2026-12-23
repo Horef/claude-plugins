@@ -13,10 +13,10 @@ Updated 2026-12-23. What is true now; history is in `docs/WORKLOG.md`, per-versi
 | Work | Serves | Question | State | Next |
 |---|---|---|---|---|
 | [project-foundations 7 in real use, and a check on overclaiming](plans/foundations-in-use.md) | G1 | Does version 7 make projects a shared mind outside the trial, and can summaries be kept from claiming more than their sources? | 7.2.0 released; 3 projects upgraded, and 2 report many too-strong claims caught by the claims check. Trial of 7.0: worse at first (8.2 against 8.7 of 10), 9.7 against 9.0 once corrected. | watch in real work whether passing remarks and corrections now reach the next session and the owner; a pass when notes ripen. |
-| [Do the skills get better? The evidence, and a possible paper](plans/do-skills-improve.md) | G2 | Are current versions of the skills better than frozen earlier ones, and is the record of this loop worth a paper? | Open. Blind comparison of the restructured units only (2026-11-15, 33 cases, model judges): new better 14, old better 6, tie 13. No whole-genome comparison with a frozen version. | the owner looks at the pilot's design below, then it runs: 2 skills, 12 held-out tasks, current against frozen versions, graded blind. If current is no better, a short negative report. |
+| [Do the skills get better? The evidence, and a possible paper](plans/do-skills-improve.md) | G2 | Are current versions of the skills better than frozen earlier ones, and is the record of this loop worth a paper? | Pilot done 2026-12-23 (2 skills, 12 new one-shot tasks): no gain shown. Current won 4 tasks, the pre-loop version 5, 3 ties; no skill beat current 7 to 2, 3 ties. Limits in the plan. | the stop rule holds: no full experiment as planned. The owner decides on a short negative note, and whether to test what the pilot could not: the second agent's work in a project (PAPER-Q3). |
 
 ## Questions waiting for an answer
-- **PAPER-Q2** (Sergiy, since 2026-12-23): start the pilot as designed below? [do-skills-improve.md](plans/do-skills-improve.md)
+- **PAPER-Q3** (Sergiy, since 2026-12-23): a short negative note, a test of the follow-up agent, both, or neither? [do-skills-improve.md](plans/do-skills-improve.md)
 <!-- docmap:end -->
 
 ## Next actions
@@ -42,7 +42,7 @@ Questions with an id are in the block above; here only what came from elsewhere.
 | CI | steps in `.github/ci.sh` (check.yml calls its stages); `bash .github/ci.sh --container` reproduces them in a Linux container: all stages passed on 2026-12-08, as on GitHub (model-router not run in both) |
 | Marketplace | 18 plugins, all adopted; installed in the personal, uni and home accounts |
 | Guide site (D13) | https://horef.github.io/claude-plugins/ from `site/`; owner guide for project-foundations at `project-foundations.html` |
-| Judged cases (`evals/cases.md`) | the 81 cases of 2026-11-14 graded once, not blind; restructures and description changes are compared blind before they merge. Not repeated per unit (`docs/plans/do-skills-improve.md`) |
+| Judged cases (`evals/cases.md`) | the 81 cases of 2026-11-14 graded once, not blind; on 12 new tasks (2026-12-23) two current skills did no better than their first versions, and no skill did at least as well; restructures and description changes are compared blind before they merge. Not repeated per unit (`docs/plans/do-skills-improve.md`) |
 
 ## Units
 One row per unit: version (from `plugin.json`), the latest verification only, what is still unverified. Open observations: `loop.py status`.

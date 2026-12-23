@@ -2,6 +2,16 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-23 (evening) - the skills pilot: no gain shown
+
+Owner: approved the design, chose home and uni at an even pace and Sol as the GPT judge (D17).
+- 12 tasks by Gemini 4 Neon, frozen and fingerprinted before the first run; 60 runs with Sonnet 5.6 (none failed; 3 cut short by a limit and repeated), 72 blind judgments by Gemini 4 Neon and GPT-6.2 Sol.
+- Current against the version before the loop: 4 wins, 5 losses, 3 ties. Current against no skill: 2 wins, 7 losses, 3 ties. By the rule fixed beforehand: stop. A flaw in the name-hiding makes the first verdict less safe; both are in `docs/plans/do-skills-improve.md` with what was not tested.
+- Lessons noted: project-foundations O122, scientific-figures O17, strange-loop O35.
+Commands: `scripts/run.py`, `pace.py`, `judge.py`, `checks.py`, `result.py` in the pilot's own repository. Cost: $38 of runs at list prices, 753 Copilot credits.
+Claims check, short form: the win counts, the sensitivity figures and the medians compared with `RESULT.txt` and the scripts' output; the judges' reasons are a reading of their texts, not a count.
+Next: PAPER-Q3; a reflection pass on the three lessons.
+
 ## 2026-12-23 - project-foundations 7.2.0: what the owner says is kept
 
 Owner: take the notes from the simple_complex_v1 and DendroGrad upgrades first, and the goal warning; then the pilot.
