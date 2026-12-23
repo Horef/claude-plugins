@@ -26,6 +26,8 @@ In the same commit as the change that requires it.
 | finish a line of work | its plan's Status becomes `historical (done <date>)`; move its open questions first, with their ids; then `docmap.py archive --apply` |
 | finish a unit of work | the plan's `State` and `Next`; the unit's row in `docs/STATUS.md` (overwrite); a new entry at the top of `docs/WORKLOG.md` with commands and results |
 | hear the owner change a goal, its order or its reason | `docs/BRIEF.md`, in his own words with the date; then the `Serves` lines of the plans it touches |
+| hear the owner say something about aims, preferences or what counts as success, however briefly | the same day, word for word, into the place that carries it, or as a line under `Said by the owner` in `docs/BRIEF.md` until it has one |
+| put a line of work on hold | its plan's Status becomes `parked (<date>: waits for <what>)` |
 | need an answer from the owner | `Ask <TAG>-Q1 (<who>, <date>): <question>` in the plan or the brief, with what you do meanwhile; the decision that settles it says `Answers: <TAG>-Q1` |
 | choose between alternatives about the genome itself | the next D entry in `docs/DECISIONS.md`, with **Decided by** naming who made the call (the owner, his father, or an agent's provisional choice) |
 | supersede a decision | the old entry's status says `superseded by D<n>`, or `partly superseded by D<n>: <which part>`; then the live docs `check` lists |

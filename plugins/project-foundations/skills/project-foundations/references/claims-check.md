@@ -1,10 +1,10 @@
 # The claims check: does the summary say more than its source?
 
-Status: current (verified 2026-12-22). Run it before a milestone or a write-up, on the claims people will act on. With ten claims it costs one short agent session; the short form costs a few minutes.
+Status: current (verified 2026-12-23). Run it before a milestone or a write-up, on the claims people will act on. With ten claims it costs one short agent session; the short form costs a few minutes.
 
 Summaries drift upwards: "one run, one start" becomes "holds", "not shown" becomes "shown not", and each copy looks more certain than the last. `check` cannot see this, because it judges form. In the trial of version 7 the new structure alone did not reduce it (claims beyond their source per report, version 7 against the one before: 3.3 against 2.3 at the first try, 3.7 against 4.0 after a correction; three readers each, one repository). So a second pair of eyes compares claim and source.
 
-How well it works is known from one small trial: ten claims about one repository, five of them written to say too much, given to a light model. It proposed a weaker wording for all five and rejected none of the other five; one of the five it still called "holds", so the task below was sharpened afterwards (that version has not been tried).
+How well it works: in the first two real uses, both on pages written during an upgrade, 5 of 10 claims in one project and 10 of 10 in the other said more than their source or held only in other words (as those sessions reported; not checked again here). Before that, one small trial: ten claims about one repository, five of them written to say too much, given to a light model. It proposed a weaker wording for all five and rejected none of the other five; one of the five it still called "holds", so the task below was sharpened afterwards.
 
 ## How
 1. **List at most ten claims**, the strongest first, each with the id of its source. Take them from what people will read or act on: STATUS, the plans' `State` lines, `docs/BELIEFS.md`, the README, the draft report. Copy each claim word for word. A claim with no source goes on the list too, marked "no source".

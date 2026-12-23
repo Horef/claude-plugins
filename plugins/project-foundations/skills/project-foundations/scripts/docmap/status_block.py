@@ -10,9 +10,9 @@ import re
 from pathlib import Path
 
 from . import ctx
-from .ctx import BEGIN, END, git_run, replace_block
+from .ctx import BEGIN_MARK, END, GENERATED_BLOCK, git_run, replace_block
 from .variants import accepted_roots, variants
-from .work import QUESTION_ID, cut, goal_id, goals, is_plan_path, live_plans, open_questions
+from .work import QUESTION_ID, cut, goal_id, goals, is_plan_path, live_plans, open_questions, parked_plans
 
 QUESTION_CUT = 200   # characters of a question's text in the block
 
@@ -30,6 +30,11 @@ def link_to(path: str) -> str:
 def pipes(text: str) -> str:
     """A table cell: a `|` not escaped yet is escaped."""
     return re.sub(r"(?<!\\)\|", r"\\|", text)
+
+
+def plain_title(title: str) -> str:
+    """A plan's title as the text of a link: its own links reduced to their words, brackets turned into parentheses."""
+    return re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", title).replace("[", "(").replace("]", ")")
 
 
 def work_rows(files: list[str]) -> list:
@@ -50,13 +55,15 @@ def body(files: list[str]) -> str:
         who = any(p.header.get("who") for p in rows)
         table = ["| Work | Serves | Question | State | Next |" + (" Who |" if who else ""), "|---|---|---|---|---|" + ("---|" if who else "")]
         for p in rows:
-            title = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", p.title).replace("[", "(").replace("]", ")")
-            cells = [f"[{title}]({link_to(p.path)})" + (" (proposal)" if p.status == "proposal" else ""),
+            cells = [f"[{plain_title(p.title)}]({link_to(p.path)})" + (" (proposal)" if p.status == "proposal" else ""),
                      ", ".join(p.serves) or p.header.get("serves", ""), relinked(p.header.get("question", ""), p.path),
                      cut(relinked(p.header.get("state", ""), p.path), limit), cut(relinked(p.header.get("next", ""), p.path), limit)]
             cells += [p.header.get("who", "")] if who else []
             table.append("| " + " | ".join(map(pipes, cells)) + " |")
         parts.append("## Work\n" + "\n".join(table))
+    if parked := parked_plans(files):
+        parts.append("## Parked\n" + "\n".join(f"- [{plain_title(p.title)}]({link_to(p.path)}): {cut(relinked(p.reason, p.path), limit) or 'no reason given'}"
+                                                for p in parked))
     if questions := open_questions(files)[0]:
         parts.append("## Questions waiting for an answer\n" + "\n".join(
             f"- **{q.id}** ({q.who}, since {q.date}): {cut(relinked(q.text, q.path), QUESTION_CUT)} "
@@ -77,14 +84,14 @@ def page(files: list[str]) -> tuple[str, str] | None:
     if not p.is_file():
         return None
     text = p.read_text(encoding="utf-8")
-    if BEGIN not in text or END not in text:
+    if not BEGIN_MARK.search(text) or END not in text:
         return None
     return path, replace_block(text, body(files))
 
 
 def inside(text: str) -> list[str]:
     """The non-blank lines between the markers."""
-    m = re.search(re.escape(BEGIN) + r"(.*?)" + re.escape(END), text, re.S)
+    m = GENERATED_BLOCK.search(text)
     return [ln.rstrip() for ln in m.group(1).splitlines() if ln.strip()] if m else []
 
 
@@ -96,11 +103,13 @@ def current() -> list[str]:
 def generated_shape(line: str) -> bool:
     """True for a line that only `update` writes: the block's headings and table head, a row that links to a plan, a goal,
     question or variant bullet. An earlier update, from a header not committed yet, can have left it."""
-    if line in ("## Goals", "## Work", "## Questions waiting for an answer", "## Variants to merge") \
+    if line in ("## Goals", "## Work", "## Parked", "## Questions waiting for an answer", "## Variants to merge") \
             or line.startswith("| Work | Serves | Question | State | Next |"):
         return True
     if row := re.match(r"^\| \[[^\]]*\]\(([^)\s]+)\)", line):
         return is_plan_path(os.path.normpath(Path(ctx.CFG["status"]).parent / row.group(1)).replace(os.sep, "/"))
+    if parked := re.match(r"^- \[[^\]]*\]\(([^)\s]+)\): ", line):
+        return is_plan_path(os.path.normpath(Path(ctx.CFG["status"]).parent / parked.group(1)).replace(os.sep, "/"))
     return bool(re.match(rf"^- (?:\*\*{QUESTION_ID}\*\* \(|{goal_id()}(?:\. |$)|`[^`]+`: variant of `[^`]+`)", line))
 
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import ctx
 from .ctx import (
-    BEGIN, CODE_EXT, END, RETIRED, STATUS_LINE, git_out, mask_markdown, matches, replace_block, self_cmd,
+    BEGIN, BEGIN_MARK, CODE_EXT, END, GENERATED_BLOCK, RETIRED, STATUS_LINE, git_out, mask_markdown, matches, replace_block, self_cmd,
     short, tokens, tracked_files, under,
 )
 from .ids import corrected_mark, corrections, entry_label
@@ -49,7 +49,7 @@ def code_dirs(files: list[str]) -> list[str]:
             dirs.add(d)
         elif Path(f).name == "README.md":
             text = (ctx.ROOT / f).read_text(encoding="utf-8", errors="replace")
-            if BEGIN in text and FOLDER_TABLE_HEAD in text:
+            if BEGIN_MARK.search(text) and FOLDER_TABLE_HEAD in text:
                 dirs.add(d)
     return sorted(d for d in dirs if not matches(d, ctx.CFG["readme_exempt"]) and not under(d, ctx.CFG["archive_dir"]))
 
@@ -231,7 +231,7 @@ ARCHIVE_HEAD = "| File | Original path | Moved | Status |"
 
 def archive_rows(text: str) -> dict[str, tuple[str, str]]:
     """{file: (original path cell, date moved)} from the generated table of an archive README."""
-    block = re.search(re.escape(BEGIN) + r"(.*?)" + re.escape(END), text, re.S)
+    block = GENERATED_BLOCK.search(text)
     out = {}
     for ln in (block.group(1).splitlines() if block else []):
         if m := re.match(r"^\| `([^`]+)` \| (.*?) \| (\d{4}-\d{2}-\d{2}) \|", ln):

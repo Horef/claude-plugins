@@ -5,7 +5,7 @@ Status: current (verified 2026-12-22). Run it at a milestone, after an upgrade, 
 `check` finds what is broken. Only a reader who knows nothing finds what is missing, unclear or contradictory. So give the repository to a fresh agent with no memory of it and ask.
 
 ## How
-1. Start a new agent in the repository (a subagent works if it gets nothing but the text below). It may read what a clone plus `AGENTS.local.md` gives: no memory folders, no chat history, no other repositories except the declared siblings. Read-only; no jobs.
+1. Start a new agent in the repository (a subagent works if it gets nothing but the text below). It may read what a clone plus `AGENTS.local.md` gives: no memory folders, no chat history, no other repositories except the declared siblings. Read-only; no jobs. Let it run, without asking, the commands the routine needs: `git status` and `git log`, `docmap.py start`, `find`, `get`, `show`, `check`, and reading files; a refused `start` spoils the test.
 2. Give it the task below, unchanged.
 3. Read its answers against what you know. For purpose and priorities, ask the owner to look: they are the one who has been carrying them.
 4. Every wrong, low-confidence or expensive answer is a repair at the source, usually a missing Purpose, a plan header, a belief or a name; not a new page. Fix contradictions first.

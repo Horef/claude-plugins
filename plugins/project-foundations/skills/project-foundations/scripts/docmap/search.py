@@ -109,7 +109,8 @@ def code_hits(index: Index, words: list[str], prefix: str = "") -> list[str]:
 
 def spaced(name: str) -> str:
     """`ClipGrad`, `clip_grad` and `train/clip.py` as words, beside the name as written."""
-    return f"{name} {re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', name).replace('_', ' ').replace('/', ' ')}"
+    words = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name).replace("_", " ").replace("/", " ")   # outside the f-string: Python 3.11 (O114)
+    return f"{name} {words}"
 
 
 def command_lines() -> list[tuple[str, int, str]]:
@@ -212,9 +213,32 @@ def local_values() -> dict[str, str]:
     text = p.read_text(encoding="utf-8") if p.exists() else ""
     out = {}
     for m in re.finditer(r"^\s*[-*]\s*`?([A-Za-z][\w-]*)`?\s*:[ \t]*(.+?)\s*$", text, re.M):
-        quoted = re.search(r"`([^`]+)`", m.group(2))
+        quoted = re.match(r"`([^`]+)`", m.group(2))   # only a value that opens with a backtick, not a command quoted in its note (O119)
         out[m.group(1)] = quoted.group(1) if quoted else m.group(2)
     return out
+
+
+def sibling_path(name: str, local: dict[str, str]) -> tuple[Path | None, str]:
+    """(the checkout of a sibling, "") or (None, what is wrong with its entry in AGENTS.local.md). A note in parentheses
+    after the path is not part of it, whatever it quotes (O119)."""
+    key = f"sibling_{name}"
+    if key not in local:
+        return None, f"no path in {ctx.CFG['local']} (add `- {key}: /path/to/checkout`)"
+    value = local[key]
+    for end in [len(value), *reversed([m.start() for m in re.finditer(r"\s+\(", value)])]:   # as written, then without what is in brackets
+        path = (ctx.ROOT / Path(value[:end]).expanduser()).resolve()
+        if path.is_dir():
+            return path, ""
+    return None, f"the path {key} in {ctx.CFG['local']} is not a folder"
+
+
+def sibling_warnings() -> list[str]:
+    """For `check`: the siblings `find` cannot search on this machine. Silent without a local file (CI, a fresh clone)."""
+    if not (ctx.ROOT / ctx.CFG["local"]).is_file():
+        return []
+    local = local_values()
+    return [f"sibling {e['name']}: {why}; `find` does not search it" for e in ctx.CFG["siblings"]
+            if isinstance(e, dict) and e.get("name") and (why := sibling_path(e["name"], local)[1])]
 
 
 def sibling_files(path: Path) -> list[str]:
@@ -232,13 +256,10 @@ def sibling_lines(words: list[str], code: bool, docs: bool) -> list[str]:
         if not isinstance(entry, dict) or not entry.get("name"):
             sys.exit('siblings must be a list of {name = "...", purpose = "..."} tables')
         name, purpose = entry["name"], entry.get("purpose", "")
-        key, label = f"sibling_{name}", f"sibling {name}" + (f" ({purpose})" if purpose else "")
-        if key not in local:
-            out.append(f"{label}: no path in {ctx.CFG['local']} (add `- {key}: /path/to/checkout`)")
-            continue
-        path = (ctx.ROOT / Path(local[key]).expanduser()).resolve()
-        if not path.is_dir():
-            out.append(f"{label}: the path {key} in {ctx.CFG['local']} is not a folder")
+        label = f"sibling {name}" + (f" ({purpose})" if purpose else "")
+        path, why = sibling_path(name, local)
+        if path is None:
+            out.append(f"{label}: {why}")
             continue
         files = sibling_files(path)
         found_code = code_hits(Index(files, path), words, f"{name}:") if code else []

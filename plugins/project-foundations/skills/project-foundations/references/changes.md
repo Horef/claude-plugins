@@ -9,6 +9,18 @@ Kinds:
 
 Module: the module the row belongs to (`references/modules.md`); `core` rows apply to every project. Skip the rows of modules the project does not have.
 
+## 7.2.0 (2026-12-23)
+| Kind | Module | Change | How |
+|---|---|---|---|
+| do | core | What the owner says in passing has a home: a line under `Said by the owner` in the brief, word for word, shown by `start` until a goal, belief, plan or rule carries it; `finish` asks for it | copy the section from `templates/brief.md`, the line from `templates/agents.md` ("Before you finish") and the maintenance row; collect remarks already made |
+| do | core | A corrected result reaches the people who were given the old reading: `results add` reminds, the maintenance row says so; advice in a chat names how many cases it rests on | copy the row "a result, review or bug overturns an earlier entry" and the convention line |
+| do | workstreams | A plan can be on hold: `Status: parked (<date>: waits for <what>)`; STATUS lists it below the work table, its questions stay open | give side plans kept in `archive_keep` only for this reason that Status, and take them off the list |
+| offer | core | A goal that routine work serves says `Kept up by: <how>` in its entry, and `check` no longer asks for a plan | ask the owner which goals |
+| auto | core | `start` keeps work lines readable longer (`start_cut_first`), accepts `until <event>` and `re-confirm by <date>` in the permissions table, and points to `AGENTS.md` when there is no table | nothing |
+| auto | siblings | A note after a sibling's path no longer breaks `find`; `check` warns, on this machine only, about a path that is no folder | nothing |
+| auto | experiments | An undated sub-entry is as old as the dated entry above it for `results_title_since` | nothing |
+| auto | core | Generated blocks name the script where it really is; Python 3.11 runs `docmap.py` again (7.0 and 7.1 needed 3.12) | nothing |
+
 ## 7.1.0 (2026-12-22)
 | Kind | Module | Change | How |
 |---|---|---|---|

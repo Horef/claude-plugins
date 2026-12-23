@@ -19,11 +19,12 @@ from .ctx import DATE, git_out, git_run, parse_flags, self_cmd, tokens, tracked_
 from .ids import entry_label, label_key
 from .lifecycle import decisions_index, results_entries, superseded_ids
 from .status_block import work_rows
-from .work import cut, goals, is_plan_path, open_questions, purpose, read_masked, section
+from .work import cut, goals, is_plan_path, open_questions, parked_plans, purpose, read_masked, said, section
 
 BRANCHES_SHOWN = 8
+PARKED_SHOWN = 3   # parked plans named; STATUS has them all
 TEXT_CUT = 200   # characters of a work line's State or Next, or a question's text, when nothing has to be shortened
-UNCONFIRMED_GRANT = re.compile(r"inferred|unconfirmed|\bconfirm\b|not\s+(?:yet\s+)?(?:been\s+)?confirmed", re.I)
+UNCONFIRMED_GRANT = re.compile(r"inferred|unconfirmed|(?<!re-)\bconfirm\b|not\s+(?:yet\s+)?(?:been\s+)?confirmed", re.I)
 PLACEHOLDER = re.compile(r"^\s*(?:(?:[-*+]|\d+\.)\s+)?<(?!https?:)[^>]*>")   # a template's line nobody filled in
 
 
@@ -109,7 +110,9 @@ def permissions() -> list[str]:
     """The rows of the local file's `Standing permissions` table; an ended or unreadable one says to ask again, and one that
     says it was inferred or not confirmed says to ask first: neither counts as granted."""
     rows = cell_rows([ln for _n, ln in section(read_masked(ctx.CFG["local"]), "standing permissions")])
-    none = ["none recorded: ask before anything the rules say to ask about"]
+    granted = section(read_masked("AGENTS.md"), "what you may do")
+    none = ["none recorded: ask before anything the rules say to ask about"
+            + ("; what AGENTS.md grants under \"What you may do\" holds without a row here" if granted else "")]
     if len(rows) < 2:
         return none
     head = [c.strip("*` ").lower() for c in rows[0][1]]
@@ -131,8 +134,10 @@ def permissions() -> list[str]:
             out.append(f"- UNCONFIRMED: ask first ({text}; {ends})")
         elif date or until.strip("*_ .").lower() == "until withdrawn":
             out.append(f"- {text}; until {date.group(1) if date else 'withdrawn'}")
+        elif event := re.fullmatch(r"until\s+(\S+\s+\S.*)", until.strip("*_ ."), re.I):
+            out.append(f"- {text}; until {event.group(1)} (an event: check that it has not happened)")
         else:
-            out.append(f"- NO READABLE END (Until: \"{until}\"; give a date or \"until withdrawn\"): ask again ({text})")
+            out.append(f"- NO READABLE END (Until: \"{until}\"; give a date, \"until <event>\" or \"until withdrawn\"): ask again ({text})")
     return out or none
 
 
@@ -162,7 +167,9 @@ class Shape(NamedTuple):
 
 
 # the parts that are always printed, even over budget; every other part may be dropped, the last first
-KEPT = ("Purpose", "Goals", "In flight", "Blockers", "Standing permissions", "Open questions")
+KEPT = ("Purpose", "Goals", "Said by the owner, not placed yet", "In flight", "Blockers", "Standing permissions", "Open questions")
+
+EARLY = ("Last work log entry", "Newest decisions")   # left out before a work line is shortened to a stump (O119)
 
 
 def work_line(p, shape: Shape) -> str:
@@ -200,12 +207,15 @@ def gather(files: list[str]) -> Start:
     brief, status = ctx.CFG["brief"], ctx.CFG["status"]
     rest = {f"Purpose ({brief})": [p] if (p := purpose()) else [],
             "Goals (in order)": [f"{g}. {t}" for g, t in goals()[0].items()],
+            f"Said by the owner, not placed yet ({brief})": [cut(x, TEXT_CUT) for x in said()],
             f"In flight ({status}: run each row's check)": in_flight(),
             f"Blockers ({status})": status_section("blockers"),
             f"Standing permissions (this machine, {ctx.CFG['local']})": permissions(),
             "Open questions": [],
             "Work": [],
             f"Next actions ({status})": status_section("next actions"),
+            "Parked plans": [f"{len(parked)}, listed with their reasons in {status}: " + ", ".join(p.path for p in parked[:PARKED_SHOWN])
+                             + (", ..." if len(parked) > PARKED_SHOWN else "")] if (parked := parked_plans(files)) else [],
             "Other worktrees and unmerged branches": elsewhere(),
             "Beliefs needing a look": [f"- {x}" for x in beliefs_to_weigh()],
             "Last work log entry": last_worklog(),
@@ -222,9 +232,10 @@ def largest_that_fits(fits, low: int, high: int) -> int:
 
 
 def start_text(budget: int, files: list[str]) -> str:
-    """The session's start within `budget` tokens: the State of the work lines is shortened first (never below
-    start_cut_min characters), then their Next, then the question texts; then whole parts are dropped from the end, never
-    those in KEPT. What was done to it is said, and so is a result still over budget."""
+    """The session's start within `budget` tokens: the State of the work lines is shortened first, then their Next, then the
+    question texts, each to start_cut_first characters; then the last work log entry and the newest decisions are left
+    out; then the texts are shortened further, to start_cut_min (a work line cut to a stump sends its reader to STATUS, O119);
+    then the rest is dropped, never what is in KEPT. What was done to it is said, and so is a result still over budget."""
     cmd, brief, missing = f"python {self_cmd()}", ctx.CFG["brief"], []
     r = git_run("rev-parse", "--git-dir")
     head = ["(not a git repository: worktrees and branches are not listed)"] if r is None or r.returncode != 0 else []
@@ -238,7 +249,8 @@ def start_text(budget: int, files: list[str]) -> str:
         f"Look further: `{cmd} find WORDS` (before writing a module or starting a run), `{cmd} get ID`; "
         f"before you stop: `{cmd} finish`."]
     start = gather(files)
-    floor = min(ctx.CFG["start_cut_min"], TEXT_CUT)
+    last = min(ctx.CFG["start_cut_min"], TEXT_CUT)
+    first = min(max(ctx.CFG["start_cut_first"], last), TEXT_CUT)
 
     def render(shape: Shape, dropped: list[str]) -> str:
         shown = [(t, lines) for t, lines in start.parts(shape) if t.split(" (")[0] not in dropped]
@@ -259,13 +271,15 @@ def start_text(budget: int, files: list[str]) -> str:
 
     shape, dropped = Shape(), []
     fits = lambda s, d=(): tokens(render(s, list(d))) <= budget
-    for field in ("state", "next", "question"):
-        if fits(shape):
-            break
-        shape = shape._replace(**{field: largest_that_fits(lambda n: fits(shape._replace(**{field: n})), floor, TEXT_CUT)})
     droppable = [t.split(" (")[0] for t, _lines in start.parts(shape) if t.split(" (")[0] not in KEPT]
-    while droppable and not fits(shape, dropped):
-        dropped.append(droppable.pop())
+    for floor, early in ((first, EARLY), (last, droppable)):
+        for field in ("state", "next", "question"):
+            if fits(shape, dropped):
+                break
+            high = getattr(shape, field)
+            shape = shape._replace(**{field: largest_that_fits(lambda n: fits(shape._replace(**{field: n}), dropped), min(floor, high), high)})
+        while droppable and droppable[-1] in early and not fits(shape, dropped):
+            dropped.append(droppable.pop())
     if not fits(shape, dropped):
         shape = shape._replace(ids_only=True)
     text = render(shape, dropped)

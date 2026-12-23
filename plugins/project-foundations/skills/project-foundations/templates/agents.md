@@ -49,6 +49,7 @@ Each in one line; the reasons and details are in `docs/MAINTENANCE.md`.
 ## Before you finish
 - `python tools/docmap.py finish` updates what is generated, lists what this change still owes and asks three questions only you can answer. Settle its list in the same commit.
 - Close the unit of work: the plan's `State` and `Next`, and `python tools/docmap.py worklog "TITLE" body.md`. A question for a person gets an id: `Ask <TAG>-Q1 (<who>, <date>): ...` in the plan.
+- What the person said about aims, preferences or what counts as success is written down the same day, in their words: where it belongs, or under `Said by the owner` in `docs/BRIEF.md`.
 - Never describe planned or partial work as done; say how it was verified.
 - The scaffolding itself misled you or costs too much: see "Reporting a scaffolding problem" in `docs/MAINTENANCE.md`.
 

@@ -94,6 +94,9 @@ def lifecycle_findings(files: list[str]):
             problems.append(f"{f}: last verified {age} days ago ({date}); re-check it against the code and decisions")
         elif state == "proposal" and age is not None and age > ctx.CFG["proposal_max_days"]:
             problems.append(f"{f}: proposal open for {age} days; if it was decided, supersede it or mark it current")
+        elif state == "parked" and (age is None or age > ctx.CFG["verify_max_days"]):
+            problems.append(f"{f}: " + (f"parked for {age} days" if date else "parked without a date")
+                            + "; still wanted? Take it up, or retire it (`Status: parked (<date>: waits for <what>)`)")
         if state in ("current", "proposal") and sup:
             text = mask_markdown((ctx.ROOT / f).read_text(encoding="utf-8"), fences=True, inline=True)
             for n, ln in enumerate(text.splitlines(), 1):
@@ -181,12 +184,12 @@ def results_title_warnings(every: bool) -> list[str]:
     limit = ctx.CFG["results_title_max"]
     since = str(ctx.CFG.get("results_title_since") or "").strip()
     since = (entry_dates(since) or [since])[0] if since else ""
-    long = []
+    long, last = [], []   # an entry without a date of its own is as old as the dated one above it (8c under 8) (O116)
     for line_no, entry_id, heading, body in results_entries(path, pattern):
         m = re.match(pattern, heading)
         title = m.group(2) if m.lastindex and m.lastindex >= 2 else heading.lstrip("# ")
         n = len(title_parts(title)[0])
-        dates = entry_dates(heading) or entry_dates(body)
+        dates = last = entry_dates(heading) or entry_dates(body) or last
         if n > limit and not (since and dates and max(dates) < since):
             long.append(f"line {line_no}: entry {entry_id}, {n} characters")
     if not long:
