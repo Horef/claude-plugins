@@ -72,7 +72,7 @@ An.cochlea_spiral(c, cx, cy); An.cochlea_unrolled(c, x, y, w, h, tones=((0.15, S
 b = A.place(c, A.lib("brain_lateral"), (x, y, w, h), recolor="gray", flip=True); p = b["at"](0.5, 0.3)
 T.export_files(svg, "/home/claude/work/fig1")              # svg + png + pdf for a paper
 
-fig, ax = P.figure(640, 280, name="fig-name", ncols=2, paper=False)   # matplotlib; paper=True for journal pt sizes
+fig, ax = P.figure(640, 280, name="fig-name", ncols=2, paper=False)   # matplotlib; paper=True for journal pt sizes; outlines=True: typeset maths, text as shapes (files for print)
 P.panel_label(ax, "a")
 P.end_label(ax, x, y, "S cone", S.BLUE); P.hbracket(ax, x1, x2, y, "JND = 2")
 P.drop_lines(ax, x, y); P.point_label(ax, x, y, "threshold"); P.scale_bar(ax, x, y, 0.2, "200 ms")
@@ -116,9 +116,18 @@ md = D.md_figure(svg, "Caption ...")              # 5 into the note
 | Kind | Both | Canvas only | matplotlib only |
 |---|---|---|---|
 | Layout | text outside the figure; text overlapping text; lines and shape outlines crossing text; filled shapes (boxes, bars, bands) drawn after text and at least ~35% opaque (`PATCH COVERS TEXT`); fonts below the floor (11 px; 7 pt with `paper=True`); `&` | text in a keep-out; geometry running off the canvas (clipped) | streamlines, nullcline contours and scatter markers under text |
-| Style rules from SKILL.md (R8) | `ALL CAPS` (six or more letters, none lower-case; maths markup is not judged) | | `BAR BASELINE` (bars on an axis that starts above 0, above 1 on a log axis); `RAINBOW COLORMAP` (jet, rainbow, hsv, gist_rainbow, nipy_spectral, gist_ncar, turbo, and their `_r`); `VERTICAL TEXT` (any rotated text except a y-axis title); `COLOUR ALONE` (two lines of different hue share one line style and marker, unless a text in that hue is on the axes naming them directly) |
+| Style rules from SKILL.md (R8) | `ALL CAPS` (six or more letters, none lower-case; maths markup is not judged) | | `BAR BASELINE` (bars on an axis that starts above 0, above 1 on a log axis); `RAINBOW COLORMAP` (jet, rainbow, hsv, gist_rainbow, nipy_spectral, gist_ncar, turbo, and their `_r`); `VERTICAL TEXT` (any rotated text except a y-axis title); `MATH BREAKS` (a root in a figure without `outlines=True`); `COLOUR ALONE` (two lines of different hue share one line style and marker, unless a text in that hue is on the axes naming them directly) |
 
 Not linted, so check by eye: raw SVG added with `c.raw`, images, scientific correctness, and the rules that need judgement (message, audience, one hue one meaning). `P.nolint(*artists)` exempts lines, collections, markers, patches, texts or images from the checks that can be intentional (a text marked nolint is also exempt from every crossing check: lines, streamlines, vlines, contours, markers, patches over it; text-on-text overlap and text outside the figure are still reported); `lint=False` does the same for Canvas items.
+
+Place portrait nullcline labels outside the axes (`Dy.portrait(..., labels=...)`) rather than inside the flow field. A filled patch drawn before the text (a label inside a box) is fine; one drawn after it is flagged, unless it is under about 35% opaque.
+
+## File size
+
+- Over the budget in SKILL.md section 6: reduce sample points, round coordinates (export does this), use fewer trials. Streamplots are the main cost: the `Dy.flow_field` defaults (n=36, density=0.7) give ~35 kB per panel; use n=30, density=0.55 for three panels in a row.
+- Long traces (voltage, LFP): plot `P.decimate(t, v, 700)`, which keeps every spike peak (2 MB → 22 kB).
+- `c.math` equations cost 3–10 kB each; use them for real equations, plain markup for symbols.
+- `P.figure(..., outlines=True)` roughly doubles a small figure (each glyph is a shape); it is for files, not for notes.
 
 ## Examples
 

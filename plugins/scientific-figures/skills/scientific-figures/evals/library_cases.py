@@ -4,6 +4,7 @@ Covers Dy.portrait second-channel nullcline styles and outside labels, Dy.nullcl
 patterns, P.panel_label/panel_labels, N.stimulus_arrow(label=None/""), and P.label_curves
 coordinate stability under layout shifts, raster/spike_train drawing one path (O15), the cyclic colour map's
 contrast on white (O16) and a nolint text exempting what crosses it (O16). Run by evals/run.py.
+Typeset maths written as shapes, and the lint for roots (O17).
 """
 import os
 import sys
@@ -216,6 +217,23 @@ def main() -> int:
     ax_o.text(0.5, 0.5, "same place too", transform=ax_o.transAxes)
     P.nolint(a)
     check("nolint text: text overlapping text is still reported", any(p.startswith("TEXT OVERLAP") for p in P.lint(fig_o)))
+
+    # 11. outlines=True (O17): typeset maths, text as shapes, glyph scales intact; figures made before and after keep text as text
+    def maths(outlines):
+        fig, ax = P.figure(300, 200, name="m-out" if outlines else "m-text", outlines=outlines, paper=True)
+        ax.plot([0, 1], [0, 1])
+        ax.set_xlabel(r"$\dot{x} = \frac{\sqrt{2}}{2}\,x'$")
+        return fig
+    first = maths(False)
+    fig_m = maths(True)
+    after = maths(False)
+    svg_m, probs_m = P.finish(fig_m)
+    svg_t, probs_t = P.finish(first)
+    svg_a, _ = P.finish(after)
+    check("outlines: no text element, glyphs as shapes", "<text" not in svg_m and "<use" in svg_m and not probs_m, str(probs_m))
+    check("outlines: glyph scales are not rounded away", "scale(0 " not in svg_m and "scale(0.1 -0.1)" not in svg_m and "scale(0.0" in svg_m)
+    check("a root in text-as-text maths is reported", any(p.startswith("MATH BREAKS") for p in probs_t), str(probs_t))
+    check("outlines: another figure keeps its text", "<text" in svg_t and "<text" in svg_a)
 
     print(f"library_cases: {'FAIL ' + ', '.join(bad) if bad else 'pass'}")
     return 1 if bad else 0

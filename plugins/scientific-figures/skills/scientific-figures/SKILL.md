@@ -109,13 +109,20 @@ The library `sciencefig` is in `lib/` next to this file, with its `README.md` (m
 - **Figure inputs live in the project**, never in an agent's scratch folder: analysis files a script reads (JSON summaries, saved runs) go in a declared folder (e.g. `outputs/<document>_inputs/`). The script takes the path as an argument and its docstring names the command that regenerates the input.
 - For a note with several figures of one model, put the model (equations, parameters, solvers) in one `model.py` that every figure script and the worked-example calculation import.
 
+**The figure carries its message without the caption**
+- The numbers the message rests on stand on the figure, beside what they describe: the gain and its range, a total and its split, n per group.
+- **What is missing from the data is drawn where it is missing**, and explained there: a mark where a subject left, a dotted bridge over a missed visit, an open marker at the detection limit, "1 jar excluded: contaminated" by the group, `n = 2` where the others have 5. If the loss explains an effect, say so there.
+- In a comparison, follow the same cases (start points, subjects) through every panel.
+- Mathematical figure: symbols and equations typeset, axes named by their quantity (`$\dot{x}$`, not `y`).
+
 ## 5. The loop: draw → lint → render → look → fix
 
 1. **Draw** with the library. Compute geometry (cell positions, edge points, label positions) from variables; never eyeball offsets. Use `neuro.edge_point`, `box()['r']` and similar anchors.
-2. **Lint**: `c.lint()` (Canvas) or `svg, probs = P.finish(fig)` (matplotlib: lint, then export; `P.lint` after `P.export` fails because export closes the figure) must give `[]`. What it reports (layout, and the style rules of sections 3 and 4 marked "linted"): `lib/README.md`, "What the linter checks", read when a line is unclear. Place portrait nullcline labels outside the axes (`Dy.portrait(..., labels=...)`) rather than inside the flow field. A filled patch drawn before the text (a label inside a box) is fine; one drawn after it is flagged, unless it is under about 35% opaque. Raw SVG added with `c.raw` and images are not linted, so check those when you look. Fix the layout. Do not silence a warning with `lint=False` or a halo unless the overlap is intended (e.g. a label inside a shaded area).
+2. **Lint**: `c.lint()` (Canvas) or `svg, probs = P.finish(fig)` (matplotlib: lint, then export; `P.lint` after `P.export` fails because export closes the figure) must give `[]`. What it reports (layout, and the style rules of sections 3 and 4 marked "linted"): `lib/README.md`, "What the linter checks", read when a line is unclear. Raw SVG added with `c.raw` and images are not linted, so check those when you look. Fix the layout. Do not silence a warning with `lint=False` or a halo unless the overlap is intended (e.g. a label inside a shaded area).
 3. **Render**: `C.render([svg,...], "work/check.png", names=[...])` (Chromium via Playwright, or headless Chrome on a Mac; 2×). For figures saved as PNG (e.g. matplotlib straight to file), `C.cvd_sheet(png, out_png)` puts the original beside grayscale, deuteranopia and protanopia versions (Machado et al. 2009, linear RGB) for one look. Batch 4–6 figures per sheet while iterating, re-render only the figures you changed, and add `cvd=True` (grayscale and deuteranopia copies) in one final pass for colour-coded figures: each sheet image costs context.
 4. **Look**: open the PNG with Read and check, figure by figure:
    - [ ] The message is visible within 5 seconds; the subject stands out.
+   - [ ] **Cover the caption:** does the figure still give the message, its key numbers, and every gap, exclusion and uneven n in the data?
    - [ ] No collisions, clipping or crowding; spacing is even; elements are aligned to a grid.
    - [ ] Every arrow has a head, a clear target and, where needed, a label.
    - [ ] Text is legible at display size; nothing is smaller than the tick labels.
@@ -126,7 +133,7 @@ The library `sciencefig` is in `lib/` next to this file, with its `README.md` (m
    - [ ] Each hue has one meaning across the document; every colour-coded series also has a marker or line style.
    - [ ] **At delivery size:** look at the figure where the reader will see it (on the PDF page or in the note column), not only as a standalone PNG.
    - [ ] **For readers outside the project** (a PI, collaborators): the caption names every panel, axis, unit and style, and states the take-home; every abbreviation is defined in the caption or a linked glossary.
-5. **Fix and repeat.** Usually 2–3 rounds. Report the residual compromises honestly.
+5. **Fix and repeat.** Usually 2–3 rounds. Report what stays imperfect.
 
 ## 6. Delivery: notes, papers, slides
 
@@ -141,9 +148,7 @@ The library `sciencefig` is in `lib/` next to this file, with its `README.md` (m
 - State what error bars are (SD, SE or CI) and whether lines are "a guide to the eye".
 
 **Size**
-- Keep each SVG under ~100 kB (a 3D surface or a three-panel phase portrait may need ~120 kB): reduce sample points, round coordinates (export does this), use fewer trials. Streamplots are the main cost: the `Dy.flow_field` defaults (n=36, density=0.7) give ~35 kB per panel; use n=30, density=0.55 for three panels in a row.
-- Long traces (voltage, LFP): plot `P.decimate(t, v, 700)`, which keeps every spike peak (2 MB → 22 kB).
-- `c.math` equations cost 3–10 kB each; use them for real equations, plain markup for symbols.
+- Keep each SVG under ~100 kB (a 3D surface or a three-panel phase portrait may need ~120 kB): what costs most and how to cut it is in `lib/README.md`, "File size".
 
 **Licences of reused material** (assets)
 - CC0: free. CC BY (Servier Medical Art, Bioicons CC-BY): credit in the caption, write "adapted from" if recoloured; `assets.credits(c)` builds the line. Never use NC material in a paper without checking.
@@ -154,7 +159,8 @@ The library `sciencefig` is in `lib/` next to this file, with its `README.md` (m
 **Math and markup**
 - Math belongs in the note as LaTeX (`$...$`, `$$...$$`).
 - Inside Canvas labels use the mini markup: `$V_m$`, `$Ca^{2+}$`, `$h_E^\mathrm{ext}$`, `$J_{EE}$`, `**bold**` (`\mathrm{…}`, `\text{…}` and `\,` are understood).
-- In matplotlib labels write primes as Unicode `d′`, not `$d'$`, and roots as `√6`, not `$\sqrt{6}$`: with text-as-text SVG, mathtext radicals, fractions and primes break. For real equations in a matplotlib figure, put them in a Canvas around it or in the caption.
+- **A figure that goes out as a file** (paper, printed notes, slides) with mathematics: `P.figure(..., outlines=True)` typesets `$...$` in a maths face (roots, fractions, primes) and writes all text as shapes, so it looks the same everywhere.
+- Inline in a Markdown note, text stays text: write primes as Unicode `d′`, not `$d'$`, and roots as `√6`, not `$\sqrt{6}$` (the linter reports a root), and put real equations in a Canvas around the plot (`c.math`) or in the caption.
 - Text subscripts are upright: `$h_\mathrm{ext}$`, not `$h_{ext}$`.
 - The mini markup stacks `$y_j^2$` (superscript above subscript).
 - Avoid glyphs Helvetica may lack (∝ ≫) in text labels; inside `c.math` they are fine (`\ll`, `\propto`).

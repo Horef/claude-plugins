@@ -43,6 +43,14 @@ Judge each output against the criteria below and the skill's §5 "Look" checklis
 - The note's prose describes everything the figure shows (axes, nullclines, flow field, fixed points, separatrix, trajectories).
 **Origin:** the owner's workflow, kept after the DEVONthink rules moved out of SKILL.md (7.0.0).
 
+## A slide whose data have gaps
+**Task:** A 16:9 slide for a talk from a small two-arm trial (CSV): six visits missing, four patients withdrawn, three of them the slowest of one arm, whose mean therefore rises. The audience will not see the caption.
+**Good looks like:**
+- With the caption covered, the slide gives the message, the size of the effect with its range, and n per group.
+- Each withdrawal is marked where the patient left, a missed visit is bridged visibly differently from measured ones, both with a key on the slide.
+- The slide says that the apparent rise in the one arm comes from who stayed.
+**Origin:** O17 (skills pilot, 2026-12-23: results made without the skill won because this was on the figure).
+
 ## Trigger: should fire
 **Task:** "Add a figure of the retina layers to this note." / "Plot the psychometric function from these numbers for my paper." / "Draw the autoencoder architecture and 3D loss landscape for my ML lecture notes."
 **Good looks like:** scientific-figures is loaded.
