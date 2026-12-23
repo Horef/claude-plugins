@@ -2,6 +2,18 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-23 (night) - project-foundations 7.3.0, scientific-figures 7.7.0, and round 2
+
+Owner: fix the two weaknesses the pilot showed, and write a one-page plan for testing follow-up agents (D18).
+- project-foundations 7.3.0 (O122): size first; a small project gets a complete README, a short AGENTS.md and one check (`references/small.md`), no tooling, no word about the skill.
+- scientific-figures 7.7.0 (O17): key numbers and the data's gaps stand on the figure; `P.figure(outlines=True)` typesets maths and writes text as shapes; a lint for roots that fall apart.
+- Round 2, rules fixed before the first run: 12 new tasks, 48 runs (home and uni), 48 blind judgments: skills 5, no skill 0, 7 ties. Limits in `docs/plans/do-skills-improve.md`.
+- A slip: two schedulers were started over one list and stopped before any run began.
+- The plan for follow-up agents is a draft with the owner; nothing of it has started.
+Commands: `evals/run.py` of both units; `loop.py check --base origin/main`; `docmap.py check`; the pilot's `result.py`. Sol: 471 Copilot credits.
+Claims check, short form: the win counts, judgments and medians compared with `RESULT.txt` and the scripts' output.
+Next: the owner's comments on the plan.
+
 ## 2026-12-23 (evening) - the skills pilot: no gain shown
 
 Owner: approved the design, chose home and uni at an even pace and Sol as the GPT judge (D17).

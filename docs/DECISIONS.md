@@ -21,6 +21,7 @@ Every choice between alternatives about the genome itself, and every gap we fill
 | D15 | The genome as a shared mind: project-foundations 7, and general at the second case (2026-12-22; status: accepted) |
 | D16 | The purpose and order of goals are confirmed; the paper's pilot runs (2026-12-22; status: accepted) |
 | D17 | The skills pilot starts, on the home account, with Astra as the second judge (2026-12-23; status: accepted) |
+| D18 | After the pilot: fix the two skills, and plan the test of follow-up agents (2026-12-23; status: accepted) |
 <!-- docmap:end -->
 
 ## D1. This repository is the genome (2026-10-30; status: accepted, confirmed by owner 2026-10-30)
@@ -163,3 +164,11 @@ Every choice between alternatives about the genome itself, and every gap we fill
 - **Changed the same day, by the owner:** the GPT judge is GPT-6.2 Sol, not Astra (one comparison cost 83 Copilot credits with Astra and 23 with Sol; 36 with Astra would not have fitted the month). The runs are shared between the home and uni accounts and spread evenly over the 5-hour windows, so that other sessions keep room.
 - **Decided by:** Sergiy Horef (2026-12-23, in the session that designed it).
 - **Answers:** PAPER-Q2
+
+## D18. After the pilot: fix the two skills, and plan the test of follow-up agents (2026-12-23; status: accepted)
+- **Context:** in the pilot, current skills did no better than their first versions and lost to no skill 2 to 7 (`docs/plans/do-skills-improve.md`). The judges named two causes; what project-foundations promises, that the next agents do better, was not tested.
+- **Decision:** both causes are fixed (project-foundations 7.3.0, scientific-figures 7.7.0) and tested against no skill on new tasks before the release. A one-page plan for testing follow-up agents comes before any paper.
+- **Alternatives:** a short negative note now; the full experiment as first planned (excluded by the stop rule).
+- **Consequences:** a fix that answers a comparison is itself compared with no skill before it ships.
+- **Decided by:** Sergiy Horef (2026-12-23: "please fix the weaknesses and to the one-page plan for testing the follow-up agents").
+- **Answers:** PAPER-Q3

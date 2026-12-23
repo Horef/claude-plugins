@@ -89,6 +89,14 @@ RC = {
     "axes.unicode_minus": True,
 }
 
+OUTLINES = {"mathtext.fontset": "stix", "svg.fonttype": "path"}   # over RC, for `figure(outlines=True)`
+
+
+def _text_rc(fig):
+    """How this figure's text is typeset, whatever figure was made after it (mathtext reads rcParams when it draws)."""
+    keys = {k: RC[k] for k in OUTLINES}
+    return matplotlib.rc_context(OUTLINES if getattr(fig, "_sf_outlines", False) else keys)
+
 
 def use_style():
     matplotlib.rcParams.update(RC)
@@ -107,10 +115,15 @@ def _font_size(ax, size, panel=False):
 
 
 def figure(w=S.WIDTH_FULL, h=300, nrows=1, ncols=1, name="fig", layout="constrained",
-           paper=False, **kw):
+           paper=False, outlines=False, **kw):
     """New figure of w x h design px (set paper=True for journal sizes: 9 pt labels,
-    7.5 pt ticks, 7 pt lint floor). Returns (fig, ax) or (fig, axes)."""
+    7.5 pt ticks, 7 pt lint floor). Returns (fig, ax) or (fig, axes).
+    outlines=True: `$...$` is typeset in a maths face (STIX: roots, fractions, primes, italics) and all text is
+    written as shapes, so a file sent to a journal or printed looks the same everywhere; not for inline SVG in a
+    note, where text stays text."""
     use_style()
+    if outlines:
+        matplotlib.rcParams.update(OUTLINES)
     if paper:
         matplotlib.rcParams.update({
             "font.size": S.PAPER_SIZE,
@@ -126,6 +139,7 @@ def figure(w=S.WIDTH_FULL, h=300, nrows=1, ncols=1, name="fig", layout="constrai
         fig.get_layout_engine().set(w_pad=6 / 72, h_pad=6 / 72, wspace=0.06, hspace=0.08)
     fig._sf_name = re.sub(r"[^A-Za-z0-9_-]", "-", name)
     fig._sf_paper = bool(paper)
+    fig._sf_outlines = bool(outlines)
     fig._sf_min_size = S.PAPER_SIZE_MIN if paper else S.SIZE_MIN
     return fig, ax
 
@@ -721,6 +735,9 @@ def lint(fig, margin=1, min_size=None):
                         continue
                 if _covers(polys, rect):
                     probs.append(f"PATCH COVERS TEXT: '{t.get_text()}' under {type(a).__name__}")
+    if not getattr(fig, "_sf_outlines", False):
+        probs += [f"MATH BREAKS: '{t.get_text()[:40]}' has a root, which falls apart as SVG text; use P.figure(..., outlines=True)"
+                  for t in fig.findobj(matplotlib.text.Text) if t.get_visible() and "\\sqrt" in t.get_text()]
     return sorted(set(probs))
 
 
@@ -739,7 +756,8 @@ def nolint(*artists):
 def finish(fig, name=None):
     """lint THEN export (export closes the figure, so lint(fig) after
     export(fig) fails). Returns (svg, problems)."""
-    probs = lint(fig)
+    with _text_rc(fig):
+        probs = lint(fig)
     return export(fig, name=name), probs
 
 
@@ -748,7 +766,8 @@ def export(fig, name=None, close=True):
     name = name or getattr(fig, "_sf_name", "fig")
     matplotlib.rcParams["svg.hashsalt"] = name
     buf = io.StringIO()
-    fig.savefig(buf, format="svg", facecolor="#ffffff")
+    with _text_rc(fig):
+        fig.savefig(buf, format="svg", facecolor="#ffffff")
     if close:
         plt.close(fig)
     s = buf.getvalue()
@@ -790,6 +809,11 @@ def export(fig, name=None, close=True):
     def _r(m):
         v = round(float(m.group(0)), 1)
         return str(int(v)) if v == int(v) else str(v)
-    s = re.sub(r"<[^>]*>", lambda t: re.sub(r"(?<![\w#.-])-?\d+\.\d+", _r, t.group(0)), s)
+    number = r"(?<![\w#.-])-?\d+\.\d+"
+    if getattr(fig, "_sf_outlines", False):   # glyphs are placed by small scale factors: only the drawing's own paths are rounded
+        paths = lambda t: re.sub(r'(?<= d=")[^"]*(?=")', lambda d: re.sub(number, _r, d.group(0)), t)
+        s = "".join(t if t.startswith("<defs") else paths(t) for t in re.split(r"(<defs[^>]*>.*?</defs>)", s, flags=re.S))
+    else:
+        s = re.sub(r"<[^>]*>", lambda t: re.sub(number, _r, t.group(0)), s)
     from .check import hex_to_rgb
     return hex_to_rgb(s)

@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 7.3.0 (2026-12-23)
+- small projects get a complete README, a short AGENTS.md and one check of behaviour instead of the full layer; no file of a project speaks about the skill (requested by the owner, 2026-12-23, after the skills pilot) (O122)
+
 ## 7.2.0 (2026-12-23)
 - what the owner says in passing has a home, corrections reach the people who were told the old reading, plans can be on hold; a goal kept up by routine work needs no plan; start keeps work lines readable longer and reads event and re-confirm ends of permissions; a note after a sibling path no longer hides it; undated sub-entries; Python 3.11 works again; claims check for new belief pages, commands for the cold start (requested by the owner, 2026-12-23) (O109, O110, O111, O112, O113, O114, O115, O116, O117, O118, O119, O120, O121)
 

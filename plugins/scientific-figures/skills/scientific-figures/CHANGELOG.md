@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 7.7.0 (2026-12-23)
+- the figure carries its message, key numbers and the data's gaps without the caption; P.figure(outlines=True) typesets maths and writes text as shapes for files that go out; the linter reports a root that would fall apart (requested by the owner, 2026-12-23, after the skills pilot) (O17)
+
 ## 7.6.1 (2026-12-13)
 - phase map default contrast 2.0 (owner's choice from the comparison)
 
