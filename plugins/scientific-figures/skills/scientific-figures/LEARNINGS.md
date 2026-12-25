@@ -5,6 +5,10 @@ One line each: `- O<n> <date> [<kind>] <section>: <what happened, what would hav
 Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen N times; ` → <version>` = resolved there.
 
 ## Open
+- O18 2026-12-25 [failure] §5 lint: P.point_label draws a halo by default and P.lint skips every haloed text, so labels sitting on curves pass as clean (4 labels in 3 of 13 figures, seen only on the render; minimal test: same label flagged with halo=False). Halo should not exempt data lines, only grid/streamlines, or report as a softer warning (claude-code, 769001 Tutorial 9, 18 figures)
+- O19 2026-12-25 [missing] §5 lint: a curve cut off by the axis limits is not reported (a wrongly normalised posterior ran out of the top of its panel, lint clean), nor is text lying across an axis line (value labels on the x axis); both reproduced in minimal tests (claude-code, 769001 Tutorial 9, 18 figures)
+- O20 2026-12-25 [wish] §3 one hue, one meaning is checked only inside one ColorKey: across a note nothing checks it. In Tutorial 9 vermilion was declared as Fisher information but also marked a second stimulus state and a 4-spike train. A document-level check over all figures of a note (declared key vs hues used) would catch it (claude-code, 769001 Tutorial 9, 18 figures)
+- O21 2026-12-25 [friction] lib/README quick reference lacks Canvas.rect/line signatures (color=, width=, not stroke=, sw=); cost two failed runs (claude-code, 769001 Tutorial 9, 18 figures)
 
 ## Resolved
 - O17 2026-12-23 [friction] on 6 new figure tasks no skill beat 7.6.1 in 3 and lost in 1: results without the skill put more of the message on the figure (drop-outs, a missed visit, exact gains, exclusions and symbols explained in place) and typeset their mathematics, while the skill's were cleaner but left it to the caption. Would have helped: a check 'can the reader get the message and the data's gaps without the caption?', and math text by default (skills pilot 2026-12-23, blind judges) → 7.7.0
