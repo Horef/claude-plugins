@@ -148,7 +148,7 @@ def fig_sdt():
     b.set_xlabel("false-alarm rate"); b.set_ylabel("hit rate")
     pf, ph = norm.sf(crit), norm.sf(crit - dp)
     b.plot(pf, ph, "o", color=S.INK, ms=7, mec="white", mew=1.5, zorder=5)
-    P.point_label(b, pf, ph, "criterion in\nleft panel", dx=8, dy=-8, va="top", size=S.SIZE_SMALL)
+    P.text(b, 0.98, 0.06, "dot: the criterion\nin the left panel", ha="right", va="bottom")
     roc = lambda f, d: norm.sf(norm.isf(f) - d)
     b.text(0.06, 0.93, "d′ = 2", color=S.shade(S.BLUE, .15), size=S.SIZE_SMALL)
     P.point_label(b, 0.5, roc(0.5, 1), "d′ = 1", dx=4, dy=-6, va="top", color=S.INK2, halo=False)

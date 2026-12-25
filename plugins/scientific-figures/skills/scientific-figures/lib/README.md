@@ -17,7 +17,9 @@ import sciencefig
 ```
 Requires matplotlib, numpy, scipy and Pillow; MorphIO for real neurons (`pip install morphio`); Graphviz `dot` for `flow.graphviz`; for `check.render` and `topng`, Playwright + Chromium that node can load (`$SF_PLAYWRIGHT`, known folders, or node's own resolution) or a Chrome/Chromium/Edge binary (`$SF_CHROME`). Licences of the reused drawings and reconstructions: `LICENSES.md`.
 
-Change the library only in a clone of the genome, then run `python ../evals/run.py` (builds, lints and renders every worked example) and record the version with strange-loop.
+### Changing the library
+
+If you improve the library, make the change in the genome, never in an installed or uploaded copy (updates overwrite those): in the clone on the Mac (through the device tools from claude.ai, or directly from a local agent) or in a cloud session on the repository. Run `python ../evals/run.py` (builds, lints and renders every worked example), record the version with strange-loop (`loop.py bump scientific-figures patch|minor "..."`), commit and push, and say so. A harness with no route to the genome lists the changed files and the reason under "Observations for scientific-figures" at the end of the reply.
 
 ## Modules
 
@@ -25,10 +27,10 @@ Change the library only in a clone of the genome, then run `python ../evals/run.
 |---|---|---|
 | `style` | every colour, size and weight | `CATEGORICAL`, `EXC`, `INH`, `ACCENT`, `tint()`, `shade()`, `SIZE`, `LW_*`, `COLOR_NAMES`, `name_of`, `ColorKey`, `CMAP_CYCLIC`, `cyclic_colors`, `contrast_on_white` |
 | `svg` | hand-drawn schematics | `Canvas` (`text`, `math` (real TeX), `callout`, `arrow`, `curved_arrow`, `elbow_arrow`, `box`, `dimension`, `brace`, `lint`, `svg`), `Area` (small plots aligned with a drawing) |
-| `neuro` | neural circuits | `soma` (round/star/pyramid), `connect`, `synapse_to` (exc triangle, inh dot), `skin`, `region`, `spikes`, `receptive_field`, `activity_color` |
+| `neuro` | neural circuits | `soma` (round/star/pyramid), `connect`, `synapse_to` (exc triangle, inh dot), `nuclei` (box-and-arrow circuit of brain areas, several states), `skin`, `region`, `spikes`, `receptive_field`, `activity_color` |
 | `plot` | data plots and function curves (matplotlib) | `figure`, `end_label`, `label_curves`, `point_label`, `hbracket`/`vbracket`, `drop_lines`, `ref_line`, `range_frame`, `schematic_axes`, `wrap_periodic`, `periodic_xaxis`, `raster`, `spike_train`, `poisson_spikes`, `cyclic_cmap`, `scale_bar`, `decimate`, `lint` (texts, lines and scatter markers under text), `export`, `finish` (lint then export) |
 | `morph` | neuron morphology | schematic: `pyramidal`, `stellate`, `tree`, `myelinated_axon`, `terminal_arbor`, `on_dendrite`; real reconstructions: `load` (SWC/ASC/H5/NeuroML), `prune`, `draw_morphology` (ink/slate/compartments/tube, `scale`, `box`), `save_swc` |
-| `anatomy` | anatomy components | `eye_section`, `retina_layers`, `cochlea_spiral`, `cochlea_unrolled`, `travelling_wave`, `place_to_freq` |
+| `anatomy` | anatomy components | `coronal_section` (hemisphere with ventricles, thalamus, basal ganglia), `eye_section`, `retina_layers`, `cochlea_spiral`, `cochlea_unrolled`, `travelling_wave`, `place_to_freq` |
 | `assets` | reuse existing SVG illustrations | `place` (fit, recolour gray/tint, credits), `lib`, `credits`, `CATALOG` |
 | `topng` | files for papers and slides (Playwright, else headless Chrome) | `svg_to_png`, `svg_to_pdf`, `export_files` |
 | `nets` | networks and ML architectures | `layer`, `vdots`, `vector`, `funnel`, `link` |
@@ -36,7 +38,7 @@ Change the library only in a clone of the genome, then run `python ../evals/run.
 | `surf` | 3D surfaces on a Canvas | `View3D` (`surface`, `axes`, `box_floor`, `P`) |
 | `geom` | math and geometry diagrams | `plane`, `vector`, `point`, `segment`, `angle_arc`, `right_angle`, `projection`, `unit_circle` |
 | `flow` | flow diagrams | `pipeline` (straight chain on a Canvas), `graphviz` (automatic layout) |
-| `check` | the look step | `render` (PNG sheet, optional `cvd=True`), `render_row`, `cvd_png`, `cvd_sheet`, `find_chrome`, `check_inline`, `hex_to_rgb` |
+| `check` | the look step | `render` (PNG sheets of up to 6 figures, optional `cvd=True`), `hue_meanings` and `hues` (one hue, one meaning across a document), `render_row`, `cvd_png`, `cvd_sheet`, `find_chrome`, `check_inline`, `hex_to_rgb` |
 | `devonthink` | getting figures into notes | `md_figure(svg, caption)`, `substitute(md, figures)` |
 
 ## Quick reference
@@ -46,6 +48,9 @@ The common calls of every module:
 ```python
 c = Canvas(640, 300, "fig-name")          # hand SVG
 c.text(x, y, "label", anchor="middle", baseline="middle", size=S.SIZE_SMALL, color=S.INK2)
+c.line(x1, y1, x2, y2, color=S.INK, width=1.2, dash="4 3"); c.rect(x, y, w, h, fill=, color=, width=, rx=)   # color/width, not stroke/sw
+c.circle(cx, cy, r, fill=, color=); c.polyline(pts, color=, width=, fill="none"); c.polygon(pts, fill=, color="none")
+c.source_tag("Schematic")                 # what kind of figure it is, bottom right
 c.arrow(x1, y1, x2, y2, head="tri"|"dot"|"bar"|"open", label="verb")
 c.curved_arrow(p0, p3, bend=0.3); c.elbow_arrow([p0, p1, p2])
 b = c.box(x, y, title="Encoding", lines=["spike train"])   # returns anchors l, r, t, b, cx, cy
@@ -53,6 +58,8 @@ c.dimension(x1, y1, x2, y2, "d′"); c.brace(x1, x2, y, "label"); c.panel_label(
 a = Area(c, x, y, w, h, xlim, ylim); a.line(xs, ys); a.fill(xs, ys, pos=..., neg=...)
 cell = N.soma(c, x, y, r=12, kind="star", fill=N.activity_color(0.8), color=S.EXC)
 N.connect(c, cell_a, cell_b, kind="exc"|"inh"); N.synapse_to(c, (x, y), cell, "exc", via=[corners])
+N.nuclei(c, x, y, {"Cortex": (0.5, 0, {"w": 180}), "STN": (0, 1), "GPi": (1, 1)},          # {name: (col, row, options)}
+         [("Cortex", "STN", "exc"), ("STN", "GPi", "exc")], activity={("STN", "GPi"): 2}, off=())   # width = activity; off = crossed out
 N.skin(c, x0, x1, y); N.region(c, x, y, w, h); N.stimulus_arrow(c, x, y0, y1, label="Stimulus")
 c.math(x, y, r"\Delta\mathbf{w}_j = \eta\,(\mathbf{x}\,y_j - y_j^2\,\mathbf{w}_j)", size=17, color=...)
 c.callout(tx, ty, (x, y), "Node of Ranvier")   # label + leader line + dot
@@ -67,6 +74,7 @@ view = Sf.View3D(c, cx, cy, size, xlim, ylim, zlim, elev=34, azim=-35)
 view.axes(("w_1", "w_2", r"\mathrm{loss}"), as_math=True); view.box_floor(); view.surface(X, Y, Z)
 c.callout_column([(target_xy, "Label"), ...], x, y0, y1, anchor="end")   # ordered, non-crossing
 
+a = An.coronal_section(c, x_mid, y, h=300, highlight={"stn": S.BLUE})   # side="left" adds the other hemisphere; returns anchors
 e = An.eye_section(c, cx, cy, R=120); r = An.retina_layers(c, x, y, w, h)
 An.cochlea_spiral(c, cx, cy); An.cochlea_unrolled(c, x, y, w, h, tones=((0.15, S.BLUE), (0.65, S.VERMILION)))
 b = A.place(c, A.lib("brain_lateral"), (x, y, w, h), recolor="gray", flip=True); p = b["at"](0.5, 0.3)
@@ -74,6 +82,8 @@ T.export_files(svg, "/home/claude/work/fig1")              # svg + png + pdf for
 
 fig, ax = P.figure(640, 280, name="fig-name", ncols=2, paper=False)   # matplotlib; paper=True for journal pt sizes; outlines=True: typeset maths, text as shapes (files for print)
 P.panel_label(ax, "a")
+P.text(ax, x, y, "note")                  # house size; sizes here are design px (floor 11), so fontsize=9 fails the lint
+P.source_tag(ax, "Simulated")             # in the title line, right
 P.end_label(ax, x, y, "S cone", S.BLUE); P.hbracket(ax, x1, x2, y, "JND = 2")
 P.drop_lines(ax, x, y); P.point_label(ax, x, y, "threshold"); P.scale_bar(ax, x, y, 0.2, "200 ms")
 svg, probs = P.finish(fig)            # lint, then export
@@ -95,6 +105,7 @@ C.cvd_sheet("fig.png", "fig_cvd.png")   # PNG figures: original + grayscale/deut
 x, y = P.wrap_periodic(ori_deg, rates, period=180, center=0); P.periodic_xaxis(ax, 180, 0, label="orientation (deg)")
 key = S.ColorKey(); key.add("v2", S.BLUE, marker="D"); ax.plot(x, y, **key.style("v2")); S.name_of(S.BLUE)  # "blue"
 md = D.md_figure(svg, "Caption.")
+probs = C.hue_meanings({"circuit": svg1, "dose": svg2}, key, {"circuit": ["direct pathway"], "dose": ["dopamine"]})   # all figures of a note
 ```
 
 ## The loop
@@ -115,8 +126,8 @@ md = D.md_figure(svg, "Caption ...")              # 5 into the note
 
 | Kind | Both | Canvas only | matplotlib only |
 |---|---|---|---|
-| Layout | text outside the figure; text overlapping text; lines and shape outlines crossing text; filled shapes (boxes, bars, bands) drawn after text and at least ~35% opaque (`PATCH COVERS TEXT`); fonts below the floor (11 px; 7 pt with `paper=True`); `&` | text in a keep-out; geometry running off the canvas (clipped) | streamlines, nullcline contours and scatter markers under text |
-| Style rules from SKILL.md (R8) | `ALL CAPS` (six or more letters, none lower-case; maths markup is not judged) | | `BAR BASELINE` (bars on an axis that starts above 0, above 1 on a log axis); `RAINBOW COLORMAP` (jet, rainbow, hsv, gist_rainbow, nipy_spectral, gist_ncar, turbo, and their `_r`); `VERTICAL TEXT` (any rotated text except a y-axis title); `MATH BREAKS` (a root in a figure without `outlines=True`); `COLOUR ALONE` (two lines of different hue share one line style and marker, unless a text in that hue is on the axes naming them directly) |
+| Layout | text outside the figure; text overlapping text; lines and shape outlines crossing text (a halo excuses streamlines, contours and guide lines, not data curves); filled shapes (boxes, bars, bands) drawn after text and at least ~35% opaque (`PATCH COVERS TEXT`); fonts below the floor (11 px; 7 pt with `paper=True`); `&` | text in a keep-out; geometry running off the canvas (clipped) | streamlines, nullcline contours and scatter markers under text; `CURVE CUT OFF` (a data curve leaves the panel at the top or bottom); `TEXT ON AXIS LINE` |
+| Style rules from SKILL.md (R8) | `ALL CAPS` (six or more letters, none lower-case; maths markup and lists of abbreviations such as "FEF, SEF" are not judged) | | `BAR BASELINE` (bars on an axis that starts above 0, above 1 on a log axis); `RAINBOW COLORMAP` (jet, rainbow, hsv, gist_rainbow, nipy_spectral, gist_ncar, turbo, and their `_r`); `VERTICAL TEXT` (any rotated text except a y-axis title); `MATH BREAKS` (a root in a figure without `outlines=True`); `COLOUR ALONE` (two lines of different hue share one line style and marker, unless a text in that hue is on the axes naming them directly, or an event line stands on a tick labelled with a word) |
 
 Not linted, so check by eye: raw SVG added with `c.raw`, images, scientific correctness, and the rules that need judgement (message, audience, one hue one meaning). `P.nolint(*artists)` exempts lines, collections, markers, patches, texts or images from the checks that can be intentional (a text marked nolint is also exempt from every crossing check: lines, streamlines, vlines, contours, markers, patches over it; text-on-text overlap and text outside the figure are still reported); `lint=False` does the same for Canvas items.
 
@@ -132,11 +143,11 @@ Place portrait nullcline labels outside the axes (`Dy.portrait(..., labels=...)`
 ## Examples
 
 `examples/` holds general worked examples to copy from, one figure type each; `python examples/build_all.py [names] [--out DIR] [--render sheet.png]` builds, lints and renders them, and is also the skill's scripted eval. Each module exposes `draw()` (one figure) or `build()` (several, as `{name: (svg, problems)}`) and writes nothing. By kind:
-- Circuits: `lateral_inhibition_relay` (circuit with aligned activity profiles), `inhibition_types` (small multiples that differ in one edge), `cortical_layers` (layered circuit with pathways).
+- Circuits: `nuclei_circuit` (brain areas in two states, one nucleus dead), `lateral_inhibition_relay` (circuit with aligned activity profiles), `inhibition_types` (small multiples that differ in one edge), `cortical_layers` (layered circuit with pathways).
 - Data and model plots: `sensory_basics` (pipeline, adaptation traces, psychometric functions, SDT + ROC, spectra with a spectrum axis, receptive-field sampling, colour vectors), `fi_curve` (simulated traces + f–I curve).
 - Dynamics: `saddle_portrait`, `ei_spiral`, `trace_determinant`, `graphical_fixed_points`, `change_of_basis` (commutative diagram), `mutual_inhibition` (`Dy.portrait` small multiples across a parameter, curved separatrices with unequal inputs, a pitchfork from `Dy.bifurcation_branches`, eigen-directions of a linearised flow).
 - Networks and ML: `hebbian_net` (network + typeset equations), `autoencoder` (architecture), `activation_surfaces` (3D loss landscapes).
-- Anatomy: `neuron_labeled` (schematic neuron with callouts), `brain_areas` (asset + overlays), `eye`, `retina`, `cochlea` (anatomy components); `neuron_styles`, `neuron_illustrated`, `cortical_column` are the real-reconstruction examples (on request only).
+- Anatomy: `coronal` (brain section with highlighted nuclei), `neuron_labeled` (schematic neuron with callouts), `brain_areas` (asset + overlays), `eye`, `retina`, `cochlea` (anatomy components); `neuron_styles`, `neuron_illustrated`, `cortical_column` are the real-reconstruction examples (on request only).
 
 A figure drawn for a particular note belongs to that note's project, not here. Add an example only when it shows a figure type or library feature the others don't, name it after what it shows, and keep it free of output paths.
 

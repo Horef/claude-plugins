@@ -147,3 +147,73 @@ def receptive_field(c, cx, cy, r, sign="+", fill_center=None, fill_surround=None
     c.circle(cx, cy, r * 0.45, fill=fc, color=S.INK2, width=1.0, tag="rf")
     c.text(cx, cy, "+" if on else "−", size=S.SIZE, anchor="middle", baseline="middle", lint=False)
     c.text(cx + r * 0.72, cy, "−" if on else "+", size=S.SIZE, anchor="middle", baseline="middle", lint=False)
+
+
+def nuclei(c, x, y, nodes, edges, activity=None, off=(), dx=100, dy=60, box_w=74, box_h=28, width=3.0,
+           size=S.SIZE_SMALL):
+    """Box-and-arrow circuit of brain areas or nuclei with signed connections. Draw the same `nodes` and `edges`
+    several times with another `activity` or `off` to compare states of one circuit (small multiples).
+
+    nodes: {name: (col, row)} or {name: (col, row, {"label":, "hue":, "w":})}; (0, 0) has its centre at (x, y),
+        columns are `dx` apart and rows `dy`; fractions are fine; "w" makes a box wider (cortex over the rest).
+    edges: [(a, b, "exc" | "inh")] or [(a, b, sign, route)]. Without a route the line is straight where the two
+        boxes overlap, otherwise an elbow that leaves `a` vertically ("vh"); "hv" leaves it horizontally and "diag"
+        is a straight slanted line. Excitation = blue arrowhead, inhibition = vermilion dot.
+    activity: {(a, b): factor} on the line width (1 = normal; 0 = silent, drawn as a dashed gray line, so that what
+        is missing stays visible).
+    off: nodes that are lesioned or dead: crossed out, and all their outgoing connections silent.
+    Returns {name: box anchors} (cx, cy, l, r, t, b)."""
+    activity = dict(activity or {})
+    unknown = [n for n in off if n not in nodes] + [n for e in edges for n in e[:2] if n not in nodes] \
+        + [k for k in activity if k not in {tuple(e[:2]) for e in edges}]
+    if unknown:
+        raise KeyError(f"nuclei: not in nodes/edges: {unknown}")
+    B = {}
+    for name, spec in nodes.items():
+        col, row, *opt = spec
+        o = opt[0] if opt else {}
+        w = o.get("w", box_w)
+        cx, cy = x + col * dx, y + row * dy
+        B[name] = dict(x=cx - w / 2, y=cy - box_h / 2, w=w, h=box_h, cx=cx, cy=cy, l=(cx - w / 2, cy), r=(cx + w / 2, cy),
+                       t=(cx, cy - box_h / 2), b=(cx, cy + box_h / 2), label=o.get("label", name), hue=o.get("hue"))
+    for e in edges:
+        a, b, sign, route = B[e[0]], B[e[1]], e[2], (e[3] if len(e) > 3 else None)
+        head = {"exc": "tri", "inh": "dot"}[sign]
+        f = 0 if e[0] in off else activity.get((e[0], e[1]), 1)
+        lw = max(1.0, width * f)
+        st = dict(color=S.EXC if sign == "exc" else S.INH, width=lw, head=head, head_size=min(17, 7 + 1.7 * lw)) if f > 0 \
+            else dict(color=S.MUTED, width=1.0, head=head, head_size=7, dash="3 3")
+        down, right = b["cy"] > a["cy"], b["cx"] > a["cx"]
+        ya, yb = (a["b"][1], b["t"][1]) if down else (a["t"][1], b["b"][1])
+        xa, xb = (a["r"][0], b["l"][0]) if right else (a["l"][0], b["r"][0])
+        inside = lambda v, box, i: (box["l"][0] < v < box["r"][0]) if i == 0 else (box["t"][1] < v < box["b"][1])
+        if route is None:
+            n = min((a, b), key=lambda q: q["w"])
+            if inside(n["cx"], b if n is a else a, 0) and a["cy"] != b["cy"]:
+                route = "v"
+            elif inside(a["cy"], b, 1):
+                route = "h"
+            else:
+                route = "vh"
+        if route == "v":
+            c.arrow(n["cx"], ya, n["cx"], yb, **st)
+        elif route == "h":
+            c.arrow(xa, a["cy"], xb, a["cy"], **st)
+        elif route == "vh":
+            c.elbow_arrow([(a["cx"], ya), (a["cx"], b["cy"]), (xb, b["cy"])], **st)
+        elif route == "hv":
+            c.elbow_arrow([(xa, a["cy"]), (b["cx"], a["cy"]), (b["cx"], yb)], **st)
+        elif route == "diag":
+            k = min(0.3 * a["w"], abs(b["cx"] - a["cx"])) * (1 if right else -1)
+            c.arrow(a["cx"] + k * 0.6, ya, b["cx"] - k * 0.6, yb, **st)
+        else:
+            raise ValueError(f"nuclei: unknown route {route!r} (vh, hv, diag, or none)")
+    for name, q in B.items():
+        c.box(q["x"], q["y"], w=q["w"], h=box_h, title=q["label"], pad=3, size=size,
+              fill=S.tint(q["hue"], 0.3) if q["hue"] else "#fff", color=q["hue"] or S.INK2)
+        if name in off:
+            r = 0.42 * box_h
+            for s in (1, -1):
+                c.line(q["cx"] - 1.6 * r, q["cy"] - s * r, q["cx"] + 1.6 * r, q["cy"] + s * r, color=S.INK, width=2.4,
+                       lint=False, tag="off")
+    return B
