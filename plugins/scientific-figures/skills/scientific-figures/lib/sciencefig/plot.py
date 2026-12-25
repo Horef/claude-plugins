@@ -274,6 +274,22 @@ def label_curves(ax, items, x_text=None, min_gap=None, size=None):
     return out
 
 
+def text(ax, x, y, s, color=S.INK, size=None, darken=True, **kw):
+    """Free text at (x, y) in data coordinates at the house annotation size (11.5 px; 7.5 pt with paper=True).
+    `fontsize` in this library is design px, not points: ax.text(..., fontsize=9) is under the 11 px floor."""
+    if "fontsize" in kw:
+        raise TypeError("P.text: use size= (design px, floor 11), or leave it out for the house size")
+    c = S.shade(color, 0.15) if (darken and color not in (S.INK, S.INK2, "#fff", "white")) else color
+    return ax.text(x, y, s, color=c, size=_font_size(ax, size), **kw)
+
+
+def source_tag(ax, label):
+    """Say on the figure what kind of figure it is when it is not measured data: "Simulated", "Schematic",
+    "Values read from the slide by eye". Small and gray, right-aligned in the title line of `ax` (the top right
+    panel), where the layout keeps room for it."""
+    return ax.set_title(label, loc="right", size=_font_size(ax, None), color=S.INK2, weight="normal")
+
+
 def point_label(ax, x, y, text, dx=8, dy=8, color=S.INK, size=S.SIZE_SMALL, arrow=False,
                 ha="left", va="bottom", halo=True):
     """Label a specific point (outlier, threshold, intersection)."""
@@ -587,6 +603,62 @@ def _bar_problems(ax):
                    f"(bars '{cont.get_label()}'; bars start at {floor}, SKILL.md section 4)")
 
 
+def _named_by_tick(ax, line):
+    """True for an axvline/axhline that stands on a tick whose label is a word (cue, reward): it is named there."""
+    xy = np.asarray(line.get_xydata(), float)
+    if len(xy) != 2:
+        return False
+    for axis, col, trans in ((ax.xaxis, 0, ax.get_xaxis_transform(which="grid")),
+                             (ax.yaxis, 1, ax.get_yaxis_transform(which="grid"))):
+        if line.get_transform() != trans or xy[0, col] != xy[1, col]:
+            continue
+        lo, hi = sorted(ax.get_xlim() if col == 0 else ax.get_ylim())
+        for tk in axis.get_major_ticks():
+            if abs(tk.get_loc() - xy[0, col]) <= 0.005 * (hi - lo) and any(ch.isalpha() for ch in tk.label1.get_text()):
+                return True
+    return False
+
+
+def _cut_curves(fig):
+    """Data curves that leave their panel through the top or bottom although x is inside it (a wrong scale or
+    normalisation). Gray context and reference lines (an identity line), two-point lines and nolint lines are
+    not judged."""
+    for ax in fig.axes:
+        (x0, x1), (y0, y1) = sorted(ax.get_xlim()), sorted(ax.get_ylim())
+        for l in ax.get_lines():
+            if (not l.get_visible() or not l.get_clip_on() or l.get_linestyle() in ("None", "") or len(l.get_xydata()) < 3
+                    or getattr(l, "_sf_nolint", False) or getattr(l, "_sf_ticks", False) or l.get_transform() != ax.transData):
+                continue
+            if _hue(l.get_color()) is None and max(matplotlib.colors.to_rgb(l.get_color())) > 0.2:
+                continue
+            x, y = np.asarray(l.get_xydata(), float).T
+            inside = np.isfinite(y) & (x >= x0) & (x <= x1)
+            tr = ax.transData.transform(np.column_stack([x, y])[inside]) if inside.any() else np.empty((0, 2))
+            over = tr[:, 1].max() - ax.bbox.y1 if len(tr) else 0
+            under = ax.bbox.y0 - tr[:, 1].min() if len(tr) else 0
+            if max(over, under) > 0.02 * ax.bbox.height:
+                yield (f"CURVE CUT OFF: line '{l.get_label()}' leaves the panel at the {'top' if over >= under else 'bottom'} "
+                       "(change the axis limits, or P.nolint a deliberate zoom)")
+
+
+def _texts_on_axis(fig, texts):
+    """Free texts lying across a drawn axis line."""
+    for ax in fig.axes:
+        if not ax.axison:
+            continue
+        own = {id(t) for axis in (ax.xaxis, ax.yaxis) for t in axis.findobj(matplotlib.text.Text)}
+        for side in ("left", "bottom", "right", "top"):
+            sp = ax.spines[side]
+            if not sp.get_visible():
+                continue
+            pts = sp.get_transform().transform(sp.get_path().vertices)
+            for t, b in texts:
+                if id(t) in own or t.axes is not ax or getattr(t, "_sf_nolint", False):
+                    continue
+                if any(_seg_intersects_rect(p, q, (b[0] + 1, b[1] + 1.5, b[2] - 1, b[3] - 1.5)) for p, q in zip(pts, pts[1:])):
+                    yield f"TEXT ON AXIS LINE: '{t.get_text()}' x {side} axis"
+
+
 def _lint_rules(fig, texts):
     """Rules SKILL.md states that the data allows checking: bars start at 0, no rainbow colormaps,
     no vertical text except a y-axis title, every hue has a second channel (marker or line style)
@@ -614,7 +686,7 @@ def _lint_rules(fig, texts):
                     or getattr(l, "_sf_ticks", False)):
                 continue
             h = _hue(l.get_color())
-            if h is None or any(_hue_gap(h, lh) <= HUE_GAP for lh in label_hues):
+            if h is None or any(_hue_gap(h, lh) <= HUE_GAP for lh in label_hues) or _named_by_tick(ax, l):
                 continue  # gray and black carry no hue; a label in the line's hue names it directly
             seen.setdefault((getattr(l, "_unscaled_dash_pattern", l.get_linestyle()), l.get_marker()), []).append((h, l.get_label()))
         for sig, items in seen.items():
@@ -630,7 +702,8 @@ def lint(fig, margin=1, min_size=None):
     """Layout problems in a matplotlib figure: texts overlapping texts,
     texts outside the figure, texts crossed by data lines/streamlines/contours,
     tiny fonts, texts hidden by a filled patch drawn on top of them, ALL CAPS text,
-    bars on a cut axis, rainbow colormaps, rotated text, hues without a second channel.
+    bars on a cut axis, rainbow colormaps, rotated text, hues without a second channel,
+    curves cut off by the axis limits, text lying across an axis line.
     Empty list == clean. Call before export(), or use finish(fig)."""
     if not hasattr(fig.canvas, "get_renderer"):
         raise RuntimeError("figure already exported/closed: call P.lint before P.export, or use P.finish(fig)")
@@ -642,6 +715,9 @@ def lint(fig, margin=1, min_size=None):
     hidden = set()
     for a in fig.axes:
         for axis in (a.xaxis, a.yaxis):
+            if not a.axison or not axis.get_visible():  # ax.axis("off"): ticks and axis titles are not drawn
+                hidden.update(id(t) for t in axis.findobj(matplotlib.text.Text))
+                continue
             drawn = set()
             for tk in axis._update_ticks():
                 drawn.update({id(tk.label1), id(tk.label2)})
@@ -671,16 +747,20 @@ def lint(fig, margin=1, min_size=None):
         if S.shouting(s) and not getattr(t, "_sf_nolint", False):
             probs.append(f"ALL CAPS: '{s}' (use sentence case)")
     probs += _lint_rules(fig, texts)
+    probs += list(_cut_curves(fig)) + list(_texts_on_axis(fig, texts))
     for i in range(len(texts)):
         for j in range(i + 1, len(texts)):
             if _rects_overlap(texts[i][1], texts[j][1]):
                 probs.append(f"TEXT OVERLAP: '{texts[i][0].get_text()}' x '{texts[j][0].get_text()}'")
     curves = list(_lint_curves(fig))
     for t, b in texts:
-        if t.get_path_effects() or getattr(t, "_sf_nolint", False):
-            continue  # haloed or nolint text is allowed to sit on lines, streamlines and contours
-        rr = (b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1)
+        if getattr(t, "_sf_nolint", False):
+            continue
+        halo = bool(t.get_path_effects())  # a halo makes text legible on streamlines, contours and guides, not on data
+        rr = (b[0], b[1], b[2], b[3]) if halo else (b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1)
         for artist, label, polylines in curves:
+            if halo and not (isinstance(artist, matplotlib.lines.Line2D) and len(artist.get_xydata()) > 2):
+                continue
             ab = artist.axes.bbox
             r2 = rr
             if artist.get_clip_on():

@@ -65,7 +65,7 @@ def main(argv=None):
                 with open(os.path.join(args.out, name + ".svg"), "w", encoding="utf-8") as f:
                     f.write(svg)
     if args.render and svgs:
-        C.render(list(svgs.values()), args.render, names=list(svgs))
+        C.render(list(svgs.values()), args.render, names=list(svgs), per_sheet=None)
         print(f"rendered {len(svgs)} figure(s) to {args.render}")
     print(f"{len(svgs)} figure(s), {failed} with problems, {len(skipped)} module(s) not run")
     if skipped:

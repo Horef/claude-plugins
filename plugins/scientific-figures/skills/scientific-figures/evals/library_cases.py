@@ -5,6 +5,8 @@ patterns, P.panel_label/panel_labels, N.stimulus_arrow(label=None/""), and P.lab
 coordinate stability under layout shifts, raster/spike_train drawing one path (O15), the cyclic colour map's
 contrast on white (O16) and a nolint text exempting what crosses it (O16). Run by evals/run.py.
 Typeset maths written as shapes, and the lint for roots (O17).
+Hue meanings across a document (O20), N.nuclei (O22), P.text and source tags (O24, O28), the coronal section (O25)
+and render splitting long sheets (O27).
 """
 import os
 import sys
@@ -234,6 +236,109 @@ def main() -> int:
     check("outlines: glyph scales are not rounded away", "scale(0 " not in svg_m and "scale(0.1 -0.1)" not in svg_m and "scale(0.0" in svg_m)
     check("a root in text-as-text maths is reported", any(p.startswith("MATH BREAKS") for p in probs_t), str(probs_t))
     check("outlines: another figure keeps its text", "<text" in svg_t and "<text" in svg_a)
+
+    # 12. base_hue undoes tint and shade, and slate and grays carry no hue (O20)
+    for hue in (S.BLUE, S.VERMILION, S.GREEN, S.ORANGE, S.PURPLE, S.SKY):
+        got = {S.base_hue(col) for col in (hue, S.tint(hue, 0.35), S.tint(hue, 0.18), S.shade(hue), S.shade(hue, 0.15))}
+        check(f"base_hue of tints and shades of {S.name_of(hue)}", got == {hue.lower()}, str(got))
+    check("base_hue: grays and slate are neutral",
+          {S.base_hue(col) for col in (S.INK, S.MUTED, S.GRID, "#fff", S.CELL, S.tint(S.CELL, 0.2), S.tint(S.CELL, 0.35))} == {None})
+    check("base_hue: a foreign colour is 'other'", S.base_hue("#7a00ff") == "other")
+
+    # 13. one hue, one meaning across a document (O20): green = direct pathway, reused for a time window
+    from sciencefig import check as C
+    key = S.ColorKey({"direct pathway": S.GREEN, "dopamine": S.ORANGE})
+
+    def window(color):
+        fig, ax = P.figure(300, 200, name="window")
+        ax.axvspan(0, 1, color=S.tint(color, 0.2), lw=0)
+        ax.plot([0, 1, 2], [0, 1, 0], color=S.ORANGE)
+        return P.finish(fig)[0]
+    c_d = Canvas(200, 80, "direct")
+    c_d.box(20, 20, title="D1 cells", fill=S.tint(S.GREEN, 0.3), color=S.GREEN)
+    uses = {"circuit": ["direct pathway"], "window": ["dopamine"]}
+    probs = C.hue_meanings({"circuit": c_d.svg(), "window": window(S.GREEN)}, key, uses)
+    check("hue_meanings: a reused hue is reported", len(probs) == 1 and probs[0].startswith("HUE MEANING: 'window'")
+          and "direct pathway" in probs[0], str(probs))
+    probs = C.hue_meanings({"circuit": c_d.svg(), "window": window(S.CELL)}, key, uses)
+    check("hue_meanings: neutral instead is clean", probs == [], str(probs))
+    probs = C.hue_meanings({"window": window(S.VERMILION)}, key, {"window": ["dopamine"]})
+    check("hue_meanings: a hue without a meaning is reported", [p[:14] for p in probs] == ["HUE NOT IN KEY"], str(probs))
+    check("hue_meanings: a figure without an entry is reported",
+          C.hue_meanings({"new": c_d.svg()}, key, {})[0].startswith("HUE UNDECLARED"))
+    try:
+        C.hue_meanings({}, key, {"a": ["direct"]})
+        check("hue_meanings: an unknown meaning raises", False)
+    except KeyError:
+        check("hue_meanings: an unknown meaning raises", True)
+
+    # 14. N.nuclei (O22): sign gives colour and head, activity gives width, off = crossed out and silent
+    nodes = {"A": (0, 0), "B": (0, 1), "C": (1, 1)}
+    edges = [("A", "B", "exc"), ("B", "C", "inh")]
+    def circuit(**kw):
+        c = Canvas(260, 160, "nuclei")
+        return c, N.nuclei(c, 60, 40, nodes, edges, **kw)
+    c1, box = circuit()
+    c2, _ = circuit(activity={("A", "B"): 2})
+    c3, _ = circuit(off=("B",))
+    s1, s2, s3 = c1.svg(), c2.svg(), c3.svg()
+    rgb = lambda col: C.hex_to_rgb(col)
+    check("nuclei: clean, both signs drawn", not c1.lint() and rgb(S.EXC) in s1 and rgb(S.INH) in s1, str(c1.lint()))
+    check("nuclei: activity widens the line", 'stroke-width="6"' in s2 and 'stroke-width="6"' not in s1)
+    check("nuclei: the output of a dead nucleus is silent but visible", rgb(S.INH) not in s3 and 'stroke-dasharray="3 3"' in s3)
+    check("nuclei: returns box anchors", box["A"]["b"][1] < box["B"]["t"][1] and box["C"]["cx"] == 160)
+    for kw in (dict(off=("X",)), dict(activity={("B", "A"): 2})):
+        try:
+            circuit(**kw)
+            check(f"nuclei: unknown name raises {kw}", False)
+        except KeyError:
+            check(f"nuclei: unknown name raises {kw}", True)
+
+    # 15. coronal section (O25): order of the nuclei from lateral to medial, mirror image, highlight
+    from sciencefig import anatomy as An
+    c = Canvas(500, 360, "cor")
+    r = An.coronal_section(c, 250, 20, highlight={"stn": S.BLUE})
+    l = An.coronal_section(c, 250, 20, side="left")
+    order = ["putamen", "gpe", "gpi", "thalamus"]
+    check("coronal: putamen, GPe, GPi, thalamus from lateral to medial", [r[k][0] for k in order] == sorted((r[k][0] for k in order), reverse=True))
+    check("coronal: thalamus above STN above substantia nigra", r["thalamus"][1] < r["stn"][1] < r["substantia_nigra"][1])
+    check("coronal: left mirrors right", all(abs((r[k][0] - 250) + (l[k][0] - 250)) < 1e-6 for k in r))
+    check("coronal: only the highlighted structure has a hue", C.hues(c.svg()) == {S.BLUE.lower()}, str(C.hues(c.svg())))
+
+    c = Canvas(500, 200, "col")
+    c.callout_column([((60, 100), "A rather long structure name"), ((40, 101), "Another long structure name")], 300, 60, 140)
+    check("callout_column: leaders leave from the side of wide labels", not c.lint(), str(c.lint()))
+
+    # 16. P.text and source tags (O24, O28)
+    fig_t, ax_t = P.figure(300, 200, name="txt")
+    ax_t.plot([0, 1], [0, 1])
+    t1 = P.text(ax_t, 0.1, 0.8, "house size")
+    P.source_tag(ax_t, "Simulated")
+    svg_t, probs_t = P.finish(fig_t)
+    check("P.text uses the house size; source_tag is on the figure", t1.get_fontsize() == S.SIZE_SMALL and not probs_t and ">Simulated<" in svg_t, str(probs_t))
+    try:
+        P.text(ax_t, 0, 0, "x", fontsize=9)
+        check("P.text refuses fontsize", False)
+    except TypeError:
+        check("P.text refuses fontsize", True)
+    c_s = Canvas(300, 120, "tag")
+    c_s.source_tag("Schematic")
+    check("Canvas.source_tag is clean and inside", not c_s.lint(), str(c_s.lint()))
+
+    # 17. render splits long sheets (O27); the drawing itself is not repeated here
+    import contextlib, io
+    calls, real = [], C._sheet_shot
+    C._sheet_shot = lambda html, out, width, height=0: calls.append((out, html.count('class="cell"'))) or out
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            many = C.render(["<svg></svg>"] * 14, "/x/sheet.png")
+            one = C.render(["<svg></svg>"] * 6, "/x/one.png")
+            whole = C.render(["<svg></svg>"] * 14, "/x/all.png", per_sheet=None)
+    finally:
+        C._sheet_shot = real
+    check("render: 14 figures on sheets of 6, 6 and 2", many == ["/x/sheet.png", "/x/sheet-2.png", "/x/sheet-3.png"]
+          and [n for _, n in calls[:3]] == [6, 6, 2], str(calls))
+    check("render: up to 6 figures, or per_sheet=None, give one path", one == "/x/one.png" and whole == "/x/all.png")
 
     print(f"library_cases: {'FAIL ' + ', '.join(bad) if bad else 'pass'}")
     return 1 if bad else 0

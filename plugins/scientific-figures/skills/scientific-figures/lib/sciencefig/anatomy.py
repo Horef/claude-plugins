@@ -12,6 +12,8 @@ Components
   cochlea_unrolled the cochlea as an uncoiled tube with the basilar membrane
                    and travelling-wave envelopes (tonotopy)
   cochlea_spiral   top view of the cochlear spiral with the frequency map
+  coronal_section  one hemisphere of the brain in coronal section: cortex, ventricles,
+                   thalamus and the nuclei of the basal ganglia
 For realistic illustrations (whole brain, ear, organ of Corti) use
 `sciencefig.assets` (Servier Medical Art, recoloured) instead.
 """
@@ -331,4 +333,74 @@ def cochlea_spiral(c, cx, cy, r0=16, r1=95, turns=2.6, freqs=(20000, 8000, 4000,
         c.line(p[0] + ox * width * 0.3, p[1] + oy * width * 0.3, q[0], q[1], color=S.INK2, width=1,
                lint=False)
         A["ticks"].append((f, q, (ox, oy)))
+    return A
+
+
+# ------------------------------------------------------------------ brain, coronal section
+def _smooth(pts, closed=False, n=14):
+    """Catmull-Rom curve through the points."""
+    P = [pts[-1]] + list(pts) + list(pts[:2]) if closed else [pts[0]] + list(pts) + [pts[-1]]
+    out = []
+    for i in range(1, len(P) - 2):
+        p0, p1, p2, p3 = (np.asarray(q, float) for q in P[i - 1:i + 3])
+        for t in np.linspace(0, 1, n, endpoint=False):
+            out.append(tuple(0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
+                                    + (3 * p1 - p0 - 3 * p2 + p3) * t ** 3)))
+    return out if closed else out + [tuple(P[-2])]
+
+
+# one hemisphere, midline at x = 0, lateral to the right, y down; 100 units = the height of the hemisphere
+_PIAL = [(1, 5), (6, 1), (13, 0), (18, 5), (20, 1), (28, 2), (35, 6), (37, 12), (41, 9), (48, 15), (53, 23), (52, 29), (57, 30),
+         (61, 38), (62, 46), (58, 51), (50, 50), (42, 49.5), (50, 52.5), (57, 54), (61, 60), (61, 68), (55, 70), (59, 74),
+         (55, 82), (46, 87), (37, 87), (31, 82), (27, 76)]
+_WHITE = [(5, 12), (12, 7), (20, 10), (28, 9), (36, 16), (45, 21), (47, 29), (53, 37), (53, 44), (44, 44), (38, 46), (37, 52),
+          (44, 58), (53, 61), (52, 70), (48, 78), (40, 80), (34, 76), (31, 68)]
+_CORONAL = {
+    "caudate": [(15, 25), (19, 23.5), (22, 27), (21.5, 32), (18, 34), (15, 30)],
+    "putamen": [(33, 33), (36, 38), (37, 46), (35, 54), (32, 58), (30.5, 51), (30.5, 41)],
+    "gpe": [(29.3, 38), (29.4, 46), (30.2, 55), (26.6, 50.5), (25.4, 45.5), (26.6, 41)],
+    "gpi": [(25.4, 42), (24.2, 45.8), (25.6, 50), (20.5, 48.6), (19.6, 46.4)],
+    "thalamus": [(2.4, 37), (8, 34.5), (14, 37), (17, 43), (14.5, 49), (8, 51.5), (2.6, 50)],
+    "stn": [(10, 55.5), (14, 53.4), (18.5, 53.8), (15.5, 56.6), (11.5, 57.4)],
+    "substantia_nigra": [(6, 63.5), (11, 60.4), (17, 58.8), (15.5, 62), (10, 65), (6.6, 65.6)],
+}
+
+
+def coronal_section(c, x, y, h=300, side="right", highlight=None, capsule=True):
+    """One hemisphere in coronal section at the level of the basal ganglia and thalamus (schematic, after the usual
+    textbook section; positions are right relative to each other, not to scale). The midline is at `x`, the top at
+    `y`, `h` is the height in px; side="left" mirrors it, and two calls with the same x give both hemispheres.
+
+    highlight: {structure: hue} colours what the figure is about; the rest stays neutral. Structures: caudate,
+    putamen, gpe, gpi, thalamus, stn, substantia_nigra. Returns anchors: those, plus cortex, white_matter,
+    lateral_ventricle, third_ventricle, corpus_callosum, internal_capsule, insula, temporal_lobe, midline."""
+    highlight = dict(highlight or {})
+    unknown = [k for k in highlight if k not in _CORONAL]
+    if unknown:
+        raise KeyError(f"coronal_section: no structure {unknown}; known: {sorted(_CORONAL)}")
+    k, sg = h / 88.0, {"right": 1, "left": -1}[side]
+    T = lambda pts: [(x + sg * px * k, y + py * k) for px, py in pts]
+    pt = lambda px, py: T([(px, py)])[0]
+    draw = lambda pts, fill, edge=TISSUE_EDGE, width=1.0: c.polygon(T(pts), fill=fill, color=edge, width=width, lint=False,
+                                                                    tag="tissue")
+    stem = [(20, 70), (14, 72), (9, 78), (0, 80)]                          # cut surface of the midbrain
+    base = _smooth([(27, 76), (24, 71)] + stem)
+    draw(_smooth(_PIAL) + base + [(0, 17), (1, 17)], S.tint(S.CELL, 0.26), edge="none")      # gray matter
+    draw([(0, 17), (1, 16)] + _smooth(_WHITE) + _smooth([(31, 68), (24, 70)] + stem), "#fbfaf8", edge="none")  # white matter
+    c.polyline(T([(1, 17)] + _smooth(_PIAL) + base), color=TISSUE_EDGE, width=1.0, lint=False, tag="tissue")
+    c.line(*pt(0, -1), *pt(0, 81), color=S.MUTED, width=1, dash="4 3", lint=False)
+    draw([(0, 17)] + _smooth([(1, 17), (8, 16), (16, 18), (21, 21), (15, 22), (8, 20.5), (0, 21.5)]), TISSUE, edge="none")   # corpus callosum
+    draw(_smooth([(1.5, 23.5), (8, 22.5), (15, 23.8), (13, 28), (14, 32), (8, 30), (2, 29)], closed=True), FLUID)  # lateral ventricle
+    draw([(0, 38), (1.6, 38), (1.6, 52), (0, 52)], FLUID, width=0.8)     # third ventricle
+    if capsule:
+        c.polyline(T(_smooth([(25, 25), (23.5, 33), (19, 42), (18.4, 50), (22, 56)])), color="#e3d9cc", width=4.2 * k,
+                   lint=False, tag="tissue")
+    A = {}
+    for name, pts in _CORONAL.items():
+        hue = highlight.get(name)
+        draw(_smooth(pts, closed=True), S.tint(hue, 0.4) if hue else S.tint(S.CELL, 0.26), edge=hue or TISSUE_EDGE,
+             width=1.3 if hue else 0.9)
+        A[name] = pt(sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+    A.update(cortex=pt(33, 7), white_matter=pt(38, 24), lateral_ventricle=pt(8, 26), third_ventricle=pt(1, 45),
+             corpus_callosum=pt(8, 18.5), internal_capsule=pt(23.5, 33), insula=pt(41, 47), temporal_lobe=pt(48, 84), midline=pt(0, 81))
     return A

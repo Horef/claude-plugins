@@ -114,6 +114,78 @@ def rule_cases(bad):
     case("two hues, one style, each named by a label in its hue", two_lines(direct=True), "COLOUR ALONE", False)
 
 
+def note_cases(bad):
+    """Lessons of two lecture guides (O18, O19, O23): halo over data, curves cut off, text on an axis, false alarms."""
+    import numpy as np
+    import matplotlib.pyplot as plt
+
+    def case(name, probs, prefix, flagged):
+        hit = any(p.startswith(prefix) for p in probs)
+        print(f"{'ok  ' if hit == flagged else 'FAIL'} {name}: {'flagged' if flagged else 'clean'} expected, got {probs or 'clean'}")
+        if hit != flagged:
+            bad.append(name)
+
+    x = np.linspace(0, 10, 200)
+
+    def fig_with(draw, **kw):
+        fig, ax = P.figure(300, 200, name="note", **kw)
+        draw(ax)
+        probs = P.lint(fig)
+        plt.close(fig)
+        return probs
+
+    def halo(ax, on_curve):
+        ax.plot(x, 5 + np.sin(x), color=S.BLUE); ax.set_ylim(0, 10)
+        P.point_label(ax, 4, 4.2 if on_curve else 8, "threshold", dx=0, dy=0, va="center")
+
+    case("haloed label on a data curve", fig_with(lambda ax: halo(ax, True)), "LINE CROSSES TEXT", True)
+    case("haloed label away from the curve", fig_with(lambda ax: halo(ax, False)), "LINE CROSSES TEXT", False)
+
+    def on_guide(ax):
+        ax.plot(x, x, color=S.BLUE); P.drop_lines(ax, 6, 6)
+        P.point_label(ax, 6, 2, "guide", dx=0, dy=0, ha="center", va="center")
+
+    case("haloed label on a drop line", fig_with(on_guide), "LINE CROSSES TEXT", False)
+
+    def cut(ax, top, nolint=False):
+        l = ax.plot(x, x, color=S.BLUE)
+        ax.set_ylim(0, top)
+        if nolint:
+            P.nolint(l)
+
+    case("curve leaves the panel at the top", fig_with(lambda ax: cut(ax, 6)), "CURVE CUT OFF", True)
+    case("curve inside the panel", fig_with(lambda ax: cut(ax, 11)), "CURVE CUT OFF", False)
+    case("curve cut on purpose (nolint)", fig_with(lambda ax: cut(ax, 6, True)), "CURVE CUT OFF", False)
+    case("curve cropped in x only", fig_with(lambda ax: (ax.plot(x, x * 0 + 1 + x / 20, color=S.BLUE), ax.set_xlim(2, 5))), "CURVE CUT OFF", False)
+
+    def label_at(ax, y):
+        ax.plot(x, x, color=S.BLUE); ax.set_ylim(0, 10); ax.set_xlim(0, 10)
+        P.text(ax, 7, y, "0.25", va="center")
+
+    case("value label on the x axis", fig_with(lambda ax: label_at(ax, 0)), "TEXT ON AXIS LINE", True)
+    case("value label above the x axis", fig_with(lambda ax: label_at(ax, 1.5)), "TEXT ON AXIS LINE", False)
+
+    def axis_off(ax):
+        ax.plot(x, np.sin(x), color=S.BLUE); ax.set_xlabel("Time"); ax.axis("off")
+        ax.set_position([0, 0, 1, 1])
+
+    case("hidden ticks of ax.axis('off')", fig_with(axis_off, layout="none"), "OUTSIDE", False)
+
+    def events(ax, words):
+        ax.set_xlim(-1, 2)
+        ax.axvline(0, color=S.BLUE); ax.axvline(1, color=S.ORANGE)
+        if words:
+            ax.set_xticks([0, 1], ["cue", "reward"])
+
+    case("two event lines named by their ticks", fig_with(lambda ax: events(ax, True)), "COLOUR ALONE", False)
+    case("two event lines on a numeric axis", fig_with(lambda ax: events(ax, False)), "COLOUR ALONE", True)
+
+    for label, flagged in (("DLPFC, LOFC", False), ("ACA, MOFC", False), ("GPE/GPI/SNR", False), ("RETINAL, LAYERS", True), ("MORE DATA", True)):
+        c = Canvas(300, 100, "abbr")
+        c.text(20, 50, label)
+        case(f"abbreviations {label!r}", c.lint(), "ALL CAPS", flagged)
+
+
 def main():
     bad = []
 
@@ -196,6 +268,7 @@ def main():
         bad.append("canvas lint min_size=7 allows 8pt")
 
     rule_cases(bad)
+    note_cases(bad)
 
     print(f"lint_cases: {'FAIL ' + ', '.join(bad) if bad else 'pass'}")
     return 1 if bad else 0

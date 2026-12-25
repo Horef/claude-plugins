@@ -2,6 +2,16 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-25 - scientific-figures 7.8.0: lessons of two lecture guides
+
+Owner: update the skill now, while the Lecture 10 figures are fresh (76901); all open observations taken (O18-O29).
+- New: `N.nuclei` (circuits of brain areas in several states), `An.coronal_section`, `C.hue_meanings` (one hue, one meaning over a whole document), `P.text`, `source_tag`.
+- Lint: a halo no longer hides text on a data curve; cut-off curves and text on an axis line are reported; three kinds of false alarm gone. It found one label on a curve in our own ROC example (fixed).
+- `C.render` puts at most 6 figures on a sheet; with more it returns a list of paths. For papers a fresh reader and a source tag are required.
+- Not made: a sagittal outline. No blind comparison was run (a learn change).
+Commands: `evals/run.py` before (31 figures) and after (33), both pass; the 28 Lecture 10 figures through the new lint and hue check; `loop.py check --base origin/main`; `docmap.py check`.
+Next: use the circuit helper in the cerebellum lecture.
+
 ## 2026-12-23 (night) - project-foundations 7.3.0, scientific-figures 7.7.0, and round 2
 
 Owner: fix the two weaknesses the pilot showed, and write a one-page plan for testing follow-up agents (D18).

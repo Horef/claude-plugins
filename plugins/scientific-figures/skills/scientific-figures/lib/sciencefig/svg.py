@@ -484,8 +484,8 @@ class Canvas:
             x1 += shrink * math.cos(ang); y1 += shrink * math.sin(ang)
             x2 -= shrink * math.cos(ang); y2 -= shrink * math.sin(ang)
         hs = head_size or max(8, 4 + 3.2 * width)
-        # stop the shaft inside the head so the tip stays sharp
-        back = hs * 0.8 if head in ("tri", "exc") else 0
+        # stop the shaft inside the head so the tip stays sharp (and a wide shaft does not square off a dot)
+        back = hs * 0.8 if head in ("tri", "exc") else hs * 0.42 if head in ("dot", "inh") else 0
         bx, by = x2 - back * math.cos(ang), y2 - back * math.sin(ang)
         tb = hs * 0.8 if tail in ("tri", "exc") else 0
         sx, sy = x1 + tb * math.cos(ang), y1 + tb * math.sin(ang)
@@ -561,12 +561,12 @@ class Canvas:
         return tip
 
     def elbow_arrow(self, pts, color=S.INK, width=S.LW_STRUCT, head="tri", dash=None,
-                    radius=8, tag="arrow", lint=True):
+                    radius=8, tag="arrow", lint=True, head_size=None):
         """Orthogonal connector through the given corner points (rounded
         corners). The head sits on the last point."""
-        hs = max(8, 4 + 3.2 * width)
+        hs = head_size or max(8, 4 + 3.2 * width)
         last_ang = math.atan2(pts[-1][1] - pts[-2][1], pts[-1][0] - pts[-2][0])
-        back = hs * 0.8 if head in ("tri", "exc") else 0
+        back = hs * 0.8 if head in ("tri", "exc") else hs * 0.42 if head in ("dot", "inh") else 0
         end = (pts[-1][0] - back * math.cos(last_ang), pts[-1][1] - back * math.sin(last_ang))
         P = list(pts[:-1]) + [end]
         d = f"M{_fmt(P[0][0])} {_fmt(P[0][1])}"
@@ -648,10 +648,11 @@ class Canvas:
         return self.text(xm, ty, label, size=size, anchor="middle", color=color)
 
     def callout(self, tx, ty, target, label, anchor="start", size=S.SIZE_SMALL, color=S.INK2,
-                line_color=None, dot=True, gap=4, bold=False):
+                line_color=None, dot=True, gap=4, bold=False, from_side=False):
         """Label at (tx, ty) (vertical centre) with a thin leader line to
         `target` (x, y), ending in a small dot. The leader leaves from the
-        side of the label that faces the target. Use for anatomy labels."""
+        side of the label that faces the target (from_side=True: always left or right,
+        never top or bottom). Use for anatomy labels."""
         lines = label.split("\n")
         if len(lines) == 1:
             bb = self.text(tx, ty, label, size=size, anchor=anchor, baseline="middle", color=color,
@@ -667,7 +668,7 @@ class Canvas:
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         dx, dy = target[0] - cx, target[1] - cy
         # exit point on the bbox edge toward the target
-        if abs(dx) * (y1 - y0) >= abs(dy) * (x1 - x0):
+        if from_side or abs(dx) * (y1 - y0) >= abs(dy) * (x1 - x0):
             sx = x1 + gap if dx > 0 else x0 - gap
             sy = cy
         else:
@@ -708,12 +709,18 @@ class Canvas:
         for t, y in zip(it, ys):
             col = t[2] if len(t) > 2 else kw.get("color", S.INK2)
             k2 = dict(kw); k2["color"] = col
+            k2.setdefault("from_side", True)   # a leader leaving a wide label through its top would cross the label above
             out.append(self.callout(x, y, t[0], t[1], anchor=anchor, size=size, **k2))
         return out
 
     def panel_label(self, x, y, letter):
         """Quiet lowercase panel letter (Wilke ch. 21: like page numbers)."""
         return self.text(x, y, letter, size=S.SIZE_PANEL, bold=True, baseline="hanging")
+
+    def source_tag(self, text, size=S.SIZE_SMALL):
+        """Say on the figure what kind of figure it is when it is not measured data: "Schematic", "Simulated",
+        "Values read from the slide by eye". Small, gray, bottom right corner; leave ~20 px of height for it."""
+        return self.text(self.w - 8, self.h - 7, text, size=size, anchor="end", color=S.INK2)
 
     def keepout(self, x0, y0, x1, y1):
         """Declare an area where no label may sit (checked by lint)."""

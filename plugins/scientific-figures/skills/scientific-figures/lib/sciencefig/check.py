@@ -206,8 +206,12 @@ body{{margin:0;background:#fff}} #sheet{{display:inline-block;padding:12px;backg
     return _sheet_shot(html, out_png, width)
 
 
-def render(svgs, out_png, names=None, cvd=False, page_width=700, body_css=""):
-    """Render one or more inline-SVG strings to a single PNG sheet.
+def render(svgs, out_png, names=None, cvd=False, page_width=700, body_css="", per_sheet=6):
+    """Render one or more inline-SVG strings to PNG sheets of at most `per_sheet` figures.
+
+    A tall sheet is scaled down when an agent looks at it, so small flaws disappear (O27): more figures go to
+    out-2.png, out-3.png, ... next to out_png. Returns the path, or the list of paths when there are several;
+    per_sheet=None puts everything on one sheet (a smoke test, not a look).
 
     svgs: str or list of str. names: optional captions above each.
     cvd=True adds grayscale + deuteranopia copies beside each figure.
@@ -216,6 +220,13 @@ def render(svgs, out_png, names=None, cvd=False, page_width=700, body_css=""):
     if isinstance(svgs, str):
         svgs = [svgs]
     names = names or [f"figure {i+1}" for i in range(len(svgs))]
+    if per_sheet and len(svgs) > per_sheet:
+        stem, ext = os.path.splitext(out_png)
+        paths = [render(svgs[i:i + per_sheet], out_png if i == 0 else f"{stem}-{i // per_sheet + 1}{ext}",
+                        names=names[i:i + per_sheet], cvd=cvd, page_width=page_width, body_css=body_css, per_sheet=None)
+                 for i in range(0, len(svgs), per_sheet)]
+        print(f"{len(svgs)} figures on {len(paths)} sheets, look at each: " + ", ".join(paths))
+        return paths
     rows = []
     for nm, s in zip(names, svgs):
         cells = [f'<div class="cell"><div class="nm">{nm}</div>{s}</div>']
@@ -278,6 +289,48 @@ def check_inline(svg):
     if len(svg) > 150_000:
         p.append(f"SVG is large ({len(svg)//1000} kB) - simplify or rasterize dense layers")
     return p
+
+
+# ---------------------------------------------------------------- one hue, one meaning, across a document
+_COLOUR = _re.compile(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)|(?<!\()(?<!href=\")#([0-9a-fA-F]{6})(?![\w-])")
+
+
+def hues(svg, bases=None):
+    """Set of base hues ('#rrggbb', or "other") drawn in one SVG string; tints and shades count as their hue,
+    grays and slate as none. Colours inside embedded images (imshow) are not seen."""
+    from . import style as S
+    found = {"#{:02x}{:02x}{:02x}".format(*map(int, m.group(1, 2, 3))) if m.group(1) else "#" + m.group(4).lower()
+             for m in _COLOUR.finditer(_re.sub(r'data:image/[^"]*', "", svg))}
+    return {b for c in found if (b := S.base_hue(c, bases))}
+
+
+def hue_meanings(figures, key, uses):
+    """Check "one hue, one meaning" over all figures of a document. Returns a list of problems (empty = clean).
+
+    figures: {name: svg string}. key: the document's S.ColorKey. uses: {name: [meanings the figure shows]},
+    written down by the author, so a hue that turns up in a figure that is not about its meaning is caught
+    (green = direct pathway, reused for a time window). A figure without an entry in `uses` is a problem too."""
+    from . import style as S
+    colour = {S._norm_hex(key[m]): m for m in key}
+    unknown = sorted({m for ms in uses.values() for m in ms if m not in key})
+    if unknown:
+        raise KeyError(f"meanings not in the ColorKey: {unknown}; known: {list(key)}")
+    bases = list(colour) + [c for c in map(S._norm_hex, S.CATEGORICAL + [S.SKY]) if c not in colour]
+    probs = []
+    for name, svg in figures.items():
+        if name not in uses:
+            probs.append(f"HUE UNDECLARED: figure '{name}' has no entry in uses (write [] if it uses no meaning)")
+            continue
+        for h in sorted(hues(svg, bases)):
+            word = S.COLOR_NAMES.get(h, h)
+            if h == "other":
+                probs.append(f"HUE UNKNOWN: '{name}' draws a colour that is no tint or shade of a house or key colour")
+            elif h not in colour:
+                probs.append(f"HUE NOT IN KEY: '{name}' draws {word}, which has no meaning in the key")
+            elif colour[h] not in uses[name]:
+                probs.append(f"HUE MEANING: '{name}' draws {word}, which means '{colour[h]}' in this document; use a "
+                             "neutral, or list the meaning in uses if the figure shows it")
+    return probs
 
 
 # ---------------------------------------------------------------- colour-vision check (no browser)

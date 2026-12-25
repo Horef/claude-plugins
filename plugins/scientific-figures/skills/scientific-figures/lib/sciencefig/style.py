@@ -8,6 +8,8 @@ Sources of the rules: Rougier et al. "Ten simple rules" (2014), Rougier
 (2019), Tufte "Visual Display of Quantitative Information" (2001), and the
 built-in dataviz skill (palette validation).
 """
+import re
+
 
 # ---------------------------------------------------------------- fonts
 # Macs render Helvetica. In a Linux workspace "Helvetica" resolves to TeX
@@ -161,7 +163,37 @@ def shouting(text):
     if "$" in text:
         return False
     letters = [ch for ch in text if ch.isalpha()]
-    return len(letters) >= 6 and all(ch.isupper() for ch in letters)
+    if len(letters) < 6 or not all(ch.isupper() for ch in letters):
+        return False
+    items = [i.split() for i in re.split(r"[,;/+]|\s-\s", text) if i.strip()]
+    if len(items) > 1 and all(len(i) == 1 and len(i[0]) <= 5 for i in items):
+        return False  # a list of abbreviations ("DLPFC, LOFC", "GPi/SNR"), not a shouted phrase
+    return True
+
+
+NEUTRALS = (CELL, CELL_LIGHT)  # slate: anatomy and context, carries no meaning
+
+
+def base_hue(color, bases=None, tol=6):
+    """The full-strength hue a drawn colour comes from: `tint(hue, a)` and `shade(hue, a)` are undone.
+    Returns the '#rrggbb' of the best-fitting base (default: the categorical colours and sky blue), None for
+    gray, black, white and slate, or "other" for a coloured value that fits no base within `tol` per channel."""
+    rgb = [int(_norm_hex(color)[i:i + 2], 16) for i in (1, 3, 5)]
+    if max(rgb) - min(rgb) <= 12:
+        return None
+    best = (tol + 1e-9, "other")
+    for b in [_norm_hex(b) for b in (bases if bases is not None else CATEGORICAL + [SKY])] + [_norm_hex(n) for n in NEUTRALS]:
+        base = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+        inv = [255 - v for v in base]
+        a = sum((255 - c) * i for c, i in zip(rgb, inv)) / sum(i * i for i in inv)          # tint: mix with white
+        f = sum(c * v for c, v in zip(rgb, base)) / sum(v * v for v in base)                # shade: mix with black
+        for ok, fit in ((0.05 <= a <= 1.02, [255 - a * i for i in inv]), (0.3 <= f <= 1.02, [f * v for v in base])):
+            err = max(abs(c - v) for c, v in zip(rgb, fit))
+            if ok and err < best[0]:
+                best = (err, b)
+    if best[1] == "other" and max(rgb) - min(rgb) <= 40:
+        return None  # a muted tissue tone (beige, skin), not a hue that codes something
+    return None if best[1] in [_norm_hex(n) for n in NEUTRALS] else best[1]
 
 
 def name_of(color):

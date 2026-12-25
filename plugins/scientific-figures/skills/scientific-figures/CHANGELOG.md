@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 7.8.0 (2026-12-25)
+- Lessons of two lecture guides (requested by the owner, 2026-12-25, all open observations). New: N.nuclei (box-and-arrow circuits of brain areas in several states), An.coronal_section, C.hue_meanings (one hue, one meaning checked over all figures of a document), P.text, source_tag on Canvas and matplotlib. Lint: a halo no longer excuses text on a data curve; curves cut off by the axis limits and text across an axis line are reported; no false alarms for hidden ticks, lists of abbreviations and event lines named by their tick. C.render splits more than 6 figures over several sheets (callers: it then returns a list). Papers: a fresh reader and a source tag are required. Fixed: callout_column leaders crossing the label above; the ROC example's label sat on a curve. SKILL.md stays under 25 KB: rendering lookup, optional dependencies and how to change the library moved to or already in lib/README.md. A sagittal outline (other half of O25) is not made (O18, O19, O20, O21, O22, O23, O24, O25, O26, O27, O28, O29)
+
 ## 7.7.0 (2026-12-23)
 - the figure carries its message, key numbers and the data's gaps without the caption; P.figure(outlines=True) typesets maths and writes text as shapes for files that go out; the linter reports a root that would fall apart (requested by the owner, 2026-12-23, after the skills pilot) (O17)
 
