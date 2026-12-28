@@ -14,6 +14,7 @@
   <a href="model-router.html">model-router</a>
   <a href="session-status-line.html">status line</a>
   <a href="session-handoff.html" aria-current="page">hand-off</a>
+  <a href="chat-mirror.html">chat-mirror</a>
   <a href="project-foundations.html">project-foundations</a>
   <a href="updating.html">Updating</a>
 </div></nav>
@@ -36,7 +37,7 @@
   <li><strong>The call.</strong> Near the end of its context, or when you type <code>/handoff</code>, Claude writes a brief and calls the <code>handoff</code> tool. Normally you get the usual tool prompt: allowing it is your OK.</li>
   <li><strong>In the old chat</strong>, a dim notice: the chat moves to a fresh session when this reply ends; the brief is in the verbose view (ctrl+o) and in <code>/handoff last</code>; <code>/handoff cancel</code> stops it; <code>/resume &lt;old id&gt;</code> comes back. Claude finishes its reply in a line or two.</li>
   <li><strong>The switch.</strong> Once the turn has ended and nothing is still running in the background, the mod opens a new session, as <code>/clear</code> would. If a background agent is still working, a toast says it is waiting for it.</li>
-  <li><strong>In the new chat</strong>: a notice and a toast naming the old session and how to go back, then the first prompt, marked as sent by the session-handoff plugin: a short frame, the brief word for word, and a note about the <code>previous_session</code> tool, which lets Claude search the old chat for anything the brief left out. Claude's first reply opens with a line saying it was handed off from the old chat and how to go back.</li>
+  <li><strong>In the new chat</strong>: a notice and a toast naming the old session and how to go back, then the first prompt, marked as sent by the session-handoff plugin: a short frame, the brief word for word, and a note about the <code>previous_session</code> tool, which lets Claude search the old chat for anything the brief left out. Claude's first reply opens with a line saying it was handed off from the old chat and how to go back. Before it goes on it reads your own messages of the old chat, so that a small request the brief left out is not lost; with <a href="chat-mirror.html">chat-mirror</a> installed it sees them exactly as you wrote them.</li>
   <li><strong>Going back</strong>: <code>/resume &lt;old id&gt;</code> opens the old chat, untouched.</li>
 </ol>
 <p class="muted">If the switch cannot happen (a dialog is open, you interrupted the turn, you are not in the terminal), nothing is lost: the brief is kept, a notice says why, and <code>/handoff resume</code> tries again.</p>

@@ -176,6 +176,15 @@ test('command output leaves the mod name to Claude Code; the first reply in the 
   expect(openingPrompt(h)).toContain('/resume old-1 goes back')
 })
 
+test('the new chat reads the person\'s own words before it goes on, with or without chat-mirror (O6)', async () => {
+  const h = { from: 'old-1', cwd: '/proj', model: 'm', at: 0, brief: BRIEF, transcript: '/t.jsonl', mode: 'ask' } as never
+  const said = openingPrompt(h)
+  expect(said).toContain('view "person"')
+  expect(said).toContain('without it, look through the user rows of previous_session')
+  expect(said).toContain('their words count')
+  expect(said.indexOf('read what the person themselves wrote')).toBeGreaterThan(said.indexOf('--- end of brief ---'))
+})
+
 test('the new chat checks that a plan kept per session (model-router) came along before marking its steps (O5)', async () => {
   const h = { from: 'old-1', cwd: '/proj', model: 'm', at: 0, brief: BRIEF, transcript: '/t.jsonl', mode: 'ask' } as never
   expect(openingPrompt(h)).toContain('check that this chat\'s plan holds it')

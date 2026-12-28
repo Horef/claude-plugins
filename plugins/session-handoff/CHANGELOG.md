@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.2.0 (2026-12-28)
+- the new chat reads the person's own words in the old chat before it goes on; where they and the brief differ, their words count (O6)
+
 ## 0.1.2 (2026-12-18)
 - the new chat checks that a model-router plan came along before marking its steps; the brief names the plan's open steps (O5)
 
