@@ -1,0 +1,6 @@
+{
+  "name": "chat-mirror",
+  "version": "0.2.0",
+  "description": "Lets the model read a chat the way the person saw it: their messages word for word, its own replies, helpers' messages kept apart, tool calls as one line each; in the current chat, the ones it was handed off from and any saved chat of the project. /mirror asks for one full, current recap built from it, /mirror since yesterday for a stretch, /mirror check for a look at drift: open requests, unkept promises, uncorrected statements.",
+  "license": "MIT"
+}
