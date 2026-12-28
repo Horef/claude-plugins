@@ -2,6 +2,16 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-28 - chat-mirror 0.2.0, and nothing the person says gets lost
+
+Owner: a plugin that shows the model the chat as the person sees it; then, after the first recap, one full and current recap at any time, and both proposed changes to the other plugins ("I like those ideas! Let's introduce them to the other plugins").
+- chat-mirror 0.2.0, new: `read_chat` and `/mirror` (O1, O2). Built in the owner's project the same morning; the first recap from it found two lost requests and one wrong "unanswered" (O3).
+- session-handoff 0.2.0: the new chat reads the person's own words before it goes on (O6).
+- project-foundations 7.4.0: every point of a person's message gets an answer or a place (O131); a change fixes the lines people read that it makes untrue (O132). O123 to O130 stay open.
+- No blind comparison was run (learn changes).
+Commands: the three units' `evals/run.py`, project-foundations in six parallel parts, every case once; `loop.py check --base origin/main`; `docmap.py check`.
+Next: `/mirror` over a longer stretch, typed by the owner; the first hand-off with 0.2.0.
+
 ## 2026-12-25 - scientific-figures 7.8.0: lessons of two lecture guides
 
 Owner: update the skill now, while the Lecture 10 figures are fresh (76901); all open observations taken (O18-O29).
