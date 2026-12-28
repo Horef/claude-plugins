@@ -9,6 +9,12 @@ Kinds:
 
 Module: the module the row belongs to (`references/modules.md`); `core` rows apply to every project. Skip the rows of modules the project does not have.
 
+## 7.4.0 (2026-12-28)
+| Kind | Module | Change | How |
+|---|---|---|---|
+| do | core | Of several points a person sends at once, each is done, answered, declined with a reason, or written down in their words as `(open)`; `finish` asks for it, `start` shows the open ones | copy the maintenance row "a person sends several points at once" and the end of the `Said by the owner` line in `templates/agents.md`; go through the person's last long messages once |
+| do | core | A change that makes a line untrue that people read (README, guide, folder README) fixes the line in the same commit | copy the maintenance row "a change makes a line untrue that people read"; where the project has a quickstart, a test that runs its commands |
+
 ## 7.3.0 (2026-12-23)
 | Kind | Module | Change | How |
 |---|---|---|---|

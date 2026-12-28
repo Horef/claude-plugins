@@ -37,14 +37,15 @@ ITEMS, NEIGHBOURS = 5, 3          # "Did you know" shows this many new things, e
 
 def questions() -> str:
     """What only the author knows; it names the beliefs page only where the project keeps one (O112), and asks for what the
-    person said in passing, which no file shows (O120)."""
+    person said in passing (O120) and for the points of a long message that got no answer (O131): no file shows either."""
     kept = beliefs.beliefs_present()
     return ("Three questions a diff cannot answer:\n"
             "  - Was a choice made between alternatives? Then it is a D entry.\n"
             "  - Did something users see change? Then README, guide or CHANGELOG.\n"
             f"  - Did a goal{' or a belief' if kept else ''} move, or did the person say something about aims, preferences or what "
             f"counts as success? Then {'BELIEFS or ' if kept else ''}BRIEF; what has no place yet goes there in their words, "
-            "under `Said by the owner`.")
+            "under `Said by the owner`. Of several points in one message each is done, answered, declined with a reason, "
+            "or written there, ending `(open)`.")
 
 
 class Change(NamedTuple):

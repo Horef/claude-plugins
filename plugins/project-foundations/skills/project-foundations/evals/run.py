@@ -4566,6 +4566,20 @@ def o112_o120_finish_asks_for_what_no_file_shows():
         expect("BELIEFS" in docmap(root, "finish").stdout.split("a diff cannot answer")[1], "with a beliefs page it is named")
 
 
+@case("core", "7.4")
+def o131_o132_no_point_of_a_message_and_no_untrue_line_is_left():
+    """O131: requests in a message of many points were lost between sessions; O132: nothing asked for a README made untrue"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture(root, {"docs/BRIEF.md": BRIEF})
+        (root / "docs/BRIEF.md").write_text(BRIEF + "\n## Said by the owner\n- 2026-12-27 (Dana): \"Can it also print the tax?\" (open)\n", encoding="utf-8")
+        out = docmap(root, "finish").stdout.split("a diff cannot answer")[1]
+        expect("several points in one message" in out and "`(open)`" in out, "O131: finish asks for every point")
+        expect("print the tax?" in docmap(root, "start", "--budget", "60").stdout, "O131: start shows an open request at any budget")
+    rows = (SKILL_DIR / "templates" / "maintenance.md").read_text(encoding="utf-8")
+    expect("| a person sends several points at once" in rows and "| a change makes a line untrue that people read" in rows, "O131, O132: both have a row")
+
+
 @case("core", "7.2")
 def o114_the_package_parses_on_the_oldest_promised_python():
     """O114: a backslash inside an f-string's braces is a syntax error before Python 3.12, and the skill promises 3.11"""
