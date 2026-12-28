@@ -112,6 +112,12 @@
       "source": "./plugins/docs-for-people",
       "description": "Write and test docs for people for a repo: a short README a newcomer can act on (what it is in two lines, prerequisites, the first three commands, the next needs as links) and a guide split by need (tutorial, how-to, reference, explanation; Diataxis), then a fresh-reader loop where reader agents play named newcomers (a lab member who wants to run their code on the cluster) and every question they ask is answered in the doc or logged. Use when asked to write, shorten or rewrite a README, a user guide, a getting-started or quickstart page, or to check whether people can follow existing docs. Not for agent-facing scaffolding (AGENTS.md, STATUS, the docs/guide layout and its docmap checks: project-foundations' users module sets those up), papers and write-ups (research-writing), or API reference generated from code.",
       "category": "general"
+    },
+    {
+      "name": "chat-mirror",
+      "source": "./plugins/chat-mirror",
+      "description": "Lets the model read a chat the way the person saw it: their messages word for word, its own replies, helpers' messages kept apart, tool calls as one line each; in the current chat, the ones it was handed off from and any saved chat of the project. /mirror asks for one full, current recap built from it, /mirror since yesterday for a stretch, /mirror check for a look at drift: open requests, unkept promises, uncorrected statements.",
+      "category": "general"
     }
   ]
 }

@@ -112,6 +112,7 @@ export const openingPrompt = (h: Handoff) => [
   h.brief,
   '--- end of brief ---',
   '',
+  'Before the next step, read what the person themselves wrote in that chat: a brief keeps your view of it and loses small requests and doubts. If the chat-mirror plugin is installed, mcp__chat-mirror__read_chat (load it with ToolSearch) with chat "previous" and view "person" shows exactly that, and nothing else; without it, look through the user rows of previous_session. Where their words and the brief differ, or a request of theirs is missing from it, their words count: say so in a line and take it up.',
   `previous_session reads the old chat (query: "words" to search, or no arguments for its last rows); its transcript file is ${h.transcript || '(none kept)'}. Begin your reply with one line the person cannot miss, for example "Fresh session, handed off from ${h.from.slice(0, 8)} (/resume ${h.from} goes back); picking up at …", then go on with the next step.`,
 ].join('\n')
 

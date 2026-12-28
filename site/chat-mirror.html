@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chat-mirror guide</title>
+<meta name="description" content="Let Claude read the chat the way you saw it: one full, current recap of long work, and a check for forgotten requests.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="nav" aria-label="Site"><div class="nav-in">
+  <a href="index.html">Home</a>
+  <a href="model-router.html">model-router</a>
+  <a href="session-status-line.html">status line</a>
+  <a href="session-handoff.html">hand-off</a>
+  <a href="chat-mirror.html" aria-current="page">chat-mirror</a>
+  <a href="project-foundations.html">project-foundations</a>
+  <a href="updating.html">Updating</a>
+</div></nav>
+<main>
+
+<h1>chat-mirror</h1>
+<p class="lede">Lets Claude read the chat the way you saw it, so that it can write one recap of long work that is complete and current, instead of a trail of recaps that go stale. It also finds requests of yours that were forgotten.</p>
+<ul class="toc" aria-label="On this page">
+  <li><a href="#install">Install</a></li>
+  <li><a href="#recap">The whole story, now</a></li>
+  <li><a href="#check">What was forgotten</a></li>
+  <li><a href="#tool">What Claude sees</a></li>
+  <li><a href="#limits">Limits</a></li>
+</ul>
+
+<h2 id="install">1. Install</h2>
+<ol class="steps">
+  <li>In Claude Code in a terminal, type:
+    <div class="code"><pre>/plugin install chat-mirror --marketplace Horef/claude-plugins</pre></div>
+    Confirm adding the marketplace if asked, then choose a scope (<em>Install for you</em> is the usual one).</li>
+  <li>In chats that were already open, type <code>/reload-plugins</code>. New chats load it by themselves.</li>
+  <li>Check it is there: <code>/mirror size</code> says how long this chat is.</li>
+</ol>
+
+<h2 id="recap">2. The whole story, now</h2>
+<p>Type <code>/mirror</code>. Claude reads your messages and its own replies from the start of the work, across hand-offs to new chats, and writes one recap: where each line of work stands today, with its limits and loose ends, what went wrong, and each request of yours that is still open, in your words. A number that was corrected later appears only as it holds now.</p>
+<p>For a part of it, say which: <code>/mirror since yesterday</code>, or <code>/mirror the parser</code>.</p>
+
+<h2 id="check">3. What was forgotten</h2>
+<p><code>/mirror check</code> asks Claude to look for what speaks against its own work: requests it lost, promises it did not keep, statements that turned out wrong and were never taken back, and anything done beyond what you approved. It reports and proposes; it changes nothing.</p>
+
+<h2 id="tool">4. What Claude sees</h2>
+<p>Your messages word for word, its own replies and progress lines, messages of helper agents marked as theirs, and one line for each tool call. Claude may also look by itself, for example before a summary. It reads the saved chat files on your computer and writes nothing.</p>
+
+<h2 id="limits">5. Limits</h2>
+<ul class="list">
+  <li><b>Not its thoughts</b><span>Claude's full reasoning is not saved in the chat file, only the short progress lines you saw.</span></li>
+  <li><b>Not tool output</b><span>Only that a tool ran, and whether it failed. Claude can look the output up in the file.</span></li>
+  <li><b>Helpers without a name tag</b><span>An agent that types into your prompt without marking itself counts as you.</span></li>
+</ul>
+
+</main>
+<footer class="foot">
+  <p>Source and full reference: <a href="https://github.com/Horef/claude-plugins/tree/main/plugins/chat-mirror">the chat-mirror folder on GitHub</a>. Repository: <a href="https://github.com/Horef/claude-plugins">github.com/Horef/claude-plugins</a>.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

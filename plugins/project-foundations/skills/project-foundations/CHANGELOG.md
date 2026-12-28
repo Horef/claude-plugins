@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 7.4.0 (2026-12-28)
+- no point of a person's message is left without an answer or a place, and a change fixes the lines people read that it makes untrue (O131, O132)
+
 ## 7.3.0 (2026-12-23)
 - small projects get a complete README, a short AGENTS.md and one check of behaviour instead of the full layer; no file of a project speaks about the skill (requested by the owner, 2026-12-23, after the skills pilot) (O122)
 

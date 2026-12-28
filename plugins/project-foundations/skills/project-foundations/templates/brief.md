@@ -26,7 +26,7 @@ Later, not now: <directions that must not be started yet, and what they wait for
 <Data sensitivity, compute, deadlines, platforms.>
 
 ## Said by the owner
-<What the person said in passing about aims, preferences or what counts as success, and that has no place yet: word for word, the same day. `start` shows these lines to every session. Once a goal, belief, plan or rule carries it (quoted and dated there), delete the line.>
+<What the person said in passing about aims, preferences or what counts as success, and that has no place yet: word for word, the same day. `start` shows these lines to every session. Once a goal, belief, plan or rule carries it (quoted and dated there), delete the line. A request not met yet ends with `(open)` and leaves when it is met.>
 - <YYYY-MM-DD> (<who>): "<their words>"
 
 ## Open questions
