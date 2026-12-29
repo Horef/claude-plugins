@@ -2,6 +2,15 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2026-12-29 - research-talks 0.1.0: a skill for talks
+
+Owner: "create the plugin" from what two talks of this week taught (a project talk in beamer with a log kept for this purpose, and a seminar talk on a paper).
+- New unit, general: steps from listeners to delivery, a starter project that builds as it is, `check_talk.py`, scripted evals and judged cases. Nothing of either project is in it.
+- Trial before release: a fresh agent, the skill, one paper, ten minutes of talk. It worked, and named 22 faults. Seven were holes in the checker (a typed result right after a brace, or one that looks like a year, passed); they are eval cases now.
+- No comparison with an agent without the skill was made.
+Commands: `evals/run.py` of the unit; `loop.py check --base origin/main`; `docmap.py update` and `check`.
+Next: use it on the next real talk; after the project talk has been given, note which slides the listeners asked about.
+
 ## 2026-12-28 - chat-mirror 0.2.0, and nothing the person says gets lost
 
 Owner: a plugin that shows the model the chat as the person sees it; then, after the first recap, one full and current recap at any time, and both proposed changes to the other plugins ("I like those ideas! Let's introduce them to the other plugins").

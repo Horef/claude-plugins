@@ -1,0 +1,6 @@
+{
+  "name": "research-talks",
+  "version": "0.1.0",
+  "description": "Make the slides of a scientific talk in LaTeX (beamer): a paper for a seminar or journal club, or your own results for a lab meeting, supervisors or a conference. Listeners and the one message first, an outline whose titles are claims, a starter project (clean theme, one numbers file with sources, speaker's pages, handout, contact sheet), data pictures from scripts, a check for stale, unsourced and hand-typed numbers and minutes, and a look at every page before delivery. Use when asked to make, start, update or review a talk, presentation or slides about research, or to turn a paper or results into slides. Not for papers and write-ups (research-writing), single figures (scientific-figures), PowerPoint or Keynote files, or business decks.",
+  "license": "MIT"
+}
