@@ -1,0 +1,11 @@
+*.aux
+*.log
+*.fls
+*.fdb_latexmk
+*.nav
+*.snm
+*.out
+*.toc
+*.vrb
+sheet.pdf
+__pycache__/

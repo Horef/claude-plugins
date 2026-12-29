@@ -118,6 +118,12 @@
       "source": "./plugins/chat-mirror",
       "description": "Lets the model read a chat the way the person saw it: their messages word for word, its own replies, helpers' messages kept apart, tool calls as one line each; in the current chat, the ones it was handed off from and any saved chat of the project. /mirror asks for one full, current recap built from it, /mirror since yesterday for a stretch, /mirror check for a look at drift: open requests, unkept promises, uncorrected statements.",
       "category": "general"
+    },
+    {
+      "name": "research-talks",
+      "source": "./plugins/research-talks",
+      "description": "Make the slides of a scientific talk in LaTeX (beamer): a paper for a seminar or journal club, or your own results for a lab meeting, supervisors or a conference. Listeners and the one message first, an outline whose titles are claims, a starter project (clean theme, one numbers file with sources, speaker's pages, handout, contact sheet), data pictures from scripts, a check for stale, unsourced and hand-typed numbers and minutes, and a look at every page before delivery. Use when asked to make, start, update or review a talk, presentation or slides about research, or to turn a paper or results into slides. Not for papers and write-ups (research-writing), single figures (scientific-figures), PowerPoint or Keynote files, or business decks.",
+      "category": "general"
     }
   ]
 }

@@ -1,0 +1,63 @@
+% <Talk>: for whom, where, when. `make`; README.md has the rest. The theme's comments say what each command does.
+\documentclass[aspectratio=169,10pt]{beamer}
+\usetheme{talk}
+\input{numbers}
+\ifdefined\withnotes\setbeameroption{show notes}\fi
+% accent: <what it means in this talk>; contrast: <what it means>
+% macros with arguments are defined here: inside a slide # would have to be written ##
+\begin{document}
+
+\titlepageof{A question, or the message\\in one line}{The paper or project\\Its authors, journal, year}{Your name\quad·\quad the occasion\quad·\quad the date}
+
+\section{The question}
+\begin{slide}[minutes=2,name=opening]{Open with one concrete thing}
+\begin{column*}{66mm}
+\begin{tikzpicture}[x=1mm,y=1mm]
+  \useasboundingbox (0,0) rectangle (66,46);
+  \node[card,minimum width=24mm] (a) at (14,34) {what we see};\node[card=accent,minimum width=24mm] (b) at (52,34) {what it means};
+  \draw[arr=accent] (a)--(b);\only<2->{\node[card=contrast,minimum width=24mm] (c) at (52,10) {the puzzle};\draw[arr=contrast] (a)--(c);}
+\end{tikzpicture}
+\end{column*}\hfill
+\begin{column*}{72mm}
+  \para{An animal, a recording, a demo. Not an overview slide.}
+  \vspace{3mm}\says{End on the question that the talk answers.}
+\end{column*}
+\src{Where it comes from, with the page.}
+\say{What you say, in your own short sentences. Also: the caution, if somebody asks.}
+\end{slide}
+
+\section{The answer}
+\begin{slide}[minutes=2,name=result]{The title is the result, not the topic}
+\begin{column*}{74mm}\pic[52mm]{example}\end{column*}\hfill
+\begin{column*}{64mm}\vspace{2mm}
+\begin{tikzpicture}[x=1mm,y=1mm]
+  \useasboundingbox (0,-2) rectangle (64,26);
+  \valuebar{20}{0.45}{contrast}{demo.old}{before}\valuebar{6}{0.45}{accent}{demo.new}{now}
+\end{tikzpicture}\par\vspace{3mm}
+\para{From \numu{demo.old} to \numu{demo.new}, in \lit{3} of \lit{3} runs.}
+\end{column*}
+\src{Example data, made up.}
+\say{Say first what the axes are.}
+\end{slide}
+
+\begin{slide}[minutes=2,name=verdict]{What holds, and what is open}
+\begin{tabular}{@{}L{70mm}@{\hspace{5mm}}L{71mm}@{}}
+  \key{Holds} & \other{Open}\\\heavy
+  one claim, in the words the evidence allows & what the same evidence does not show\\\hair
+  a second one & what would change your mind
+\end{tabular}
+\src{My reading.}
+\say{Name the weakest point yourself, before somebody else does.}
+\end{slide}
+
+\begin{slide}[minutes=5,discussion,name=discuss]{For discussion}
+\vspace{4mm}\question{A question this room can answer better than you.}
+\question{What result would decide it?}
+\say{If it is quiet, start with the second.}
+\end{slide}
+
+\section{Back-up}
+\begin{slide}[name=details]{The details somebody will ask for}
+\para{Definitions, methods, a table. Refer to it from slide \ref{result}.}
+\end{slide}
+\end{document}
