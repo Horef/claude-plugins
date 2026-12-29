@@ -5,6 +5,7 @@ One line each: `- O<n> <date> [<kind>] <section>: <what happened, what would hav
 Kinds: failure, friction, misled, missing, workaround, win, wish. ` ×N` = seen N times; ` → <version>` = resolved there.
 
 ## Open
+- O9 2026-12-29 [missing] Workflow 5 validate_marks.py: a string cut between anchors can swallow the running header or page number at a column break (2 of 149 here); the validator passed both, only a manual check caught them. A warning for lines equal to the page's first line or a bare page number would help (claude-code, Hoffman 2015, 27 pages, 150 marks)
 
 ## Resolved
 - O5 2026-10-31 [wish] Colour scheme: the hex palette is the owner's personal choice and sits in the body; scientific-figures keeps personal choices in a profile file (D9). Consider the same here so a second person could use the skill with their own colours. Owner decides. (adoption, read while adopting) → 1.6.0
