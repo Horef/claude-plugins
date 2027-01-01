@@ -2,6 +2,15 @@
 Newest first. Each entry: what changed, how it was verified, what's next. Never edit or delete past entries.
 Earlier months: `docs/worklog/YYYY-MM.md`.
 
+## 2027-01-01 - helpers can work as a team: herdr-delegate 0.24.0, model-router 0.53.0
+
+Owner: "Maybe we could finalize and add the team work findings to the router, so we can use it with new accounts?"
+- herdr-delegate 0.24.0: `references/teams.md` (team or clear border, one page, one decider, what the lead keeps, meetings) and the page template `references/team-page.md`; O58.
+- model-router 0.53.0: the helper rule says when to run a team, in Herdr mode only; no code for teams (O20).
+- Evidence is thin: one finished trial, no comparison without a team, no cost measured; the new files were not used yet, and the added judged case was not run.
+Commands: `loop.py eval --changed` (herdr-delegate pass, model-router 284 pass), `loop.py check --base origin/main`, `docmap.py check`; CI green. `ci.sh --container` not run (Docker off).
+Next: the second trial (two helpers, one shared module) is read at its end; only then a plan step for teams.
+
 ## 2026-12-28 - chat-mirror 0.2.0, and nothing the person says gets lost
 
 Owner: a plugin that shows the model the chat as the person sees it; then, after the first recap, one full and current recap at any time, and both proposed changes to the other plugins ("I like those ideas! Let's introduce them to the other plugins").
