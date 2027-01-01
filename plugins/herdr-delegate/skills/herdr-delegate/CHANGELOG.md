@@ -2,6 +2,9 @@
 
 Newest first. Each entry cites the observations (O-ids in LEARNINGS.md) or evals that justified it.
 
+## 0.24.0 (2027-01-01)
+- Teams of helpers: references/teams.md (when a team pays and when a border is better, one page, one decider, what the lead still does) and a page template references/team-page.md; SKILL.md points there. Owner request 2027-01-01 ("finalize and add the team work findings to the router"). Evidence: one finished trial on one piece of code, a second running; no comparison without a team, no cost measured.
+
 ## 0.23.0 (2026-12-20)
 - warm prices read from the providers' records (Copilot usage records, a Codex window-share fit), config overriding; cold re-read at the cache-write price; with no cold point a keep-alive inside the longest measured-warm gap; cache shows the prices (O53)
 

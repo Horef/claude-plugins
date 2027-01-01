@@ -3100,6 +3100,8 @@ test('direct mode: without a Herdr terminal a headless helper runs through helpe
   expect(rules).toContain(`python3 ${SCRIPT} pick <order>`)
   expect(rules).toContain('fallback: \\"<short reason>\\"')
   expect(rules).not.toContain('helpers.py usage')
+  // Direct-mode helpers cannot message each other, so the rules offer no team.
+  expect(rules).not.toContain('teams.md')
 
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
   expect(await pane.find(text(/^✓ Router on · helpers: direct mode \(no Herdr terminal\)$/))).toBeTruthy()
@@ -3121,6 +3123,7 @@ test('inside Herdr the health line names the helpers, and Herdr mode keeps rule 
   await pane.unmount()
   await $.turn.start({ text: 'first', turnId: 't0' })
   expect(lastRow(rows)).toContain('load the herdr-delegate skill and follow it')
+  expect(lastRow(rows)).toContain("the herdr-delegate skill's references/teams.md")
   expect(lastRow(rows)).not.toContain('--brief')
 })
 

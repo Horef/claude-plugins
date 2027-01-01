@@ -2,6 +2,9 @@
 
 Newest first. Entries up to 0.9.1 are reconstructed from the commit messages (git log); later entries cite observations (O-ids in LEARNINGS.md) or evals.
 
+## 0.53.0 (2027-01-01)
+- The helper rule (Herdr mode only) tells the lead when helper steps may run as a team, to follow herdr-delegate's references/teams.md and to note the page as team:<path> in each step's refs. No new plan field or pane (O20). Owner request 2027-01-01 ("finalize and add the team work findings to the router"); tried once, a second trial running.
+
 ## 0.52.1 (2026-12-22)
 - the opus and sonnet aliases mean 5.6 (released 2026-12-21) and both ship a note; the 5.5 notes stay for Kiro, Copilot and Antigravity, which do not offer 5.6 yet (owner request 2026-12-22)
 

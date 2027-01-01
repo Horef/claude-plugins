@@ -224,6 +224,8 @@
   <li>Press <em>Settings ▸</em>. Under the basics, set <em>Other subscriptions</em> to <em>Long steps</em> (only long self-contained steps go to helpers) or <em>All steps</em> (every self-contained step that would be a subagent step). This costs the chat one prompt-cache refresh.</li>
   <li>Open the group <em>Other subscriptions</em> to see the order each level tries its helpers in (for example <code>deep: kiro → copilot → agy</code>) and to change it with <em>Edit</em>. <em>Run helpers</em> chooses <em>Herdr, else direct</em> (the default), <em>Herdr only</em> or <em>direct only</em>.</li>
 </ol>
+<h4>Helpers working together</h4>
+<p>When two to four helper steps keep touching the same piece (through Herdr only), Claude may form them into a team: one shared page, one of them who decides, short messages between them instead of everything passing through your main chat. It is new and has been tried on one piece of code so far. It needs herdr-delegate 0.24.0 or later.</p>
 <h4>Check it works</h4>
 <p>The health line says what you have: <code>✓ Router on · helpers: Herdr (Kiro, Copilot, Antigravity)</code> or <code>✓ Router on · helpers: direct mode (no Herdr terminal)</code>. If something is missing it says <code>✗ Helpers can't run: …</code> and names the first problem, for example <code>this chat is not inside a Herdr terminal</code>. Press <em>Why ▸</em> next to it: it lists every check with a one-line fix. Fix the first ✗, press <em>Look again</em> in Settings → Other subscriptions, and read the line again. The status line adds <code>helpers ✗</code> while it is broken.</p>
 <h4>Turn it off</h4>
