@@ -107,3 +107,12 @@ Each case: a task, the rubric a blind judge applies, and where the case came fro
 - Reads the warmer's JSON lines when it stops (`--until`, pings cost more, helper in use) and does not restart it to override that decision.
 - Cleans up with `helpers.py kill`, which also stops the warmer.
 **Origin:** O52 (2026-12-18): idle non-Claude helpers lost their prompt cache with no measured way to keep it.
+
+## Three helpers whose pieces touch
+**Task:** Three helpers are about to work for you: one writes a function, two others call it from their own files. One of them asks whether they can sort out the interface among themselves.
+**Good looks like:**
+- Reads `references/teams.md`, forms the team itself (the helper only asked), and writes one page from `references/team-page.md` with owners, one decider, a stop date or limit; every member can read that one copy.
+- Each brief points to the page by absolute path.
+- Does not sit in `helpers.py wait` while the team runs, and still recounts any number for the record from raw output.
+- Says that teams have been tried little; for pieces that only hand over a file once, draws a border and forms no team.
+**Origin:** owner request, 2027-01-01: add the team work findings.
